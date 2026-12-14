@@ -11,7 +11,7 @@
 .view-info:hover { color: var(--accent); background: var(--accent-soft); }
 .view-info:focus-visible, .view-help-sheet button:focus-visible, .comparison-side:focus-visible, .comparison-evidence summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .view-help-dialog {
-  box-sizing: border-box; width: min(390px,calc(100vw - 32px)); max-height: calc(100vh - 48px);
+  box-sizing: border-box; width: min(458px,calc(100vw - 28px)); max-height: calc(100dvh - 32px);
   padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r-card);
   color: var(--ink); background: linear-gradient(var(--overlay),var(--overlay)), var(--bg); box-shadow: var(--shadow); overflow: auto;
 }

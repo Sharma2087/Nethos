@@ -256,8 +256,8 @@ export const api = {
     call<{ ok: boolean; message: string }>(`/api/tracker/test?project=${encodeURIComponent(project)}`, { method: 'POST', body: JSON.stringify({ id }) }),
   previewTracker: (project: string, id: string, config: Partial<TrackerConfig>, token?: string) =>
     trackerWorkspace<TrackerScopePreview>(project, 'preview', { id, config, token }),
-  discoverTracker: (project: string, id: string, config: Partial<TrackerConfig>, token?: string) =>
-    trackerWorkspace<TrackerSetupOptions>(project, 'discover', { id, config, token }),
+  discoverTracker: (project: string, id: string, config: Partial<TrackerConfig>, token?: string, browse = false) =>
+    trackerWorkspace<TrackerSetupOptions>(project, 'discover', { id, config, token, browse }),
   applyTracker: (project: string, id: string, config: Partial<TrackerConfig>, token?: string) =>
     trackerWorkspace<WorkView>(project, 'apply', { id, config, token }),
   trackerCreateOptions: (project: string, id: string, selection: TrackerCreateSelection = {}) =>
@@ -293,6 +293,8 @@ export const api = {
     call<TaskSample>('/api/widgets/snapshot-fields', { method: 'POST', body: JSON.stringify({ place, payload }), signal }),
   widgetSnapshotPreview: (spec: Partial<WidgetSpec>, payload: unknown, signal?: AbortSignal) =>
     call<WidgetResult>('/api/widgets/snapshot-preview', { method: 'POST', body: JSON.stringify({ spec, payload }), signal }),
+  widgetStudio: (request:import('../../src/core/widgets/studio').StudioRequest,signal?:AbortSignal) =>
+    call<import('../../src/core/widgets/studio').StudioView>('/api/widgets/studio',{method:'POST',body:JSON.stringify(request),signal}),
   startDesign: (request: Pick<import('../../src/core/widgets/drafts').DesignJob,'id'|'ask'|'place'|'previous'|'expected'|'choice'|'sourceReceipt'> & {replaces?:string}) =>
     call<import('../../src/core/widgets/drafts').DesignJob>('/api/widgets/start-design',{method:'POST',body:JSON.stringify(request)}),
   design: (id:string,action:'watch'|'seen'|'background'|'discard') =>

@@ -67,6 +67,12 @@ On first launch, the colored threads form the guide while Nethos reads local ses
 
 New Home layouts put **Needs you** and **Projects** first. **Customize** reveals layout controls and the sample workspace. In a project, the **info** button at the right of the tabs explains the selected view. Choose **Guide → Browse the handbook** for examples with expandable screenshots. [See navigation](handbook/harbor-navigation.png) · [See contextual help](handbook/harbor-merge-help.png) · [See the handbook](../../docs/harbor-handbook.png)
 
+**To practice the current task**, open **Info → Tutorial** beside the project tabs. From anywhere in the main workspace, choose **Guide → Tutorials**. Pick a page and, if a menu appears, a task. For instance, **Plan → Track a Jira epic in active sprints** shows how the filters combine. The Linear and Markdown examples use their own controls.
+
+- Choose **Play** to follow the highlights automatically or **Next** and **Back** to step through them. Selecting a sample row pauses playback. With a row focused, use the left and right arrow keys.
+- **Replay** starts the example again. **Reference** shows written instructions. In the handbook you can enlarge the example screenshots. **Escape** closes the tutorial.
+- The controls inside the fictional Harbor example only change the lesson. They never send messages, change tracker settings or run a merge. To use the real controls, return to the workspace.
+
 On first use, the walkthrough shows a fictional project. Jump between chapters or follow them in order through project setup, chats, shared context, a project loop, branch review, merge order, widgets, optional tools and usage. The **Read the … guide** link opens the illustrated page for that chapter. Close the handbook to return to the same step. On the final screen choose **Open workspace** or **Try sample workspace**.
 
 - **For directions**, choose **Sidebar → Guide → Ask a question**. Local handbook answers run on your Mac. A how-to gives you a starting path and numbered steps. **Show** highlights the starting control. Under **Handbook references**, select a page for instructions and an expandable sample screenshot. Home and project Ask also offer a handbook reference for recognized Nethos how-to questions.
@@ -268,17 +274,33 @@ To build a graph with its own interface, try **Ask for a widget → Browse templ
 
 **Edit → Remove from dashboard** pauses refresh and moves the widget to **Ask for a widget → Removed widgets** on that dashboard. **Restore** brings back its design, settings and cached brief or connector result. On Home it also restores the saved card size and position when space permits. To erase the local definition and cached result, choose **Delete… → Delete permanently** in Removed widgets. Source tickets, Git history and copies you exported are independent of the widget.
 
+### Chat with an expanded widget
+
+On **Home** or a project’s **Overview**, open a saved card with **Expand widget → Chat**. You can close the panel to give the view more room. Opening the panel makes no model request.
+
+![Harbor branch chart alongside an answer citing mobile and api](handbook/harbor-widget-chat.png)
+
+1. **Ask** a question. In this fictional Harbor example, try “Which branch is furthest ahead? Compare it with the next one.” Expand the citation count and check mobile (14) against api (12). A valid row reference can still support a mistaken conclusion. Commit counts alone cannot tell you which change is ready.
+2. Choose **Edit view** and try “Keep the data. Build a searchable directory with expandable details and a live total of commits ahead.” Select **Preview**. Search for mobile and check that the total falls from 51 to 14. Ask for another change to refine the pending view. While a preview is visible, questions refer to it.
+3. Use **Compare saved** and **Show preview**. Choose **Apply** to replace the saved view, or **Discard**. If the data changed, reload and review it again. **Versions → Preview undo → Apply** brings back the previous design with current data. Use the regular **Edit** button for project scope, tool connections and refresh settings.
+
+**Check what goes to the model.** Open the provider row above the message box. Select a provider and model or use Settings, then choose **Inspect outgoing context**. The request includes your message, widget definition fields and column names. Ask includes source rows and the source note by default. Visual selections do not narrow those rows. Use the chat filter to narrow them or turn them off. If the panel shows partial data, narrow the request before drawing conclusions. Edit view includes the layout and defaults to omitting rows. Both modes can include up to six recent turns with that provider and model, which may quote earlier data. Row and history opt-outs on completed turns carry over. After a filtered request, reopening starts with row sharing off for that mode. Check the options before sending. A locally installed CLI can send data to its provider.
+
+**What survives a restart?** The Mac stores up to 20 completed turns with cited excerpts, a pending preview definition and up to 10 earlier designs per widget. Reopening a preview recalculates it. Unsent text, running requests, search terms and open disclosures are temporary. **Clear chat** under the provider row clears the conversation. Remove and restore retain it. Permanent deletion removes the local widget and its history. Changing project scope or the connected source can reset history. Shared configurations omit the chat and versions. Review any text in the design itself before sharing.
+
+The model can compose interactive plots, HTML and CSS around a widget’s available data. Nethos supplies search, sorting, summaries and local controls. A generated view cannot run its own scripts, call a tool or gain access to another project. To add a new source, use the widget builder and review its permissions.
+
 ### Share a widget with a teammate
 
 For a picture of the current figures, choose **Copy image** (the picture icon on a saved card), then paste into Slack or an email. The PNG includes the title and capture time in the current theme. Use **Save PNG** if clipboard access is unavailable. Copying the dependency overview includes the entire map at a readable scale. Opening a feature first gives you a snapshot of its direct dependencies instead.
 
-To share a reusable widget that updates on a teammate’s laptop, send its configuration.
+To share a reusable widget that updates on a teammate’s laptop, send its configuration. [Try a branch directory and review what the exported file contains](../../docs/sharing-widgets.md).
 
 1. On a saved card, choose **Edit → Share saved widget**. Review the title, any brief prompt and the configuration. Choose **Download JSON** or **Copy configuration**. You can attach the file in Slack or paste its contents into a message.
 2. On the receiving laptop, open the destination project’s **Overview → Ask for a widget → Import widget**. Home offers the same import for portfolio charts. Choose the file or paste the configuration. Map any project-specific filters to local values.
 3. Choose **Preview widget**, then **Add to Overview** or **Add to Home**. The chart uses the recipient’s current work. A brief uses their configured provider and quick model when they choose **Preview with my model**. A connected-task widget asks them to select their own tool or snapshot, set its project and filters, and verify the open and finished values.
 
-A configuration describes the chart and any shared prompt. Ticket rows, generated answers, provider accounts and source credentials stay on the originating laptop. The recipient owns their saved copy and its refresh schedule. Later edits on one laptop apply only there. [Tickets by status](../../docs/examples/tickets-by-status.nethos-widget.json) · [Waiting vs running agents](../../docs/examples/waiting-vs-running.nethos-widget.json).
+The export omits source rows, saved answers, chat history, earlier versions, provider accounts and connection credentials. Review the title, brief prompt, layout text, labels and field names for private wording before sending. The recipient owns their saved copy and its refresh schedule. Later edits on one laptop apply only there. [Tickets by status](../../docs/examples/tickets-by-status.nethos-widget.json) · [Waiting vs running agents](../../docs/examples/waiting-vs-running.nethos-widget.json).
 
 ## Projects
 
@@ -434,6 +456,36 @@ before applying it. Until one finds something, Plan opens with *Where does your 
 which shows what the zero-setup task lists would find before you turn them on. Plan shows when
 it last read each connected source and offers an immediate refresh.
 
+### Track just the work you need
+
+Open **Plan → Trackers** and choose **Set up** or **Edit scope**. New Jira and Linear
+connections start in **Track only**. Choose **Track and create tickets** if you want the
+tracker to offer creation and your account can write. Existing enabled connections keep
+their previous setting.
+
+- **Jira** · Choose **Find Jira projects**, tick the projects, then **Browse epics, sprints & issues**.
+  Pick an epic or a higher-level item. **Follow active sprints on refresh** includes work in
+  any active sprint in those projects. Pick a named sprint instead to keep the same sprint after rollover.
+  For nested work, check **Feature work types** and **Group features by** in **Advanced mapping**.
+- **Linear** · Choose **Find projects and teams**, select projects or teams, then **Browse cycles & issues**.
+  Follow current cycles or pick a cycle that has visible project issues. Issues without a Linear project
+  are outside this tracker. An empty current cycle can legitimately return zero.
+- **Docs in the repo** · Choose **Browse Markdown files** and pick a committed plan on the base branch.
+  Use a table with ID, Title, Story points and Status, or a heading like `## Jira 1 — Add route`
+  followed by `Story points: 3` and `Status: In progress` on separate lines. Add a Markdown link to your design file
+  using a relative path such as `specs/route.md`. Explicit file choices take priority over automatic discovery.
+  Commit changes to the tracked base before refreshing.
+
+In longer lists, search by name or ID, then use **View selected** to review the full selection.
+Use **Only these issues** to keep a shortlist or **All except these issues** to hide exceptions.
+Filters combine, so an issue outside the selected sprint stays out even when picked by key.
+**Preview scope** shows totals, examples and any gaps. Check a familiar issue and its points.
+Use **Apply to project** to save. Check the scope in **Overview** and **Plan**.
+
+Choose **Refresh trackers** after changing a status or estimate in the source. To stop following
+one ticket, edit the selection and preview again. **Turn off** stops tracking that source while
+retaining setup. Neither action deletes issues, edits the plan file or removes stored credentials.
+
 **Task lists in the repo** (off until you turn it on). The lightest way in, and the format agents
 already write plans in. Files matching the pattern (default: `PLAN*.md`, `TODO*.md`, `TASKS*.md`,
 `ROADMAP*.md`, and anything under `plans/`, `specs/`, `roadmap/` or `tasks/`) with at least three
@@ -487,10 +539,13 @@ pagination or history remains visible and withholds dates. `JIRA_API_TOKEN` in t
 For a setup walkthrough with a tested release, before-and-after estimates and screenshots of the
 Plan and epic views, see [Track a Jira epic from scope to delivery](../../docs/jira-epic-tracking.md).
 
-**Create and trace tickets.** Open *Create ticket* in Plan or a feature drawer to review the
+**Create and trace tickets.** With **Track and create tickets** enabled, open *Create ticket*
+in Plan or a feature drawer to review the
 destination project, type or team, optional parent, and Jira fix version or Linear project
 milestone. The drawer keeps the tracker link, read-back status and verification time under
-*Ticket activity*. A request with unknown acceptance stays in activity for review. The feature
+*Ticket activity*. New tickets need to match your filters before they count. Assign the sprint
+or cycle at the source, or add the new key to your shortlist and refresh.
+A request with unknown acceptance stays in activity for review. The feature
 timeline shows tracker start/completion and observed git landings separately from its target date.
 Use the Tracker API for Plan reads and ticket actions. After the scope is set up, *Vendor MCP
 access* connects to the official Jira Cloud or Linear server for supported ticket creation and

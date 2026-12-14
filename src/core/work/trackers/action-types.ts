@@ -35,13 +35,22 @@ export interface TrackerScopePreview {
   tickets: number;
   checked?: ScopeCheck;
   sample: {
-    id: string; key: string; title: string; area?: string; tickets: number;
+    id: string; key: string; title: string; area?: string; doc?: string; related?: string[]; tickets: number;
     checked: ScopeCheck;
     examples: { key: string; title: string; state: string; estimate?: number }[];
   }[];
   diagnostics: TrackerDiagnostic[];
 }
+export interface ScopeOption { id: string; label: string; parent?: string }
+export interface TrackerFocus {
+  features?: ScopeOption[];
+  periods?: ScopeOption[];
+  issues?: ScopeOption[];
+  files?: ScopeOption[];
+}
 export interface TrackerSetupOptions {
+  /** Requested separately, after choosing the project or team. */
+  focus?: TrackerFocus;
   projects: { id: string; key?: string; label: string }[];
   teams: { id: string; key: string; label: string }[];
   initiatives?: { id: string; label: string }[];

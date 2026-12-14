@@ -327,7 +327,7 @@ export function catFileBatch(root: string, names: string[]): Promise<Map<string,
         if (nl < 0) break;
         const header = buf.subarray(pos, nl).toString('utf8');
         pos = nl + 1;
-        const m = header.match(/^([0-9a-f]{40}) (\w+) (\d+)$/);
+        const m = header.match(/^([0-9a-f]{40}(?:[0-9a-f]{24})?) (\w+) (\d+)$/);
         if (!m) continue; // "<name> missing"
         const size = Number(m[3]);
         if (m[2] === 'blob') out.set(name, { sha: m[1], text: buf.subarray(pos, pos + size).toString('utf8') });

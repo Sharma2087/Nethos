@@ -14,6 +14,7 @@ import { OPEN_STATES, SHOWS, ago, dateIn, isReady, tildify } from '../format';
 import { VerdictPill } from './Health';
 import { ProjectWidgets } from './ProjectWidgets';
 import { BranchComparison } from './BranchComparison';
+import { scopeSummary } from './TrackerFocus';
 import { HealthPill, SlowestNote, forecastText, slowestFeature } from './Plan';
 
 const LANE_LIMIT = 8;
@@ -696,6 +697,7 @@ export function OverviewView({
       };
     });
 
+  const tracked = work?.trackers.filter(t => t.enabled && (t.id === 'jira' || t.id === 'linear' || (t.id === 'docs' && t.config.ledgerFiles))) ?? [];
   const populated = availableLanes.filter(l=>l.families.length||l.rows.length||l.loose.length);
   const lanes = populated.length ? populated : availableLanes;
   const hot = v.project.signals.filter((s) => s.rule === 'shared-branch' || s.severity === 'risk').slice(0, 6);
@@ -764,6 +766,16 @@ export function OverviewView({
           {slowest && !work?.progress.incomplete && <SlowestNote f={slowest} />}
         </button></>}
       </div>
+
+      {tracked.length > 0 && <div className="tw-overview-scope">
+        <strong>Tracked work</strong>
+        <div>{tracked.map(t => <div key={t.id}>
+          <span>{t.label} · {t.tickets} ticket{t.tickets === 1 ? '' : 's'}</span>
+          {(t.error || t.complete === false) && <span className="warn-text"> · Check refresh</span>}
+          {scopeSummary(t) && <span className="muted"> · {scopeSummary(t)}</span>}
+        </div>)}</div>
+        <button className="btn small" onClick={() => goto('plan')}>Open Plan</button>
+      </div>}
 
       <ProjectWidgets previewJob={previewJob} clearPreview={clearPreview} key={v.project.id} project={v.project} nav={{ project: (_id, tab, branch) => { if (branch) open(branch); else if (tab) goto(tab); }, thread: (id) => openThread?.(id) }} notify={notify} startAsk={widgetAsk} clearStartAsk={clearWidgetAsk} />
 

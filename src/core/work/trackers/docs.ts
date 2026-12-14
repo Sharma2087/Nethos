@@ -18,10 +18,10 @@ const docCache = new Map<string, LedgerDoc | null>();
 const treeCache = new Map<string, { path: string; sha: string }[]>();
 
 export async function lsTree(root: string, rev: string, paths?: string[]): Promise<{ path: string; sha: string }[]> {
-  const res = await git(root, ['ls-tree', '-r', '--full-tree', rev, ...(paths ? ['--', ...paths] : [])], 30_000);
+  const res = await git(root, ['ls-tree', '-rz', '--full-tree', rev, ...(paths ? ['--', ...paths] : [])], 30_000);
   const out: { path: string; sha: string }[] = [];
-  for (const l of res.stdout.split('\n')) {
-    const m = l.match(/^\d+ blob ([0-9a-f]{40})\t(.+)$/);
+  for (const l of res.stdout.split('\0')) {
+    const m = l.match(/^\d+ blob ([0-9a-f]{40}(?:[0-9a-f]{24})?)\t(.+)$/);
     if (m) out.push({ sha: m[1], path: m[2] });
   }
   return out;
@@ -52,7 +52,7 @@ export async function markdownOnBase(root: string, baseSha: string): Promise<{ p
 /** Base's ledgers, overlaid with the further-along copies on open branches. */
 type Merged = { doc: LedgerDoc; tickets: TrackerTicket[]; followUps: Map<string, FollowUp> };
 
-async function collectLedgers(root: string, baseSha: string, pattern: RegExp, open: Branch[]): Promise<Map<string, Merged>> {
+async function collectLedgers(root: string, baseSha: string, pattern: Pick<RegExp, 'test'>, open: Branch[]): Promise<Map<string, Merged>> {
   const base = (await markdownOnBase(root, baseSha)).filter((e) => pattern.test(e.path));
   await parseBlobs(root, base);
   const out = new Map<string, Merged>();
@@ -112,13 +112,31 @@ const areaOf = (p: string) => {
  * Design docs that sit next to a ledger. With one ledger in the folder, all of
  * them; with several, only those that share the ledger's leading name word.
  */
-function relatedDocs(ledger: string, all: { path: string }[], pattern: RegExp): TrackerFeature['related'] {
+function relatedDocs(ledger: string, all: { path: string }[], pattern: Pick<RegExp, 'test'>, reading: string[] = []): TrackerFeature['related'] {
   const dir = path.dirname(ledger);
   const siblings = all.filter((e) => path.dirname(e.path) === dir && e.path !== ledger);
   const ledgers = siblings.filter((e) => pattern.test(e.path)).length + 1;
   const stem = path.basename(ledger).split(/[_-]/)[0].toUpperCase();
   const docs = siblings.filter((e) => !pattern.test(e.path) && READING.test(path.basename(e.path)) && (ledgers === 1 || path.basename(e.path).toUpperCase().startsWith(stem)));
-  return docs.slice(0, 8).map((e) => ({ title: docTitle(e.path), path: e.path }));
+  const explicit: string[] = [];
+  for (const ref of reading) {
+    if (/^(?:[a-z]+:|[\\/])/i.test(ref)) continue;
+    let file: string;
+    try { file = path.posix.join(dir, decodeURIComponent(ref)); } catch { continue; }
+    if (file !== ledger && !pattern.test(file) && all.some(entry => entry.path === file)) explicit.push(file);
+  }
+  return [...new Set([...explicit, ...docs.map(e => e.path)])].slice(0, 8).map(file => ({ title: docTitle(file), path: file }));
+}
+
+export function selectedLedgers(raw: unknown): string[] {
+  if (!raw) return [];
+  let items: unknown;
+  try { items = JSON.parse(String(raw)); } catch { throw new Error('Choose Markdown files from the repository.'); }
+  if (!Array.isArray(items) || items.length > 100 || items.some(file => typeof file !== 'string' ||
+      !/\.md$/i.test(file) || file.length > 1024 || /[\0\r\n]/.test(file) || file.startsWith('/') || file.split('/').includes('..'))) {
+    throw new Error('Choose up to 100 Markdown files in this repository.');
+  }
+  return [...new Set<string>(items)];
 }
 
 export const docsTracker: Tracker = {
@@ -128,7 +146,8 @@ export const docsTracker: Tracker = {
   defaultEnabled: true,
   ttlMs: 0,
   fields: [
-    { key: 'pattern', label: 'Ledger files (regex)', placeholder: '(JIRA_BREAKDOWN|BACKLOG|TICKETS)[^/]*\\.md$', help: 'Matched against each file path on the base branch.' },
+    { key: 'ledgerFiles', label: 'Selected Markdown files', advanced: true },
+    { key: 'pattern', advanced: true, label: 'Ledger files (regex)', placeholder: '(JIRA_BREAKDOWN|BACKLOG|TICKETS)[^/]*\\.md$', help: 'Matched against each file path on the base branch.' },
     { key: 'mirror', label: 'Mirror ledger tickets', options: [{ value: 'auto', label: 'Detect exact linked copies' }, { value: 'jira', label: 'These ledger tickets mirror Jira' }, { value: 'linear', label: 'These ledger tickets mirror Linear' }, { value: 'github', label: 'These ledger tickets mirror GitHub' }, { value: 'separate', label: 'Keep ledger work independent' }], help: 'A matching ID is used only in the source you choose. Confirmed copies count once; unrelated tickets stay separate.', advanced: true },
   ],
   validate(config) {
@@ -142,26 +161,43 @@ export const docsTracker: Tracker = {
     }
     const mirror = String(config.mirror || 'auto');
     if (!['auto', 'separate', 'jira', 'linear', 'github'].includes(mirror)) throw new Error('Choose how ledger copies should be handled.');
-    return { ...config, pattern, mirror };
+    const files = selectedLedgers(config.ledgerFiles);
+    return { ...config, pattern, mirror, ledgerFiles: files.length ? JSON.stringify(files) : '' };
+  },
+  async setupOptions(ctx) {
+    if (!ctx.baseSha) throw new Error('Choose a base branch with committed Markdown files first.');
+    const all = await markdownOnBase(ctx.project.root, ctx.baseSha);
+    const ranked = [...all].sort((a, b) => Number(/jira|ticket|backlog/i.test(b.path)) - Number(/jira|ticket|backlog/i.test(a.path)) || a.path.localeCompare(b.path));
+    const files = ranked.slice(0, 3000).map(({ path }) => ({ id: path, label: path }));
+    return { projects: [], teams: [], versionsByProject: {}, complete: files.length === ranked.length, focus: { files },
+      diagnostics: ranked.length === files.length ? [] : [{ code: 'FILES_LIMIT', message: 'Showing the first 3,000 Markdown files. Use Advanced mapping for other paths.' }] };
   },
   async collect(ctx: TrackerContext): Promise<TrackerFeature[]> {
+    const files = selectedLedgers(ctx.config.ledgerFiles);
+    if (!ctx.baseSha && files.length) throw new Error('Cannot read the selected files without a base branch.');
     if (!ctx.baseSha) return [];
-    let pattern: RegExp;
-    try {
+    let pattern: Pick<RegExp, 'test'>;
+    if (files.length) {
+      const selected = new Set(files);
+      pattern = { test: (file: string) => selected.has(file) };
+    } else try {
       pattern = new RegExp(String(ctx.config.pattern || ctx.settings.work.ledgerPattern), 'i');
     } catch {
       pattern = /JIRA_BREAKDOWN[^/]*\.md$/i;
     }
     const root = ctx.project.root;
     const [ledgers, all] = await Promise.all([collectLedgers(root, ctx.baseSha, pattern, ctx.open), markdownOnBase(root, ctx.baseSha)]);
+    const missing = files.filter(file => !ledgers.has(file));
+    if (missing.length) ctx.scopeIncomplete?.(`No readable ticket rows in ${missing.join(', ')}. Check the commit, file name, IDs and points or status fields.`);
     return [...ledgers].map(([p, { doc, tickets, followUps }]) => ({
       id: p,
       key: doc.key,
       title: doc.title,
       area: areaOf(p),
       doc: p,
-      related: relatedDocs(p, all, pattern),
-      tickets,
+      related: relatedDocs(p, all, pattern, doc.reading),
+      // A numbered local plan may restart from Jira 1 in every document.
+      tickets: tickets.map(t => t.localNumber ? { ...t, canonicalId: `docs:${p}#${t.id}` } : t),
       followUps: [...followUps.values()],
       hasStatus: doc.hasStatus,
       branchHint: doc.branchHint,

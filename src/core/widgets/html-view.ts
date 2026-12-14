@@ -6,16 +6,18 @@ import type { WidgetData } from './types';
 import { MAX_VIEW_LENGTH, widgetPlot } from './plot-grammar';
 
 const tags = new Set('article section aside header footer main div span p h1 h2 h3 h4 strong b em i small code pre blockquote hr br ul ol li dl dt dd figure figcaption table thead tbody tfoot tr th td caption details summary meter progress label input select option style mark sub sup kbd widget-rows'.split(' '));
-const attrs = new Set('class id style title role aria-label aria-labelledby aria-describedby open name for value max min low high optimum step colspan rowspan scope checked selected type'.split(' '));
-const token = /{{(title|label|value|row\.[A-Za-z_][\w-]{0,63})}}/g;
+const attrs = new Set('class id style title role aria-label aria-live aria-labelledby aria-describedby open name for value max min low high optimum step colspan rowspan scope checked selected type'.split(' '));
+const token = /{{(title|label|value|rows\.count|(?:sum|mean|min|max|row)\.[A-Za-z_][\w-]{0,63})}}/g;
 const escape = (text: string) => text.replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]!));
 const unsafeCSS = /@import|url\s*\(|image-set\s*\(|[<>\\]/i;
-const fail = (message: string): never => { throw new Error(message); };
+export class WidgetLayoutError extends Error {}
+const fail = (message: string): never => { throw new WidgetLayoutError(message); };
 
 export const htmlGuide = [
   'For a custom interactive layout, expandable cards or HTML, add html to a supported recipe. The host fills it from the live dataset each refresh.',
   'Use a well-formed HTML fragment with quoted attributes and closed tags. Native details/summary, checkbox/radio/range inputs, tables, meters, plain CSS and theme colors var(--ink), var(--surface), var(--accent) work. No scripts, links, external assets or forms.',
-  'Use <widget-rows>...</widget-rows> once to repeat a layout for the visible data. Optional attributes searchable="true" and sortable="true" add local filter and ordering controls. Inside, {{label}} and {{value}} show the row label and value. {{row.FIELD}} addresses a displayed column. {{title}} is the widget title. Bind in text, or value="{{value}}" on a meter or progress element. Include a live binding. Keep the layout usable at card and window widths.',
+  'Use <widget-rows>...</widget-rows> to repeat a layout for the visible data. Up to four separate regions can share one row filter and ordering. Optional attributes searchable="true" and sortable="true" add local filter and ordering controls. Inside, {{label}} and {{value}} show the row label and value. {{row.FIELD}} addresses a displayed column. {{title}} is the widget title. Bind in text. On meter or progress use value="{{value}}" or value="{{row.FIELD}}" and optionally max="{{max.FIELD}}". Include a live binding. Keep the layout usable at card and window widths.',
+  'Outside widget-rows use {{rows.count}}, {{sum.FIELD}}, {{mean.FIELD}}, {{min.FIELD}} or {{max.FIELD}} in headings and summaries. They recalculate over all filtered rows, including those beyond the display limit. FIELD is the exact numeric column key in columns, e.g. {{sum.ahead}} for columns ["branch","ahead"]. Use total for series and value for a stat.',
   'For graph workspaces place one <widget-plot>JSON</widget-plot> at the root. Inside use a Vega-Lite specification with marks, layered or concatenated views, encoding, tooltips and local selection or range parameters. Omit data/datasets. The host binds label, value and visible source columns. Escape XML-sensitive text inside the JSON. The plot appears above the optional HTML details and follows the same row filter. Use this for interactive combinations beyond the chart presets.',
   'Example html: <widget-plot>{"mark":"tick","encoding":{"x":{"field":"value","type":"quantitative"},"y":{"field":"label","type":"nominal"}}}</widget-plot><widget-rows searchable="true"><details><summary>{{label}}</summary><p>{{value}}</p></details></widget-rows>.',
 ].join(' ');
@@ -55,7 +57,7 @@ function compile(source: unknown) {
       const text = node.nodeValue ?? '';
       const rest = text.replace(token, (_,name:string) => {
         if (name !== 'title') {
-          if (!inside) fail('Place live row fields inside widget-rows.');
+          if (!inside && (name === 'value' || name === 'label' || name.startsWith('row.'))) fail('Place live row fields inside widget-rows.');
           live = true;
         }
         return '';
@@ -73,12 +75,12 @@ function compile(source: unknown) {
     }
     if (node.nodeType !== 1 || !tags.has(tag) || el.namespaceURI) fail('Use supported HTML elements and native controls.');
     if (tag === 'widget-rows') {
-      if (++repetitions > 1) fail('Use one widget-rows element.');
+      if (inside || ++repetitions > 4) fail('Use up to four separate widget-rows regions without nesting.');
       for (const a of Array.from(el.attributes)) {
         if (!['searchable','sortable'].includes(a.name) || a.value !== 'true') fail('Use searchable="true" or sortable="true" on widget-rows.');
       }
-      searchable = el.hasAttribute('searchable');
-      sortable = el.hasAttribute('sortable');
+      searchable ||= el.hasAttribute('searchable');
+      sortable ||= el.hasAttribute('sortable');
     }
     if (tag === 'style' && (inside || unsafeCSS.test(el.textContent || '') || (el.textContent || '').includes('{{'))) fail('Use local, static CSS in this layout.');
     if (tag === 'input' && !['checkbox','radio','range'].includes(el.getAttribute('type') || '')) fail('Use a checkbox, radio button or range control.');
@@ -86,7 +88,11 @@ function compile(source: unknown) {
       if (tag === 'widget-rows') continue;
       if (!attrs.has(a.name) || a.name === 'style' && unsafeCSS.test(a.value)) fail('This layout contains an unsupported attribute or external style.');
       if (a.value.includes('{{') || a.value.includes('}}')) {
-        if (!inside || !['meter','progress'].includes(tag) || a.name !== 'value' || a.value !== '{{value}}') fail('Use live fields in text or in a meter value.');
+        const measurement=['meter','progress'].includes(tag) && ['min','max','value'].includes(a.name);
+        const single=a.value.match(token);
+        if (!measurement || single?.length!==1 || single[0]!==a.value ||
+          (!inside && /^{{(?:row\.|label|value)/.test(a.value)) || a.value==='{{title}}' || a.value==='{{label}}')
+          fail('Use live fields only in text or a numeric meter or progress attribute.');
         live = true;
       }
     }
@@ -95,7 +101,7 @@ function compile(source: unknown) {
   const roots = Array.from(doc.documentElement!.childNodes);
   roots.forEach(n => check(n,false,0));
   if (!live) fail('Bind a row label or value so this widget updates with its data.');
-  return {roots,repeatNodes,nodes,searchable,sortable,plot};
+  return {roots,repeatNodes,nodes,searchable,sortable,plot,repetitions};
 }
 
 export function htmlHasArc(source:string, donut:boolean): boolean {
@@ -125,7 +131,7 @@ const activityPlot = {
 export const MONTHLY_WORKSPACE = '<widget-plot>'+JSON.stringify(activityPlot)+'</widget-plot><widget-rows searchable="true" sortable="true"><details><summary>{{label}}</summary><p>{{value}} commits</p></details></widget-rows>';
 const collator = new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 export function renderWidgetHtml(source: string, title: string, data: WidgetData, filter = '', order: WidgetOrder = 'source') {
-  const {roots,repeatNodes,nodes,searchable,sortable,plot} = compile(source);
+  const {roots,repeatNodes,nodes,searchable,sortable,plot,repetitions} = compile(source);
   const sourceRows = items(data);
   const term = searchable ? filter.trim().toLocaleLowerCase() : '';
   const rows = term ? sourceRows.filter(row => [row.label,row.value,...Object.values(row.fields)]
@@ -137,29 +143,61 @@ export function renderWidgetHtml(source: string, title: string, data: WidgetData
     return order === 'highest' ? -comparison : comparison;
   });
   const limit = Math.min(60, Math.max(1,Math.floor((1250-nodes)/Math.max(repeatNodes,1))));
-  let renderedRows = 0, bytes = 0;
+  let renderedRows = repetitions ? Math.min(limit,rows.length) : 0;
+  function binding(row:Item,field:string) {
+    if (Object.hasOwn(row.fields,field)) return row.fields[field];
+    // The same implicit value available in {{value}} and in interactive plots.
+    if (field==='value' && (data.kind==='series' || (data.kind==='chart'||data.kind==='table') && data.columns.length===2))
+      return row.value;
+    return fail('The layout asks for an unavailable column '+field+'. Check the listed fields.');
+  }
+  const summaries = new Map<string,string>([['rows.count',String(rows.length)]]);
+  function summary(name:string) {
+    if (summaries.has(name)) return summaries.get(name)!;
+    const [operation,field] = name.split('.');
+    const values=rows.map(row=>{
+      const cell=binding(row,field);
+      if (cell===undefined || !String(cell).trim() || !Number.isFinite(Number(cell)))
+        fail('Choose a numeric field for the summary.');
+      return Number(cell);
+    });
+    const sum=values.reduce((n,v)=>n+v,0);
+    const result=operation==='sum'?sum:operation==='mean'?sum/values.length:
+      operation==='min'?Math.min(...values):Math.max(...values);
+    const formatted=values.length && Number.isFinite(result)?String(Number(result.toFixed(4))):'—';
+    summaries.set(name,formatted);
+    return formatted;
+  }
   const render = (node: Node, row?: Item): string => {
     if (node.nodeType === 3) return escape((node.nodeValue || '').replace(token,(_,name:string) => {
       if (name === 'title') return title;
       if (name === 'label' || name === 'value') return row?.[name] || '';
+      if (!name.startsWith('row.')) return summary(name);
       const field = name.slice(4);
-      if (!row || !Object.hasOwn(row.fields,field)) fail('The layout asks for an unavailable column. Refine it or view the source data.');
-      return String(row!.fields[field] ?? '');
+      return String(binding(row!,field) ?? '');
     }));
     const el = node as Element, tag = el.tagName;
     if (tag === 'widget-plot') return '';
     const children = (item?:Item) => Array.from(el.childNodes).map(n => render(n,item)).join('');
     if (tag === 'widget-rows') {
-      let html = '';
+      let html = '', bytes = 0, shown = 0;
       for (const item of rows.slice(0,limit)) {
         const part = children(item);
-        if (bytes + part.length > 40_000) break;
-        bytes += part.length; renderedRows++; html += part;
+        if (bytes + part.length > 40_000/repetitions) break;
+        bytes += part.length; shown++; html += part;
       }
+      if (rows.length && !shown) fail('A row is too large for this layout. Simplify the repeated content.');
+      renderedRows=Math.min(renderedRows,shown);
       return html;
     }
     const attributes = Array.from(el.attributes).map(a => {
-      const value = a.value === '{{value}}' ? row?.value || '' : a.value;
+      let value = a.value;
+      if (value.startsWith('{{')) {
+        const key=value.slice(2,-2);
+        const raw=key==='value'?row?.value:key.startsWith('row.')?binding(row!,key.slice(4)):summary(key);
+        if (raw===undefined || !String(raw).trim() || !Number.isFinite(Number(raw))) fail('Use a numeric meter or progress field.');
+        value=String(Number(raw));
+      }
       return ' '+a.name+'="'+escape(value)+'"';
     }).join('');
     if (['hr','br','input'].includes(tag)) return '<'+tag+attributes+'>';

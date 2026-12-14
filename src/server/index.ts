@@ -515,7 +515,7 @@ export async function startServer(opts: {
         const secret = typeof b?.token === 'string' ? b.token : undefined;
         if (secret && (secret.length > 4096 || /[\r\n]/.test(secret))) return json(res, 400, { error: 'The token must fit on one line.' });
         switch (p) {
-          case '/api/tracker/workspace/discover': return json(res, 200, await engine.trackerSetupOptions(project, id, b.config ?? {}, secret));
+          case '/api/tracker/workspace/discover': return json(res, 200, await engine.trackerSetupOptions(project, id, b.config ?? {}, secret, b.browse === true));
           case '/api/tracker/workspace/preview': return json(res, 200, await engine.previewTracker(project, id, b.config ?? {}, secret));
           case '/api/tracker/workspace/apply': return json(res, 200, await engine.applyTracker(project, id, b.config ?? {}, secret));
           case '/api/tracker/workspace/options': return json(res, 200, await engine.trackerCreateOptions(project, id, b.selection ?? {}));
@@ -718,6 +718,11 @@ export async function startServer(opts: {
       const b = await readBody(req);
       try {
         switch (p.slice('/api/widgets/'.length)) {
+          case 'studio': {
+            const controller=new AbortController();
+            res.once('close',()=>controller.abort());
+            return json(res,200,await widgets.studio(b,controller.signal));
+          }
           case 'start-design':
             return json(res,202,drafts.start(b));
           case 'design':

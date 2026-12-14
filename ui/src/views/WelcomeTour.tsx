@@ -29,7 +29,7 @@ const scenes = [
   { name:'Tools hub', page:'tools', title:'Add an optional source', question:'How do I use Tools hub?',
     copy:'For external data, choose Connected tools → Tools hub → Add connection. Verify the project, account and permissions before Read now. Scheduled refresh is optional.' },
   { name:'Usage', page:'usage', title:'Check the last reported balance',
-    copy:'Expand Sources and select a balance under Claude or Codex. Check when it was read. Need directions later? Guide → Ask a question works offline with Local handbook.' },
+    copy:'Expand Sources and select a balance under Claude or Codex. Check when it was read. Practice another task in Guide → Tutorials, or get offline directions in Guide → Ask a question.' },
 ] as const;
 const tasks = ['Search API','Release notes','Cache tests','Review queue','Client rollout'];
 

@@ -21,6 +21,7 @@ docs/away/pair.png
 docs/away/passkey.png
 docs/away/phone-light.png
 docs/away/phone.png
+docs/examples/branch-directory.nethos-widget.json
 docs/examples/tickets-by-status.nethos-widget.json
 docs/examples/waiting-vs-running.nethos-widget.json
 docs/field-guide/DESIGN.md
@@ -75,6 +76,7 @@ docs/merge-and-ci.md
 docs/project-memory-review.md
 docs/record-schema.md
 docs/shared-context.md
+docs/sharing-widgets.md
 docs/thread-queue-and-project-coordination.md
 docs/tools-hub.md
 docs/workflow-decision-review.md
@@ -240,6 +242,8 @@ src/core/widgets/portfolio.ts
 src/core/widgets/presentation.ts
 src/core/widgets/query.ts
 src/core/widgets/recipe.ts
+src/core/widgets/studio-model.ts
+src/core/widgets/studio.ts
 src/core/widgets/types.ts
 src/core/work/dependency-order.ts
 src/core/work/estimate-coverage.ts
@@ -256,6 +260,7 @@ src/core/work/status-display.ts
 src/core/work/trackers/access.ts
 src/core/work/trackers/action-types.ts
 src/core/work/trackers/docs.ts
+src/core/work/trackers/focus.ts
 src/core/work/trackers/github.ts
 src/core/work/trackers/index.ts
 src/core/work/trackers/jira.ts
@@ -414,6 +419,7 @@ test/widget-source-lifecycle.test.ts
 test/widget-source-pages.test.ts
 test/widget-source-providers.test.ts
 test/widget-source-tasks.test.ts
+test/widget-studio.test.ts
 test/widgets.test.ts
 test/work-population.test.ts
 test/workflow-briefing.test.ts
@@ -425,6 +431,7 @@ ui/index.html
 ui/public/Nethos-Agent-Guide.md
 ui/public/Nethos-Field-Guide.pdf
 ui/public/Nethos-Manual.md
+ui/public/docs/examples/branch-directory.nethos-widget.json
 ui/public/docs/examples/tickets-by-status.nethos-widget.json
 ui/public/docs/examples/waiting-vs-running.nethos-widget.json
 ui/public/handbook/ask.jpg
@@ -443,6 +450,7 @@ ui/public/handbook/harbor-pin.png
 ui/public/handbook/harbor-plan-ask.png
 ui/public/handbook/harbor-requests.png
 ui/public/handbook/harbor-setup.png
+ui/public/handbook/harbor-widget-chat.png
 ui/public/handbook/health.jpg
 ui/public/handbook/home.jpg
 ui/public/handbook/inbox.jpg
@@ -584,9 +592,11 @@ ui/src/views/Throughput.tsx
 ui/src/views/TicketState.tsx
 ui/src/views/ToolHub.tsx
 ui/src/views/Tools.tsx
+ui/src/views/TrackerFocus.tsx
 ui/src/views/TrackerPreview.tsx
 ui/src/views/TrackerTickets.tsx
 ui/src/views/Trackers.tsx
+ui/src/views/Tutorial.tsx
 ui/src/views/ViewHelp.tsx
 ui/src/views/WelcomeTour.tsx
 ui/src/views/Widget.tsx
@@ -594,6 +604,7 @@ ui/src/views/WidgetAppearance.tsx
 ui/src/views/WidgetCard.tsx
 ui/src/views/WidgetHtml.tsx
 ui/src/views/WidgetMaker.tsx
+ui/src/views/WidgetStudio.tsx
 ui/src/views/WidgetTransfer.tsx
 ui/src/views/Work.tsx
 ui/src/views/WorkflowDialogs.tsx
@@ -624,9 +635,12 @@ ui/src/views/thread-messaging.css
 ui/src/views/thread-review.css
 ui/src/views/tool-hub.css
 ui/src/views/tracker-workspace.css
+ui/src/views/tutorial.css
+ui/src/views/tutorials.ts
 ui/src/views/useWidgets.ts
 ui/src/views/view-help.css
 ui/src/views/welcome-guide.css
+ui/src/views/widget-studio.css
 ui/src/views/widget-transfer.css
 ui/src/views/widget-workspace.css
 ui/src/views/widgetSourceForm.ts

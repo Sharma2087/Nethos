@@ -4,6 +4,7 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import { HANDBOOK } from '../../../src/core/guide-handbook';
 import { Icon, type IconName } from '../icons';
+import { HelpMode, TutorialPlayer } from './Tutorial';
 import './view-help.css';
 
 type ProjectTab = 'overview' | 'chats' | 'coord' | 'inbox' | 'plan' | 'work' | 'health' | 'ask';
@@ -44,7 +45,7 @@ const sections = {
   graph: section('plan','Dependency graph','Trace which features depend on one another and inspect the evidence for each link.', [['layers','Prerequisite'],['compare','Link'],['layers','Dependent']], 'Select a feature to focus on its neighbors. Open the ticket dependencies for a closer look.'),
   merge: section('plan','Merge order','See which branch can land next and which check is holding it up.', [['branch','Order'],['merge','Rehearse'],['check','Verify']], 'Nethos reads GitLab. Approve and merge there.'),
   forecast: section('plan','Forecast','Explore how the current scope and observed pace affect the estimated finish.', [['layers','Scope'],['activity','Pace'],['check','Estimate']], 'Check the available history and adjust the what-if inputs to compare outcomes.'),
-  trackers: section('plan','Trackers','Choose which work items supply this project’s features and delivery counts.', [['plug','Source'],['sliders','Scope'],['layers','Features']], 'Review the source configuration and last successful refresh before interpreting its counts.'),
+  trackers: section('plan','Trackers','Choose which work items supply this project’s features and delivery counts.', [['plug','Source'],['sliders','Scope'],['layers','Features']], 'Choose a project, then browse Jira epics and sprints or Linear cycles and issues. For local plans, browse Markdown files. Preview the counted work before applying. Track only keeps ticket creation off.'),
   branches: section('work','Branches','Inspect local branches and compare their work with the selected base.', [['branch','Branch'],['compare','Base'],['check','Review']], 'Open the branch name for changes, readiness and linked threads.'),
   workThreads: section('work','Threads','Inspect the individual conversations attached to this project and its checkouts.', [['terminal','Tool'],['message','Thread'],['folder','Checkout']], 'Open a conversation to read its status and latest exchange.'),
   cleanup: section('work','Clean up','Find checkouts that may be ready to remove and work that still needs preserving.', [['folder','Checkout'],['branch','Local changes'],['check','Review']], 'Inspect the path, ownership and dirty files before using any cleanup command.'),
@@ -67,6 +68,8 @@ export function ViewHelp({ tab, selected, project }: { tab: ProjectTab; selected
   const child = selected && sections[selected].tab === tab ? sections[selected] : undefined;
   const [parent, setParent] = useState(false);
   const topic = child && !parent ? child : primary;
+  const lesson = selected && child && !parent ? selected : tab === 'coord' ? 'coordinate' : tab;
+  const [tutorial, setTutorial] = useState<boolean | null>(null);
   const name = child?.title ?? primary.title;
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -76,11 +79,11 @@ export function ViewHelp({ tab, selected, project }: { tab: ProjectTab; selected
   }
   const title = useId();
   return <>
-    <button type="button" className="view-info" aria-label={'About ' + name} title={'About ' + name}
-      aria-haspopup="dialog" onClick={() => { setParent(false); dialog.current?.showModal(); }}>
+    <button type="button" className="view-info" aria-label={'About ' + name} title={'About ' + name + ' · Tutorial and reference'}
+      aria-haspopup="dialog" onClick={() => { setParent(false); setTutorial(true); dialog.current?.showModal(); }}>
       <Icon name="info" size={17} />
     </button>
-    <dialog ref={dialog} className="view-help-dialog" aria-labelledby={title}
+    <dialog ref={dialog} className="view-help-dialog" aria-labelledby={title} onClose={() => setTutorial(null)}
       onClick={event => { if (event.target === dialog.current) dialog.current?.close(); }}>
       <div className="view-help-sheet">
         <header><div className="view-help-location"><Icon name="folder" size={14} /><span>{project}</span>
@@ -89,15 +92,21 @@ export function ViewHelp({ tab, selected, project }: { tab: ProjectTab; selected
         <button autoFocus className="view-info" aria-label="Close view help" onClick={() => dialog.current?.close()}><Icon name="close" /></button></header>
         <h2 id={title} ref={heading} tabIndex={-1}>{topic.title}</h2>
         <p>{topic.description}</p>
-        <ol className="view-help-flow" key={topic.title} aria-label="How this view works">
-          {topic.flow.map(([icon,label]) => <li key={label}><span><Icon name={icon} size={19}/></span>{label}</li>)}
-        </ol>
-        {selected==='merge'&&!parent&&child&&<ol className="view-help-steps">
-          <li><strong>Set up plan</strong> or <strong>Edit plan</strong>. Add local branches, or choose GitLab access and <strong>Find open MRs</strong>.</li>
-          <li>Put prerequisites first. <strong>Save and check</strong> shows the next step. Open <strong>Evidence</strong> to inspect commits and pipelines.</li>
-          <li>After a merge, choose <strong>Check now</strong>. With base CI enabled, wait for the merged commit’s push pipeline.</li>
-        </ol>}
-        <p>{topic.action}</p>
+        {tutorial !== null && <>
+          <HelpMode tutorial={tutorial} change={setTutorial}/>
+          <TutorialPlayer id={lesson} active={tutorial}/>
+        </>}
+        {tutorial === false && <>
+          <ol className="view-help-flow" key={topic.title} aria-label="How this view works">
+            {topic.flow.map(([icon,label]) => <li key={label}><span><Icon name={icon} size={19}/></span>{label}</li>)}
+          </ol>
+          {selected==='merge'&&!parent&&child&&<ol className="view-help-steps">
+            <li><strong>Set up plan</strong> or <strong>Edit plan</strong>. Add local branches, or choose GitLab access and <strong>Find open MRs</strong>.</li>
+            <li>Put prerequisites first. <strong>Save and check</strong> shows the next step. Open <strong>Evidence</strong> to inspect commits and pipelines.</li>
+            <li>After a merge, choose <strong>Check now</strong>. With base CI enabled, wait for the merged commit’s push pipeline.</li>
+          </ol>}
+          <p>{topic.action}</p>
+        </>}
         {child && parent && <button className="link-quiet view-help-return" onClick={() => showParent(false)}>About {child.title} <Icon name="chevronRight" size={13}/></button>}
       </div>
     </dialog>

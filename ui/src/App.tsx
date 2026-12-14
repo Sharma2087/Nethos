@@ -604,7 +604,7 @@ export function App() {
 
   const guideProject = !homeOpen && !toolsOpen ? data?.project.id : undefined;
   const selectedChat = guideProject && tab === 'chats' ? chatByProject[guideProject] : undefined;
-  const guideHost = <DesktopGuide dock={guideDock} request={guideRequest} compact={collapsed}
+  const guideHost = <DesktopGuide dock={guideDock} request={guideRequest} compact={collapsed} section={guideProject ? helpSection : undefined}
     context={{ screen: !overview ? 'loading' : toolsOpen ? 'tools' : homeOpen ? 'home' : tab,
       project: guideProject, thread: data?.sessions.some(s => s.id === selectedChat && !s.closed) ? selectedChat : undefined }}
     projects={overview?.projects ?? []} blocked={!!(sampleOpen || editor || settingsOpen || notesOpen || chooseWorkflow || thread || drawer || feature)}

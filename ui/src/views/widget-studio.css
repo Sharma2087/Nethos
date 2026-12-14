@@ -1,0 +1,98 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.widget-stage { display:contents; }
+.widget-surface:modal .widget-stage {
+  display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto;
+  min-height:0; flex:1;
+}
+.widget-surface:modal .widget-stage:has(.studio-chat) {
+  grid-template-columns:minmax(0,1fr) clamp(344px,31vw,480px);
+  grid-template-rows:auto minmax(0,1fr);
+}
+.widget-surface:modal .widget-stage > .widget-content {
+  grid-column:1; grid-row:1; min-width:0; max-width:1440px;
+}
+.widget-surface:modal .widget-stage:has(.studio-chat) > .widget-content {
+  grid-row:2; padding:clamp(16px,2.5vw,36px);
+}
+.widget-surface:modal .widget-stage:has(.studio-proposal:not([hidden])) > .widget-content:first-child,
+.widget-surface:modal .studio-proposal[hidden] { display:none; }
+.widget-surface:modal .widget-toolbar { gap:8px; padding-block:12px; }
+.widget-surface:modal .widget-heading { flex:1 1 216px; }
+.widget-surface:modal .widget-toolbar { padding-inline-end:20px; }
+.widget-surface:modal .widget-page:has(.studio-review) .wg-head { display:none; }
+@media (min-width:781px) and (max-width:1100px) {
+  .widget-surface:modal .wg-head :is(.wg-asof,.snapshot-copy span) { display:none; }
+  .widget-surface:modal .widget-toolbar { gap:4px; }
+}
+.widget-surface:modal .home-sec-title { font-weight:600; }
+.widget-chat-toggle, .studio-details, .studio-invite button, .studio-start button {
+  display:flex; align-items:center; gap:8px;
+}
+.studio-chat {
+  grid-column:2; grid-row:1/-1; display:flex; flex-direction:column; min-height:0; min-width:0;
+  border-inline-start:1px solid var(--line); background:var(--panel); overflow:auto;
+  line-height:1.5; font-size:14px; overflow-wrap:anywhere; text-align:start;
+}
+.studio-chat :is(header button,.studio-details,.studio-start button),.studio-invite button {
+  border:0; background:transparent; color:var(--ink-2); font:inherit; cursor:pointer; text-align:start;
+}
+.studio-chat :is(header button,.studio-details,.studio-start button):hover,.studio-invite button:hover {
+  background:var(--accent-soft); color:var(--ink);
+}
+.studio-chat :is(button,textarea,select,input,summary):focus-visible,.studio-invite button:focus-visible {
+  outline:2px solid var(--accent); outline-offset:-2px;
+}
+.studio-chat header {
+  flex:none; display:flex; padding:8px 12px; gap:4px; align-items:center; border-bottom:1px solid var(--line);
+}
+.studio-chat header button { font-size:13px; font-weight:500; padding:8px 12px; border-radius:8px; }
+.studio-chat header button:last-child { margin-inline-start:auto; display:flex; padding:8px; }
+.studio-chat header [aria-pressed=true] { background:var(--accent-soft); color:var(--accent); }
+.studio-chat h3 { margin:0 0 8px; font-size:16px; font-weight:600; }
+.studio-chat small,.studio-review small { display:block; font-size:12px; color:var(--ink-2); font-variant-numeric:tabular-nums; }
+.studio-chat summary { cursor:pointer; }
+.studio-log { flex:1 1 200px; min-height:100px; padding:20px; overflow:auto; overscroll-behavior:contain; }
+.studio-log article + article { margin-top:24px; }
+.studio-log .reply-markdown { font-size:14px; line-height:1.55; margin-block:8px; }
+.studio-log .reply-markdown :is(h1,h2,h3,h4) { font-size:15px; }
+.studio-log .reply-markdown pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+.studio-start p { color:var(--ink-2); margin:0 0 20px; }
+.studio-chat .studio-start button { color:var(--ink); padding:12px; font-size:13px; border:1px solid var(--line); border-radius:12px; }
+.studio-start .icon,.studio-details .icon { flex:none; }
+.studio-question { margin:0 0 16px auto; padding:8px 12px; max-width:92%; width:fit-content; background:var(--accent-soft); border-radius:12px 12px 4px 12px; white-space:pre-wrap; }
+.studio-evidence { font-size:12px; color:var(--ink-2); font-variant-numeric:tabular-nums; }
+.studio-evidence p { padding-inline-start:12px; border-inline-start:2px solid var(--accent); color:var(--ink); }
+.studio-version { display:grid; gap:4px; justify-items:start; padding:16px 0; border-top:1px solid var(--line); }
+.studio-version .btn { margin-top:8px; }
+.studio-compose { flex:none; padding:8px 16px 16px; border-top:1px solid var(--line); }
+.studio-chat .studio-details { width:100%; font-size:12px; border-radius:8px; padding:8px; }
+.studio-options { display:grid; gap:8px; font-size:13px; padding:8px; max-height:30vh; overflow:auto; }
+.studio-options label { display:flex; align-items:center; gap:8px; min-width:0; }
+.studio-options .field { flex:1; min-width:0; font-size:13px; }
+.studio-options pre { font:12px/1.4 var(--mono); white-space:pre-wrap; overflow-wrap:anywhere; }
+.studio-compose form { border:1px solid var(--line-strong); border-radius:12px; margin-top:4px; padding:8px; background:var(--bg); }
+.studio-compose form:focus-within { border-color:var(--accent); }
+.studio-compose form textarea {
+  padding:4px; margin:0; background:transparent; display:block; width:100%; color:var(--ink); font:inherit; border:0;
+  min-height:48px; max-height:20vh; resize:vertical; box-sizing:border-box;
+}
+.studio-chat .studio-compose textarea:focus-visible { outline:none; }
+.studio-compose form > div,.studio-review { display:flex; align-items:center; gap:8px; justify-content:space-between; }
+.studio-error,.studio-status { flex:none; padding:12px 16px; font-size:13px; }
+.studio-error { color:var(--red); max-height:22vh; overflow:auto; }
+.studio-review { grid-column:1; grid-row:1; flex-wrap:wrap; padding:12px 20px; background:var(--accent-soft); overflow-wrap:anywhere; font-size:14px; }
+.studio-review > div { flex:1 1 200px; }
+.studio-invite { display:flex; justify-content:center; padding:12px; background:var(--panel); border-top:1px solid var(--line); }
+.studio-invite button { font-size:14px; border-radius:8px; padding:8px 16px; }
+@media(max-width:780px) {
+  .widget-surface:modal .widget-stage:has(.studio-chat) { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(160px,1fr) minmax(300px,1.25fr); overflow:auto; }
+  .studio-chat { grid-column:1; grid-row:3; border-inline-start:none; border-top:1px solid var(--line); }
+  .widget-surface:modal .widget-toolbar { padding:8px 12px; max-height:32vh; overflow:auto; }
+  .widget-surface:modal .widget-heading { flex-basis:100%; padding-inline-start:76px; }
+  .widget-surface:modal .wg-head { margin-inline-start:0; }
+  .studio-chat header,.studio-compose { padding:4px 12px; }
+  .studio-compose form textarea { height:52px; }
+  .studio-review { padding:8px 12px; }
+}

@@ -15,6 +15,7 @@ import { DepGraph, featureNode } from './DepGraph';
 import { BurnUp } from './BurnUp';
 import { Throughput } from './Throughput';
 import type { Track } from './Work';
+import { scopeSummary } from './TrackerFocus';
 import { GetStarted, TrackersView } from './Trackers';
 import { TrackerTickets } from './TrackerTickets';
 
@@ -758,6 +759,8 @@ function PlanReports({project,work,savePlan,setWork,openFeature,openBranch,track
   const remote = on.filter((t) => ['jira', 'linear', 'github'].includes(t.id));
   const failing = on.filter((t) => t.error || t.complete === false);
   const trigger = useRef<(force: boolean) => void>(() => {});
+  // A saved filter change can keep the same number of sources. Discard reads of the prior scope.
+  const scopeKey = JSON.stringify(on.map(t => [t.id, t.config]));
   useEffect(() => {
     const run = ++generation.current;
     refreshing.current = false;
@@ -790,7 +793,7 @@ function PlanReports({project,work,savePlan,setWork,openFeature,openBranch,track
     trigger.current = load;
     const timer = remote.length ? setInterval(() => { if (document.visibilityState === 'visible') load(false); }, 60_000) : undefined;
     return () => { generation.current++; clearInterval(timer); };
-  }, [project.id, remote.length]);
+  }, [project.id, remote.length, scopeKey]);
   // A tracker that is on but found nothing (the ledger default, in most repositories) is noise here.
   const found = on.filter((t) => t.features > 0);
   // Keep the local ticket history accessible even after a tracker has been disconnected.
@@ -803,7 +806,8 @@ function PlanReports({project,work,savePlan,setWork,openFeature,openBranch,track
         <div>
           <strong>Work sources</strong>
           <p className="muted">
-            {found.length ? found.map((t) => `${t.label} · ${t.features} feature${t.features === 1 ? '' : 's'}`).join('  /  ') : 'Add a tracker or repository ledger'}
+            {found.length || remote.length ? on.filter(t => t.features || remote.includes(t)).map(t =>
+              [t.label, scopeSummary(t), `${t.features} feature${t.features === 1 ? '' : 's'}`, `${t.tickets} ticket${t.tickets === 1 ? '' : 's'}`].filter(Boolean).join(' · ')).join('  /  ') : 'Add a tracker or repository ledger'}
             {lastRead && <> · {remote.length > 1 ? 'Oldest complete read' : 'Last complete read'} <time dateTime={new Date(lastRead).toISOString()} title={new Date(lastRead).toLocaleString()}>{Date.now() - lastRead < 60_000 ? 'just now' : `${ago(lastRead)} ago`}</time></>}
           </p>
           {(failing.length > 0 || syncError) && <p className="warn-text" role="status">{syncError || `${failing.map((t) => t.label).join(', ')} has incomplete or stale data. See Trackers for details.`}</p>}

@@ -11,6 +11,8 @@ export type TicketStatus = 'todo' | 'active' | 'review' | 'blocked' | 'done' | '
 
 export interface Ticket {
   id: string;
+  /** A local shorthand such as “Jira 1” may restart in a different document. */
+  localNumber?: boolean;
   title: string;
   sp?: number;
   depends: string[];
@@ -31,6 +33,8 @@ export interface FollowUp {
 
 export interface LedgerDoc {
   path: string;
+  /** Relative Markdown references. The tracker resolves them against the actual file's tree. */
+  reading?: string[];
   title: string;
   /** Ticket prefix, e.g. SHIP for SHIP-1..SHIP-8. */
   key: string;
@@ -101,8 +105,11 @@ const clean = (cell: string) =>
     .replace(/<[^>]+>/g, ' ')
     .trim();
 
+// Recognize the numbered Jira shorthand only inside a ledger, never in arbitrary prose or branches.
+const ledgerText = (text: string) => text.replace(/\bjira(?:\s+|\s*#\s*)(\d+)\b/gi, 'JIRA-$1');
+
 const COLS: Record<string, RegExp> = {
-  id: /^(id|ticket|jira|key)$/,
+  id: /^(id|ticket|jira|jira id|issue key|key)$/,
   title: /^(title|task|summary|name)$/,
   description: /^description$/,
   sp: /^(sp|points|story ?points|story pts)$/,
@@ -145,7 +152,7 @@ export function parseLedger(text: string, path: string): LedgerDoc | undefined {
     for (let j = i + 2; j < lines.length && lines[j].trimStart().startsWith('|'); j++) {
       const cells = splitRow(lines[j]);
       const rawId = cells[c.id] ?? '';
-      const id = ticketIds(clean(rawId))[0];
+      const id = ticketIds(ledgerText(clean(rawId)))[0];
       if (!id || tickets.has(id)) continue;
       const struck = /~~/.test(rawId);
       const rawStatus = c.status >= 0 ? clean(cells[c.status] ?? '') : '';
@@ -155,9 +162,10 @@ export function parseLedger(text: string, path: string): LedgerDoc | undefined {
       const sp = c.sp >= 0 ? parseFloat(clean(cells[c.sp] ?? '')) : NaN;
       tickets.set(id, {
         id,
+        ...(ledgerText(clean(rawId)) !== clean(rawId) && /^JIRA-\d+$/.test(id) ? {localNumber: true} : {}),
         title: clean(cells[c.title >= 0 ? c.title : c.description] ?? '').replace(/~~/g, ''),
         sp: Number.isFinite(sp) ? sp : undefined,
-        depends: ticketIds(dep).filter((d) => d !== id),
+        depends: ticketIds(ledgerText(dep)).filter((d) => d !== id),
         status,
         rawStatus,
         commit,
@@ -183,9 +191,13 @@ export function parseLedger(text: string, path: string): LedgerDoc | undefined {
       .trim() || key;
 
   const doc: LedgerDoc = { path, title, key, tickets: [...tickets.values()], followUps: [...followUps.values()], hasStatus };
+  const references = [...text.matchAll(/\[([^\]]*)\]\(([^()\n]+?\.md)(?:#[^)]*)?\)/gi)]
+    .filter(([_, label, file]) => /design|spec|rfc|architecture|contract|plan/i.test(label + ' ' + file))
+    .map(([, , file]) => file.trim()).slice(0, 16);
+  if (references.length) doc.reading = references;
   doc.branchHint = text.match(/\*\*Branch[^*]*\*\*[^`\n]*`([^`]+)`/)?.[1];
   const rec = text.match(/Recommended order:\s*([^\n]+(?:\n\s+[^\n-][^\n]*)*)/);
-  if (rec) doc.recommended = ticketIds(rec[1]).filter((id) => tickets.has(id));
+  if (rec) doc.recommended = ticketIds(ledgerText(rec[1])).filter((id) => tickets.has(id));
   const resume = text.match(/##\s*Resume Pointer[^\n]*\n([\s\S]*?)(?=\n##\s)/);
   if (resume) {
     const line = (label: string) => resume[1].match(new RegExp(`^-\\s*${label}[^:]*:\\s*(.+)$`, 'mi'))?.[1].trim().slice(0, 240);
@@ -248,12 +260,14 @@ function parseHeadings(lines: string[], tickets: Map<string, Ticket>): boolean {
     if (h) {
       // A ticket heading starts with its id ("### AENR-502: …", "## 4. `GL-018` — …"); one that only
       // mentions ids ("### Coordination with GL-011") is not that ticket.
-      const lead = h[2].match(/^[^A-Za-z]{0,8}(?:(?:ticket|story|task)\s+)?([A-Za-z][\w.-]*)/i)?.[1] ?? '';
+      const heading = ledgerText(h[2]);
+      const lead = heading.match(/^[^A-Za-z]{0,8}(?:(?:ticket|story|task)\s+)?([A-Za-z][\w.-]*)/i)?.[1] ?? '';
       const id = ticketIds(lead)[0];
       if (id && !tickets.has(id)) {
         level = h[1].length;
-        let after = clean(h[2].slice(h[2].indexOf(id) + id.length)).replace(/^[\s:·—–-]+/, '');
+        let after = clean(heading.slice(heading.indexOf(id) + id.length)).replace(/^[\s:·—–-]+/, '');
         cur = { id, title: after, depends: [], status: 'todo', rawStatus: '' };
+        if (heading !== h[2] && /^JIRA-\d+$/.test(id)) cur.localNumber = true;
         const tail = after.match(HEADING_STATUS);
         if (tail && normStatus(tail[1].replace(/^\(|\)$/g, '')) !== 'todo') {
           setStatus(cur, tail[1].replace(/^\(|\)$/g, ''), normStatus(tail[1].replace(/^\(|\)$/g, '')));
@@ -268,7 +282,8 @@ function parseHeadings(lines: string[], tickets: Map<string, Ticket>): boolean {
       if (h[1].length <= level) cur = undefined;
       continue;
     }
-    const note = line.match(STATUS_LINE) ?? line.match(STATUS_LINE_INNER);
+    const note = line.match(STATUS_LINE) ?? line.match(STATUS_LINE_INNER)
+      ?? (cur ? line.match(/^\s*(?:[-*]\s+)?status\s*:\s*(\S.*)$/i) : null);
     // A note that names its ticket speaks for that ticket wherever it sits.
     const named = note && note.length > 2 && note[1] ? tickets.get(note[1].toUpperCase()) : undefined;
     const value = note ? (note.length > 2 ? note[2] : note[1]) : undefined;
@@ -290,10 +305,10 @@ function parseHeadings(lines: string[], tickets: Map<string, Ticket>): boolean {
       else b.ticked++;
       boxes.set(cur, b);
     }
-    const sp = field(line, /(?:story points|points|sp)/);
+    const sp = field(line, /(?:story points|points|sp)/) ?? line.match(/^\s*(?:[-*]\s+)?(?:story points|points|sp)\s*:\s*(\d+(?:\.\d+)?)\s*$/i)?.[1];
     if (sp && cur.sp === undefined && Number.isFinite(parseFloat(sp))) cur.sp = parseFloat(sp);
     const dep = field(line, /(?:depends on|dependencies|deps|blocked by)/);
-    if (dep && !cur.depends.length) cur.depends = ticketIds(dep).filter((d) => d !== cur!.id);
+    if (dep && !cur.depends.length) cur.depends = ticketIds(ledgerText(dep)).filter((d) => d !== cur!.id);
   }
   for (const t of tickets.values()) {
     if (t.rawStatus) continue;

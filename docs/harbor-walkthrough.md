@@ -2,6 +2,16 @@
 
 **Can we change sign-in without stranding older clients?** Two agents are working on different files. The API team says its tests pass. The client team says the same. One decision could change both answers.
 
+## Get help with one section
+
+Open **Guide → Tutorials → Plan**. Choose **Land the API before the mobile update**. In a project you can open the same lesson from **Plan → Merge order → Info**.
+
+1. Select **Play** or **Next**. Watch the highlight move from **Set up plan** to **Save and check**.
+2. At **Check now**, the base pipeline is still running. Wait for the result before treating the next branch as ready.
+3. **Replay** repeats the example. Choose **Reference** for the written steps or press **Escape** to return. The example leaves the real branches untouched.
+
+[See step two in Harbor](../ui/public/handbook/harbor-merge-help.png)
+
 ## Practice without connecting a tool
 
 Harbor is fictional. After installing dependencies, run `npm run demo`. Choose **Home → Explore sample workspace**. On a populated Home screen, choose **Customize** to reveal the sample. You can also use **Guide → Take a walkthrough → Try sample workspace** on the last chapter.

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { productEnv } from '../../product-env';
+import { cleanFocus, focusFields, readFocus } from './focus';
 import type { TicketStatus } from '../ledger';
 import { keyOf } from './tasks';
 import type { Tracker, TrackerContext, TrackerFeature, TrackerTicket } from './types';
@@ -28,6 +29,7 @@ interface Identity { id?: string; identifier?: string; url?: string }
 interface LIssue extends Identity {
   identifier: string; title: string; url: string; createdAt?: string; updatedAt: string;
   estimate?: number | null;
+  cycle?: { id: string; name?: string | null; number: number; isActive: boolean } | null;
   state: { type: string; name: string };
   team?: LTeam;
   parent?: Identity | null;
@@ -75,6 +77,17 @@ const ISSUES = `query ProjectIssues($id: String!, $after: String, $filter: Issue
     }
     pageInfo { hasNextPage endCursor }
   } }
+}`;
+
+const FOCUSED_ISSUES = ISSUES.replace('id identifier title', 'cycle { id isActive } id identifier title');
+const CHOICES = `query ScopeIssues($after: String, $filter: IssueFilter!) {
+  issues(first: 100, after: $after, filter: $filter) {
+    nodes {
+      id identifier title team { key } project { id name } parent { identifier }
+      cycle { id name number isActive }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
 }`;
 
 const RELATIONS = `query IssueRelations($id: String!, $after: String) { issue(id: $id) {
@@ -157,7 +170,7 @@ const ACTION_ISSUE_FIELDS = `id identifier title url updatedAt state { name } te
 const SINGLE_ISSUE = `query TicketById($id: String!) { issue(id: $id) { ${ACTION_ISSUE_FIELDS} } }`;
 const CREATE_ISSUE = `mutation CreateTicket($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { ${ACTION_ISSUE_FIELDS} } } }`;
 const MILESTONES = `query ProjectMilestones($id: String!, $after: String) { project(id: $id) { projectMilestones(first: 100, after: $after, includeArchived: false) { nodes { id name } pageInfo { hasNextPage endCursor } } } }`;
-async function linearSetupOptions(ctx: TrackerContext): Promise<TrackerSetupOptions> {
+async function linearSetupOptions(ctx: TrackerContext, browse = false): Promise<TrackerSetupOptions> {
   const diagnostics: TrackerSetupOptions['diagnostics'] = [];
   const warn = (message: string) => diagnostics.push({ code: 'SETUP_OPTIONS_INCOMPLETE', message });
   const [teams, projects] = await Promise.all([
@@ -173,8 +186,30 @@ async function linearSetupOptions(ctx: TrackerContext): Promise<TrackerSetupOpti
   const pendingInitiatives = visibleProjects.some((project) => project.initiatives.pageInfo.hasNextPage);
   if (pendingMembership) diagnostics.push({ code: 'PROJECT_TEAM_MEMBERSHIP_PENDING', message: 'Some shared-project team memberships need a scope preview; their readable project names remain available here.' });
   if (pendingInitiatives) warn('Some projects have more initiative memberships than discovery shows. Enter a known initiative or preview the scope to read the rest.');
+  let focus: TrackerSetupOptions['focus'];
+  if (browse) {
+    const wanted = refs(ctx.config.projects), groups = refs(ctx.config.initiatives);
+    const ids = visibleProjects.filter(p => matches(wanted, p.id, p.name) && (!groups.length ||
+      p.initiatives.nodes.some(g => matches(groups, g.id, g.name)) || p.initiatives.pageInfo.hasNextPage)).map(p => p.id);
+    if (!ids.length) warn('No visible Linear projects match this selection.');
+    else {
+      type Choice = Pick<LIssue, 'id' | 'identifier' | 'title' | 'cycle'> & { team: { key: string }; project?: { id: string; name: string }; parent?: { identifier: string } };
+      const filter = { project: { id: { in: ids } }, ...(selectedTeams.size ? { team: { key: { in: [...selectedTeams] } } } : {}) };
+      try {
+        const list = await pages(after => query<{ issues: Page<Choice> }>(ctx, CHOICES, { filter, after }).then(r => r.issues),
+          META_CAP, 'Linear issue choices', warn, i => i.id);
+        const periods = new Map<string, { id: string; label: string }>();
+        const issues = list.nodes.filter(i => i.project && ids.includes(i.project.id) && (!selectedTeams.size || selectedTeams.has(i.team.key))).map(i => {
+          const c = i.cycle;
+          if (c && UUID.test(c.id)) periods.set(c.id, { id: c.id, label: `${i.team.key} · Cycle ${c.number}${c.name ? ' · ' + c.name : ''}${c.isActive ? ' · Current' : ''}` });
+          return { id: i.identifier, label: [i.identifier, i.title, i.project?.name, i.parent?.identifier].filter(Boolean).join(' · '), parent: i.parent?.identifier };
+        });
+        focus = { issues, periods: [...periods.values()] };
+      } catch { warn('Linear issue and cycle choices are unavailable. Try again or enter known issue keys.'); }
+    }
+  }
   diagnostics.push({ code: 'VISIBLE_SCOPE_ONLY', message: 'These are teams and projects visible to this key. Project/initiative scope and forecast history are checked separately by Preview.' });
-  return { projects: visibleProjects.map((project) => ({ id: project.id, label: project.name })), teams: teams.nodes.map((team) => ({ id: team.id, key: team.key, label: team.name || team.key })), initiatives: [...initiatives.values()].sort((a, b) => a.label.localeCompare(b.label)), versionsByProject: {}, complete: teams.complete && projects.complete && !pendingMembership && !pendingInitiatives, diagnostics };
+  return { projects: visibleProjects.map((project) => ({ id: project.id, label: project.name })), teams: teams.nodes.map((team) => ({ id: team.id, key: team.key, label: team.name || team.key })), initiatives: [...initiatives.values()].sort((a, b) => a.label.localeCompare(b.label)), versionsByProject: {}, ...(focus ? { focus } : {}), complete: teams.complete && projects.complete && !pendingMembership && !pendingInitiatives && !diagnostics.some(d => d.code === 'SETUP_OPTIONS_INCOMPLETE'), diagnostics };
 }
 async function actionProject(ctx: TrackerContext, id: string): Promise<LProject> {
   if (!UUID.test(id)) throw new Error('Choose an explicit Linear project UUID.');
@@ -263,16 +298,17 @@ async function linearCreateTicket(ctx: TrackerContext, raw: TrackerTicketCreateI
 
 export const linearTracker: Tracker = {
   id: 'linear', label: 'Linear',
-  description: 'Projects become features. Choose initiative or team grouping; issue-level team filters, parent counting and dated completions keep scope and forecasts consistent.',
+  description: 'Track project issues by team, initiative or cycle. Read access is enough.',
   defaultEnabled: false, ttlMs: 5 * 60_000,
   fields: [
+    ...focusFields(false),
     { key: 'teams', label: 'Team keys (optional)', placeholder: 'ENG, MOBILE', help: 'Only issues owned by these teams, including in shared projects. Empty reads every visible team.' },
     { key: 'groupBy', label: 'Group projects by', options: [{ value: 'initiative', label: 'Initiative' }, { value: 'team', label: 'Team' }, { value: 'none', label: 'No grouping' }], help: 'A project in several initiatives stays one feature; all memberships are kept.' },
     { key: 'initiatives', label: 'Initiatives (optional)', placeholder: 'Initiative UUID, exact name', help: 'Comma-separated UUIDs or exact names. Empty includes every visible initiative and projects without one.', advanced: true },
     { key: 'projects', label: 'Projects (optional)', placeholder: 'Project UUID, exact name', help: 'Comma-separated UUIDs or exact names. UUID-only selection reads those projects directly.', advanced: true },
     { key: 'count', label: 'Count work as', options: [{ value: 'standard', label: 'Top-level issues' }, { value: 'leaves', label: 'Issues without sub-issues' }], help: 'Count one level, never both a parent and its sub-issues. A sub-issue whose parent is outside the selected scope stays visible work.', advanced: true },
   ],
-  secret: { label: 'API key', help: 'Linear → Settings → Security & access → Personal API keys. Read access is enough.', env: ['LINEAR_API_KEY'], account: () => 'linear:api.linear.app' },
+  secret: { label: 'API key', help: 'Linear → Settings → Security & access → Personal API keys.', env: ['LINEAR_API_KEY'], account: () => 'linear:api.linear.app' },
   validate(config) {
     const teams = teamKeys(config.teams);
     if (teams.some((key) => !/^[A-Z0-9]{1,10}$/.test(key))) throw new Error('Team keys look like ENG or MOBILE, separated by commas.');
@@ -282,7 +318,7 @@ export const linearTracker: Tracker = {
     if (!['standard', 'leaves'].includes(count)) throw new Error('Count top-level issues or issues without sub-issues.');
     const initiatives = refs(config.initiatives); const projects = refs(config.projects);
     if (initiatives.length > 64 || projects.length > 64 || [...initiatives, ...projects].some((s) => s.length > 200)) throw new Error('Use at most 64 project or initiative UUIDs/names, each under 200 characters.');
-    return { ...config, teams: teams.join(', '), groupBy, count, initiatives: initiatives.join(', '), projects: projects.join(', ') };
+    return { ...config, ...cleanFocus(config, false), teams: teams.join(', '), groupBy, count, initiatives: initiatives.join(', '), projects: projects.join(', ') };
   },
   async test(ctx) {
     const data = await query<{ viewer: { name: string }; teams: Page<LTeam> }>(ctx, `{ viewer { name } teams(first: 250, includeArchived: true) { nodes { ${TEAM} } pageInfo { hasNextPage endCursor } } }`);
@@ -299,6 +335,7 @@ export const linearTracker: Tracker = {
   async collect(ctx) {
     const globalWarnings: string[] = [];
     const globalWarn = (text: string) => { if (!globalWarnings.includes(text)) { globalWarnings.push(text); ctx.warn?.(text); ctx.scopeIncomplete?.(text); } };
+    const focus = readFocus(ctx.config, false);
     const wantedProjects = refs(ctx.config.projects);
     let listed: ReadPage<LProject>;
     if (wantedProjects.length && wantedProjects.every((id) => UUID.test(id))) {
@@ -308,6 +345,7 @@ export const linearTracker: Tracker = {
     } else listed = await pages((after) => query<{ projects: Page<LProject> }>(ctx, PROJECTS, { after }).then((d) => d.projects), PROJECT_CAP, 'Linear projects', globalWarn, (p) => p.id);
     const wantedTeams = new Set(teamKeys(ctx.config.teams));
     const wantedInitiatives = refs(ctx.config.initiatives);
+    const seenInitiatives = new Set<string>();
     const picked = listed.nodes.filter((p) => matches(wantedProjects, p.id, p.name));
     if (wantedProjects.some((ref) => !picked.some((p) => matches([ref], p.id, p.name)))) globalWarn('One or more selected Linear projects were not found in the readable project list.');
     const rows: { project: LProject; issues: LIssue[]; complete: boolean; warnings: string[] }[] = [];
@@ -320,13 +358,24 @@ export const linearTracker: Tracker = {
           pages((after) => query<{ project: { initiatives: Page<LInitiative> } }>(ctx, MEMBERS('initiatives'), { id: project.id, after }).then((d) => d.project.initiatives), META_CAP, `${project.name} initiatives`, warn, (g) => g.id, project.initiatives),
         ]);
         project = { ...project, teams: { nodes: teams.nodes, pageInfo: { hasNextPage: !teams.complete } }, initiatives: { nodes: initiatives.nodes, pageInfo: { hasNextPage: !initiatives.complete } } };
-        if (wantedInitiatives.length && !initiatives.nodes.some((g) => matches(wantedInitiatives, g.id, g.name))) {
+        const matching = wantedInitiatives.filter(ref => initiatives.nodes.some(g => matches([ref], g.id, g.name)));
+        for (const ref of matching) seenInitiatives.add(ref);
+        if (wantedInitiatives.length && !matching.length) {
           if (!initiatives.complete) globalWarn(`${project.name}: incomplete initiative membership may hide work in the selected initiative.`);
           return undefined;
         }
         if (wantedTeams.size && teams.complete && !teams.nodes.some((team) => wantedTeams.has(team.key))) return undefined;
-        const issues = await pages((after) => query<{ project: { issues: Page<LIssue> } }>(ctx, ISSUES, { id: project.id, after, ...(wantedTeams.size ? { filter: { team: { key: { in: [...wantedTeams] } } } } : {}) }).then((d) => d.project.issues), ISSUE_CAP, `${project.name} issues`, warn, (issue) => canonical(issue));
+        const filter = {
+          ...(wantedTeams.size ? { team: { key: { in: [...wantedTeams] } } } : {}),
+          ...(focus.periods.length ? { cycle: focus.current ? { isActive: { eq: true } } : { id: { in: focus.periods } } } : {}),
+        };
+        const issues = await pages((after) => query<{ project: { issues: Page<LIssue> } }>(ctx, focus.periods.length ? FOCUSED_ISSUES : ISSUES, { id: project.id, after, ...(Object.keys(filter).length ? { filter } : {}) }).then((d) => d.project.issues), ISSUE_CAP, `${project.name} issues`, warn, (issue) => canonical(issue));
         const selected = issues.nodes.filter((issue) => {
+          if (!focus.accepts(issue.identifier)) return false;
+          if (focus.periods.length && (!issue.cycle || (focus.current ? !issue.cycle.isActive : !focus.periods.includes(issue.cycle.id.toLowerCase())))) {
+            warn(`${project.name}: Linear returned an issue without the selected cycle. Its membership could not be verified.`);
+            return false;
+          }
           if (!wantedTeams.size) return true;
           if (!issue.team?.key) { warn(`${project.name}: an issue has no team identity and cannot be assigned to the selected teams.`); return false; }
           return wantedTeams.has(issue.team.key);
@@ -343,12 +392,19 @@ export const linearTracker: Tracker = {
             issue.inverseRelations = { nodes: relations.nodes, pageInfo: { hasNextPage: !relations.complete } };
           }));
         }
-        if (wantedTeams.size && !selected.length) return undefined;
+        if ((wantedTeams.size || focus.periods.length || focus.issues.length) && !selected.length) {
+          if (!issues.complete || warnings.length) globalWarn(`${project.name}: issue selection could not be completely verified.`);
+          return undefined;
+        }
         return { project, issues: selected, complete: listed.complete && teams.complete && initiatives.complete && issues.complete && !warnings.length, warnings };
       }));
       rows.push(...batch.filter((row): row is NonNullable<typeof row> => !!row));
     }
-    if (wantedInitiatives.some((ref) => !rows.some((row) => row.project.initiatives.nodes.some((g) => matches([ref], g.id, g.name))))) globalWarn('One or more selected Linear initiatives were not found in the readable project memberships.');
+    if (wantedInitiatives.some((ref) => !seenInitiatives.has(ref))) globalWarn('One or more selected Linear initiatives were not found in the readable project memberships.');
+    const visibleKeys = new Set(rows.flatMap(r => r.issues.map(i => i.identifier)));
+    const outside = focus.mode === 'exclude' ? [] : focus.issues.filter(key => !visibleKeys.has(key));
+    if (outside.length) ctx.warn?.(`Issues outside the selected Linear projects, teams or cycles, or no longer visible: ${outside.join(', ')}.`);
+    if (!rows.length && focus.periods.length) ctx.warn?.(focus.current ? 'No visible project issues in current cycles.' : 'No visible project issues in the selected cycles.');
     const allIds = new Set(rows.flatMap((row) => row.issues.map((issue) => canonical(issue)).filter((id): id is string => !!id)));
     const parentIds = new Set(rows.flatMap((row) => row.issues.map((issue) => issue.parent ? canonical(issue.parent) : undefined).filter((id): id is string => !!id)));
     const leaves = ctx.config.count === 'leaves';
@@ -358,6 +414,10 @@ export const linearTracker: Tracker = {
       let historyComplete = scopeComplete;
       const tickets = issues.map((issue) => {
         const ticket = ticketOf(issue);
+        if ((focus.issues.length || focus.periods.length) && ticket.depends.some(key => !visibleKeys.has(key))) {
+          historyComplete = false;
+          warn(`${issue.identifier}: a prerequisite is outside this selection. Verify it in Linear before forecasting.`);
+        }
         const hasChildren = !!issue.children?.nodes.length || (!!ticket.canonicalId && parentIds.has(ticket.canonicalId));
         const parentInScope = !!ticket.parentId && allIds.has(ticket.parentId);
         ticket.container = leaves ? hasChildren : parentInScope;

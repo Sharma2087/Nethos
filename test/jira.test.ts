@@ -556,3 +556,60 @@ test('Jira distinguishes an omitted link field from a verified empty array', asy
   assert.equal(features.find(f=>f.key==='AE-1')!.dependencyLinksIncomplete,true);
   assert.equal(features.find(f=>f.key==='AE-3')!.dependencyLinksIncomplete,undefined);
 });
+
+test('Jira focus keeps a selected higher parent, filters counted descendants and follows the active sprint on refresh', async t => {
+  const a = issue('AE-1', { issuetype: typeDefs[1] });
+  const e = epic('AE-2', { parent: { key: a.key } });
+  const first = child('AE-3', e.key, { customfield_10016: 0 });
+  const next = child('AE-4', e.key, { customfield_10016: 5, ...done });
+  const source = forest([a, epic('AE-99')], new Map([[a.key, [e]], [e.key, [first, next]]]));
+  let current = [first];
+  const mock = await mockJira(t, r => {
+    const q = r.body?.jql ?? '';
+    if (q.includes('sprint in ')) return { body: { issues: q.includes('openSprints()') ? current : [next], isLast: true } };
+    return source(r);
+  });
+  const ctx = mock.context({ featureKeys: 'ae-1', periods: 'current' });
+  const initial = await jiraTracker.collect(ctx);
+  assert.deepEqual(initial.map(f => f.key), ['AE-1']);
+  assert.equal(initial[0].tickets.find(i => i.id === e.key)?.container, true);
+  assert.deepEqual(count(initial).items.map(i => [i.ticket.id, i.ticket.sp]), [['AE-3', 0]]);
+  current = [next];
+  assert.equal(count(await jiraTracker.collect(ctx)).counts.done, 1);
+  current = [];
+  assert.deepEqual(await jiraTracker.collect(ctx), []);
+  assert.ok(mock.warnings.some(w => w.includes('active sprints')));
+  const pinned = await jiraTracker.collect(mock.context({ featureKeys: a.key, issueKeys: next.key, periods: '17,18' }));
+  assert.deepEqual(count(pinned).items.map(i => i.ticket.id), ['AE-4']);
+  assert.ok(mock.requests.some(r => r.body?.jql?.includes('sprint in (17,18)')));
+  assert.deepEqual(await jiraTracker.collect(mock.context({ featureKeys: a.key, issueKeys: first.key, periods: '17' })), []);
+  assert.ok(mock.warnings.some(w => w.includes('Not counted')));
+  const without = await jiraTracker.collect(mock.context({featureKeys:a.key,issueMode:'exclude',issueKeys:first.key}));
+  assert.deepEqual(count(without).items.map(i=>i.ticket.id), ['AE-4']);
+  await assert.rejects(jiraTracker.collect(mock.context({ featureKeys: 'AE-90' })), /unavailable/);
+  assert.throws(() => mock.context({ periods: 'current,34' }), /specific/);
+  assert.throws(() => mock.context({ issueKeys: 'bogus' }), /keys/);
+  assert.ok(mock.requests.every(r => r.method === 'GET' || r.url.endsWith('/search/jql')));
+});
+
+test('Jira choices list epics and issues even if board access is unavailable, with no write calls', async t => {
+  let denied = false;
+  const mock = await mockJira(t, r => {
+    if (r.url.includes('/project/search')) return { body: { values: [{ id: '101', key: 'AE', name: 'App' }], isLast: true } };
+    if (r.url.endsWith('/versions')) return { body: [] };
+    if (r.url.includes('/board?')) return denied ? { status: 403, body: {} } : { body: { values: [{ id: 2, name: 'App', type: 'simple' }], isLast: true } };
+    if (r.url.includes('/board/2/sprint?')) return { body: { values: [{ id: 17, name: 'Pilot', state: 'future' }], isLast: true } };
+    if (r.body?.jql?.includes('not in')) return { body: { isLast: true, issues: [child('AE-4', 'AE-2'), child('ZZ-2', 'AE-2')] } };
+    return forest([epic('AE-2')], new Map())(r);
+  });
+  const ctx = mock.context({ projects: 'AE' });
+  const options = await jiraTracker.setupOptions!(ctx, true);
+  assert.deepEqual(options.focus?.features?.map(x => x.id), ['AE-2']);
+  assert.deepEqual(options.focus?.issues?.map(x => x.id), ['AE-4']);
+  assert.deepEqual(options.focus?.periods?.map(x => x.id), ['17']);
+  denied = true;
+  const restricted = await jiraTracker.setupOptions!(ctx, true);
+  assert.ok(restricted.diagnostics.some(d => d.code === 'SPRINT_OPTIONS_UNAVAILABLE'));
+  assert.equal(restricted.focus?.issues?.[0]?.id, 'AE-4');
+  assert.ok(mock.requests.every(r => r.method === 'GET' || r.url.endsWith('/search/jql')));
+});

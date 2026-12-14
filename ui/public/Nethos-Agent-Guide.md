@@ -15,6 +15,7 @@ This is a static product reference. It contains no live project data and grants 
 
 - To practice, choose **Home → Explore sample workspace**. Choose **Customize** first if the option is hidden. Harbor is fictional. Follow a waiting question to see the difference between an answer and a release check. The example screens in the handbook illustrate additional workflows.
 - For real work, choose **Projects → + New**. Map related folders and confirm the base branch in the project header. Use **Rescan** after changes. If a conversation is missing, check its checkout, scan range and filters before assuming it finished.
+- To teach a specific task, use the **info** button beside the project tabs, or **Guide → Tutorials** and select a page. Some pages offer several tasks. For example, select **Plan → Track a Jira epic in active sprints**. **Play** or **Next** highlights each step in a fictional example. **Reference** gives full directions. Examples cannot verify a real account, change a project or send a message.
 - Open **Guide → Take a walkthrough** to replay the introduction. **Guide → Ask a question → Local handbook** gives offline directions. The info button beside the project tabs explains the selected view. Restore a hidden guide in **Settings → Show guide**.
 
 ## Choose the next action
@@ -26,9 +27,11 @@ This is a static product reference. It contains no live project data and grants 
 | What did we agree on? | **Coordinate → Decisions** | Read the question and answer. Agent notes are unverified. Share with project opens a separate review. Copy for AGENTS.md only fills the clipboard. |
 | How do I supervise a goal? | **Coordinate → Project loop → Set up with me** | Choose Code with review, state a completion check and select the threads. Save without starting. Check the preview and permission settings before enabling actions. |
 | Which change can land? | **Plan → Merge order** and **Health → Branch risks** | Check branch tips, migrations, open merge requests (MRs), approvals and CI for the correct revision. A clean Git result alone cannot prove behavior. |
+| Which work counts? | **Plan → Trackers → Set up** or **Edit scope**. Find Jira projects and epics or Linear teams and projects. Follow the current sprint or cycle, pin one, or include or exclude specific issues. For a local plan, choose **Docs in the repo → Browse Markdown files**. Check **Preview scope** against a known ticket, its points and one expected exclusion before **Apply to project**. **Track only** disables ticket creation in the tracker. Removing work from scope leaves the source intact. |
 | Can I trust a date? | **Plan → Trackers**, then **Features** and **Forecast** | Verify ticket scope and dependencies. Explain assumptions and missing data. A forecast is an estimate. |
 | What changed on this branch? | **Work → select the branch** | Compare the checkout, commits and linked sessions. Uncommitted edits can be outside the review. |
 | How do I ask about current work? | **Project → Ask** | Check the provider and scope. Quick uses a digest. Deep can inspect additional sources. Inspect what will be shared first. |
+| Can I ask about a chart or redesign it? | **Saved widget → Expand widget → Chat** | In **Ask**, check the provider, outgoing rows and recent turns before sending. Check citations against the source. **Edit view → Preview → Compare saved → Show preview → Apply** saves the design. **Versions → Preview undo** uses current data. |
 | How do I keep a view? | **Home or project Overview → Ask for a widget** | Preview the scope and values. Save, expand, edit or refresh. Removed widgets can be restored. Delete permanently discards a widget. |
 | How do I read an external source? | **Connected tools → Tools hub** | Select the project, account and permitted read. Try Read now. Scheduled refresh requires separate permission. Review matched items in Inbox where applicable. |
 

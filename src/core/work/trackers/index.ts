@@ -189,6 +189,10 @@ export function updateTrackerConfig(id: string, saved: Record<string, TrackerCon
   const keys = new Set(['enabled', ...t.fields.map((f) => f.key)]);
   const clean = Object.fromEntries(Object.entries(patch).filter(([k, v]) => keys.has(k) && (typeof v === 'string' || typeof v === 'boolean')));
   const next = { ...trackerConfig(t, saved), ...clean } as TrackerConfig;
+  if ((id === 'jira' || id === 'linear') && next.ticketAccess === undefined) {
+    // Preserve pre-existing enabled trackers when changing scope or turning them off.
+    next.ticketAccess = saved?.[id]?.enabled ? 'create' : 'read';
+  }
   return t.validate ? t.validate(next) : next;
 }
 
@@ -243,12 +247,12 @@ async function actionContext(id: string, base: BaseContext, saved?: Record<strin
 }
 
 /** Discover labels/IDs with read-only calls before the user knows project keys. */
-export async function trackerSetupOptions(id: string, base: BaseContext, saved?: Record<string, TrackerConfig>, partialDraft?: Partial<TrackerConfig>, draftToken?: string): Promise<TrackerSetupOptions> {
-  const { tracker, ctx } = await actionContext(id, base, saved, { ...partialDraft, enabled: true }, draftToken, false, true);
+export async function trackerSetupOptions(id: string, base: BaseContext, saved?: Record<string, TrackerConfig>, partialDraft?: Partial<TrackerConfig>, draftToken?: string, browse = false): Promise<TrackerSetupOptions> {
+  const { tracker, ctx } = await actionContext(id, base, saved, { ...partialDraft, enabled: true }, draftToken, true, !browse);
   if (!tracker.setupOptions) throw new Error('Setup discovery is not available for this source.');
   try {
-    if (!ctx.secret) throw new Error('Enter a draft token, or use this source’s saved token at its saved address.');
-    const result = await tracker.setupOptions(ctx);
+    if (tracker.secret && !ctx.secret) throw new Error('Enter a draft token, or use this source’s saved token at its saved address.');
+    const result = await tracker.setupOptions(ctx, browse);
     return { ...result, diagnostics: result.diagnostics.map((diagnostic) => ({ ...diagnostic, message: safeMessage(diagnostic.message, ctx.secret) })) };
   } catch (error) { return { projects: [], teams: [], versionsByProject: {}, complete: false, diagnostics: [{ code: 'SETUP_READ_FAILED', message: safeMessage(error, ctx.secret) }] }; }
 }
@@ -278,7 +282,7 @@ export async function previewTracker(id: string, base: BaseContext, saved?: Reco
         key: ticket.id, title: ticket.title, state: statusKnown ? ticket.rawStatus || ticket.status : 'Unrecorded',
         estimate: typeof ticket.sp === 'number' && Number.isFinite(ticket.sp) && ticket.sp >= 0 ? ticket.sp : undefined,
       }));
-      return { id:feature.id, key:feature.key, title:feature.title, area:feature.area, tickets:counted.counts.total, checked:scopeCheck(counted), examples };
+      return { id:feature.id, key:feature.key, title:feature.title, area:feature.area, ...(feature.doc ? { doc: feature.doc, related: feature.related?.map(r => r.path).filter((path): path is string => !!path) } : {}), tickets:counted.counts.total, checked:scopeCheck(counted), examples };
     });
     return { provider: id, complete, historyComplete, features: features.length, tickets: population.counts.total, checked:scopeCheck(population), sample, diagnostics: [...(!features.length ? [{ code: 'NO_MATCHES', message: 'No matching features were returned. This does not prove that inaccessible work does not exist.' }] : []), ...(!complete ? [{ code: 'SCOPE_INCOMPLETE', message: 'The selected scope could not be completely read; forecast dates must be withheld.' }] : []), ...(!historyComplete ? [{ code: 'HISTORY_INCOMPLETE', message: 'Completion history is incomplete; a reliable pace is not available.' }] : []), ...(population.estimates.mixed ? [{ code: 'MIXED_ESTIMATE_UNITS', message: 'Different estimate scales are kept separate.' }] : []), ...[...warnings].map((text) => ({ code: 'SOURCE_WARNING', message: text })), ...(features.length > 12 ? [{ code: 'SAMPLE_CAPPED', message: 'The preview shows the first 12 features; counts cover the bounded source read.' }] : [])] };
   } catch (error) {
@@ -288,12 +292,14 @@ export async function previewTracker(id: string, base: BaseContext, saved?: Reco
 
 export async function trackerCreateOptions(id: string, base: BaseContext, saved?: Record<string, TrackerConfig>, selection: TrackerCreateSelection = {}): Promise<TrackerCreateOptions> {
   const { tracker, ctx } = await actionContext(id, base, saved);
+  if (ctx.config.ticketAccess === 'read') throw new Error('Track only is enabled. Change Ticket actions in Plan → Trackers to create issues.');
   if (!ctx.config.enabled || !tracker.createOptions) throw new Error('Enable and configure this source before creating tickets.');
   try { return await tracker.createOptions(ctx, selection); } catch (error) { throw new Error(safeMessage(error, ctx.secret)); }
 }
 export async function createTrackerTicket(id: string, base: BaseContext, saved: Record<string, TrackerConfig> | undefined, input: TrackerTicketCreateInput, transport?: TrackerTicketTransport): Promise<TrackerTicketReceipt> {
   const { tracker, ctx } = await actionContext(id, base, saved);
   ctx.ticketTransport = transport;
+  if (ctx.config.ticketAccess === 'read') throw new TrackerCreateNotSentError('Track only is enabled. Change Ticket actions in Plan → Trackers to create issues.');
   if (!ctx.config.enabled || !tracker.createTicket) throw new Error('Enable and configure this source before creating tickets.');
   try { const receipt = await tracker.createTicket(ctx, cleanTicketCreateInput(input)); forgetTrackers(base.project.id, id); return receipt; }
   catch (error) {

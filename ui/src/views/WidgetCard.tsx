@@ -7,6 +7,7 @@ import { surface as widgetSurface } from './WidgetAppearance';
 import { Icon } from '../icons';
 import { WidgetBody, WidgetHead, type WidgetNav, refreshLabel } from './Widget';
 import './widget-workspace.css';
+import { WidgetStudio } from './WidgetStudio';
 
 interface Props {
   r: WidgetResult;
@@ -34,6 +35,8 @@ export function WidgetCard({r,scope,nav,onReveal,...actions}: Props) {
     onReveal();
   },[onReveal]);
   const [expanded,setExpanded] = useState(false);
+  const [chat,setChat]=useState(false);
+  const chatButton=useRef<HTMLButtonElement>(null);
   const native = useRef(false);
   const entering = useRef<Promise<void>>();
   const [displayMode,setDisplayMode] = useState(false);
@@ -52,6 +55,7 @@ export function WidgetCard({r,scope,nav,onReveal,...actions}: Props) {
     leaveDisplay();
     node.close();
     node.show();
+    setChat(false);
     setExpanded(false);
     toggle.current?.focus({preventScroll:true});
   }
@@ -73,7 +77,7 @@ export function WidgetCard({r,scope,nav,onReveal,...actions}: Props) {
   },[]);
   const source = r.spec.connector?.tool.tool ?? r.spec.query?.source ?? (r.spec.kind === 'brief' ? 'Project digest' : undefined);
   return <dialog open ref={surface} className="widget-surface" aria-label={r.spec.title} role={expanded ? 'dialog' : 'region'}
-    onCancel={e => { e.preventDefault(); back(); }} data-snapshot-root="">
+    onCancel={e => { e.preventDefault(); if (chat) {setChat(false);chatButton.current?.focus();} else back(); }} data-snapshot-root="">
     <div ref={page} className="widget-page"><div className="home-sec widget-toolbar">
       <div className="widget-heading">
         <span className="home-sec-title">{r.spec.title}</span>
@@ -81,6 +85,8 @@ export function WidgetCard({r,scope,nav,onReveal,...actions}: Props) {
       </div>
       <WidgetHead {...actions} r={r} scope={scope} edit={() => {leaveDisplay(); actions.edit();}}
         importUpdate={actions.importUpdate && (() => {back(); actions.importUpdate!();})}/>
+      {expanded && <button ref={chatButton} className={'btn small widget-chat-toggle '+(chat?'':'tonal')} aria-expanded={chat}
+        onClick={()=>setChat(v=>!v)}><Icon name="message"/> Chat</button>}
       {expanded && document.fullscreenEnabled && !displayMode && !document.fullscreenElement && <button className="btn small ghost widget-display" title="Use the whole display" onClick={async () => {
         try { native.current=true; entering.current=page.current!.requestFullscreen(); await entering.current; }
         catch { native.current=false; actions.notify('Full screen is unavailable on this display. The widget fills the app window.'); }
@@ -90,9 +96,13 @@ export function WidgetCard({r,scope,nav,onReveal,...actions}: Props) {
         <Icon name={expanded ? 'chevronLeft' : 'expand'} size={15}/>{expanded && 'Back to dashboard'}
       </button>
     </div>
+    <div className="widget-stage">
     <div className="widget-content" style={widgetSurface(r.spec.appearance)} data-glass={r.spec.appearance?.glass} data-snapshot-content="">
       <WidgetBody r={r} nav={{project:(...args) => { back(); nav.project(...args); },thread:id => {back(); nav.thread(id);}}} asTable={actions.asTable}/>
       {r.note && (r.spec.kind === 'query' || r.data?.kind !== 'stat') && <div className="wg-note muted">{r.note}</div>}
+    </div>
+    {expanded && <WidgetStudio key={JSON.stringify(r.spec)} r={r} visible={chat} open={()=>setChat(true)} close={()=>{setChat(false);chatButton.current?.focus();}}
+      applied={()=>{if (actions.asTable) actions.toggleTable();actions.notify('Widget saved. Open Versions to undo.');}}/>}
     </div></div>
   </dialog>;
 }

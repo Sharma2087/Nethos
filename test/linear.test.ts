@@ -215,3 +215,41 @@ test('Linear tracker: long dependency pages are followed, immutable ids survive 
     assert.equal(f.scopeComplete, true); assert.equal(f.historyComplete, true);
   });
 });
+
+test('read-only Linear issue picker and saved cycles respect teams, projects and membership changes', async () => {
+  const id = '22222222-2222-4222-8222-222222222222';
+  const cycle = { id: '11111111-1111-4111-8111-111111111111', number: 7, name: 'April', isActive: true };
+  const p = project(id);
+  const a = issue('ENG-1', 'started', 'In progress', { cycle, project: p, estimate: 3 });
+  const b = issue('ENG-2', 'completed', 'Done', { cycle, project: p, completedAt: '2026-10-01T00:00:00Z' });
+  let active = true;
+  const config = { projects: id, teams: 'ENG', periods: 'current', issueKeys: 'eng-1' };
+  await fixture(req => {
+    if (req.query.startsWith('query SetupTeams')) return { teams: page([team('ENG')]) };
+    if (req.query.startsWith('query ScopeIssues')) return { issues: page([a, b, { ...b, id: 'other', identifier: 'OPS-1', team: team('OPS') }]) };
+    if (req.query.startsWith('query ProjectIssues')) {
+      const filter = req.variables.filter as unknown as { cycle: { isActive?: { eq: boolean } }; team: { key: { in: string[] } } };
+      assert.deepEqual(filter.team, { key: { in: ['ENG'] } });
+      assert.deepEqual(filter.cycle, filter.cycle.isActive ? { isActive: { eq: true } } : { id: { in: [cycle.id] } });
+      return { project: { issues: page(filter.cycle.isActive && !active ? [] : [a, b]) } };
+    }
+    return graph([p], {})(req);
+  }, async requests => {
+    const choices = await linearTracker.setupOptions!(context(config), true);
+    assert.deepEqual(choices.focus?.issues?.map(i => i.id), ['ENG-1','ENG-2']);
+    assert.equal(choices.focus?.periods?.length, 1);
+    const features = await linearTracker.collect(context(config));
+    assert.deepEqual(features[0].tickets.map(i => [i.id, i.sp]), [['ENG-1', 3]]);
+    active = false;
+    const warnings: string[] = [];
+    assert.deepEqual(await linearTracker.collect(context({ ...config, initiatives: 'Mobile' }, warnings)), []);
+    assert.ok(warnings.some(s => s.includes('current cycles')));
+    assert.ok(!warnings.some(s => s.includes('initiatives were not found')));
+    const pinned = await linearTracker.collect(context({ ...config, issueKeys: '', periods: cycle.id }));
+    assert.equal(pinned[0].tickets.length, 2);
+    const excluded = await linearTracker.collect(context({ ...config, issueMode: 'exclude', periods: cycle.id }));
+    assert.deepEqual(excluded[0].tickets.map(i=>i.id), ['ENG-2']);
+    assert.ok(requests.every(r => r.query.startsWith('query ')));
+    assert.throws(() => context({ periods: '7' }), /specific/);
+  });
+});

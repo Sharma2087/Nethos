@@ -1,0 +1,67 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.seg.help-mode {
+  display: inline-flex;
+  max-width: 100%;
+  margin-top: 12px;
+}
+.seg.help-mode button { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; }
+.tutorial { margin-top: 14px; min-width: 0; overflow-wrap: anywhere; }
+.tutorial-title, .tutorial select.field { font-size: 15px; font-weight: 600; line-height: 1.35; color: var(--ink); }
+.tutorial select.field { width: 100%; min-width: 0; text-overflow: ellipsis; white-space: normal; }
+.tutorial-path { color: var(--ink-2); margin-top: 6px; font-size: 12px; line-height: 1.4; }
+.tutorial-scene {
+  margin: 12px 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background: var(--bg);
+}
+.tutorial-caption {
+  display: flex; align-items: center; gap: 6px;
+  border-bottom: 1px solid var(--line);
+  padding: 8px 12px; color: var(--ink); font-size: 12px; font-weight: 600;
+}
+.tutorial-caption span { margin-left: auto; color: var(--ink-2); font-weight: 400; }
+.tutorial-rows {
+  display: grid; grid-template-rows: repeat(3, 1fr); position: relative; margin: 6px;
+}
+.tutorial-highlight {
+  position: absolute; inset: 0 0 auto; height: calc(100% / 3); pointer-events: none;
+  background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 65%, transparent);
+  box-sizing: border-box; border-radius: 6px;
+}
+.tutorial-rows button {
+  position: relative;
+  display: grid; grid-template-columns: 18px minmax(0, 1fr) 16px; align-items: center; gap: 10px;
+  border: 0; border-radius: 6px; background: transparent; padding: 8px 10px;
+  font: inherit; font-size: 13px; color: var(--ink-2); text-align: left; cursor: pointer;
+}
+.tutorial-rows button > span { display: grid; gap: 2px; line-height: 1.3; }
+.tutorial-rows strong { color: var(--ink); font-weight: 570; }
+.tutorial-rows span span { font-size: 12px; color: var(--ink-2); }
+.tutorial-rows button:hover:not([aria-current]) { background: var(--hover); }
+.tutorial-rows [aria-current], .tutorial-rows [aria-current] strong { color: var(--accent); }
+.tutorial :is(button, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tutorial-instruction { min-height: 6em; font-size: 14px; line-height: 1.45; }
+.tutorial-instruction strong {
+  display: block; margin-bottom: 4px;
+  font-size: 12px; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums;
+}
+.tutorial-controls { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.tutorial-controls .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; gap: 5px; }
+.tutorial-controls .btn.ghost { margin-right: auto; padding-inline: 6px; }
+@media (max-width: 455px) {
+  .tutorial-controls { gap: 4px; }
+  .tutorial-controls .btn { padding-inline: 8px; }
+  .tutorial-rows button { gap: 7px; padding-inline: 7px; }
+  .guide-handbook > footer { flex-wrap: wrap; gap: 6px; padding: 10px 12px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tutorial-highlight { transition: transform 210ms cubic-bezier(.22,.75,.24,1); }
+  .tutorial-instruction div { animation: tutorial-step 170ms ease-out; }
+  @keyframes tutorial-step { from { opacity: .35; transform: translateY(3px); } }
+}
+@media (forced-colors: active) {
+  .tutorial-rows button[aria-current] { outline: 2px solid Highlight; }
+}

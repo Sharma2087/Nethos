@@ -89,6 +89,38 @@ test('each guide destination has readable instructions and a real local screensh
   }
 });
 
+test('every guide page and contextual lesson is reachable with complete, fictional steps', async () => {
+  const { handbookOrder, askGuideReference } = await import('../src/core/guide-handbook');
+  const { tutorialsFor, preferredLesson, tutorialPath } = await import('../ui/src/views/tutorials');
+  const { Icon } = await import('../ui/src/icons');
+  const titles = new Set<string>();
+  for (const page of handbookOrder) {
+    const lessons = tutorialsFor(page);
+    assert.ok(lessons.length);
+    for (const item of lessons) {
+      assert.equal(item.page, page);
+      assert.ok(tutorialPath(item).includes('→'));
+      assert.ok(!titles.has(item.title), item.title);
+      titles.add(item.title);
+      assert.equal(item.steps.length, 3);
+      assert.equal(new Set(item.steps.map(step => step[1])).size, item.steps.length);
+      for (const [icon, label, example, instruction] of item.steps) {
+        assert.ok(Icon({name:icon}), icon);
+        assert.ok(label && example && instruction.length > 25, item.title);
+      }
+    }
+  }
+  assert.equal(askGuideReference('Where are the tutorials?', 'work'), 'home');
+  const plan = tutorialsFor('plan');
+  assert.equal(plan[preferredLesson(plan, 'merge')].path, 'Merge order');
+  assert.equal(preferredLesson(plan, 'workThreads'), 0);
+  assert.equal(tutorialsFor('threads')[0].page, 'coordinate');
+  assert.equal(tutorialsFor('workThreads')[0].page, 'work');
+  assert.deepEqual(tutorialsFor('trackers').map(t => t.path),
+    ['Trackers', 'Trackers → Jira', 'Trackers → Linear', 'Trackers → Planning documents']);
+  for (const task of tutorialsFor('trackers')) assert.ok(titles.has(task.title));
+});
+
 test('the local handbook matches the current page, a chosen topic and an unknown question', async () => {
   const { handbookAnswer } = await import('../src/core/guide-handbook');
   assert.equal(handbookAnswer('What can I do here?','coord').destination,'coordinate');
@@ -131,17 +163,22 @@ test('directions use the requested destination, real control labels and linked a
     ['How do I copy a graph as an image?', 'widgets', 'Copy image'],
     ['How can I share this chart as an image?', 'widgets', 'Copy image'],
     ['How do I make a monthly commit chart?', 'widgets', 'Create preview'],
+    ['How do I follow our Jira sprint?', 'plan', 'Browse epics, sprints & issues'],
+    ['Can I select a Linear cycle?', 'plan', 'Browse cycles & issues'],
+    ['How do I track a local Jira document?', 'plan', 'Browse Markdown files'],
     ['Where is the open tickets by feature view?', 'widgets', 'Breakdown'],
     ['How do I get guided setup?', 'coordinate', 'Apply to draft'],
     ['How can I change the review order?', 'coordinate', 'Review next'],
     ['What changed since my last review?', 'coordinate', 'Mark reviewed'],
     ['How do I verify a counterexample?', 'plan', 'Record manual result'],
     ['Where can I check whether both older and newer clients still work?', 'plan', 'Combined checks'],
+    ['How can I ask about this chart?', 'widgets', 'Preview undo'],
     ['How do I change my widget colors?', 'widgets', 'Lagoon'],
     ['Where is my review checklist?', 'widgets', 'Hide reviewed'],
     ['Which branches conflict?', 'health', 'Review both branches'],
     ['Where are notification preferences?', 'notifications', 'In-app pop-ups'],
     ['How can I check my agents on my phone?', 'settings', 'Away access'],
+    ['How do I play a tutorial?', 'home', 'Guide → Tutorials'],
     ['How do I replay the walkthrough?', 'settings', 'Take a walkthrough'],
     ['How do I set up a project loop?', 'coordinate', 'Set up workflow'],
   ] as const) {

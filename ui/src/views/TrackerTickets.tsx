@@ -9,7 +9,7 @@ import './tracker-workspace.css';
 
 type Provider = 'jira' | 'linear';
 const labels: Record<Provider, string> = { jira: 'Jira', linear: 'Linear' };
-const providers = (work: WorkView) => work.trackers.filter((t) => t.enabled && (t.id === 'jira' || t.id === 'linear')).map((t) => t.id as Provider);
+const providers = (work: WorkView) => work.trackers.filter((t) => t.enabled && t.config.ticketAccess !== 'read' && (t.id === 'jira' || t.id === 'linear')).map((t) => t.id as Provider);
 const emptyDraft: TrackerTicketCreateInput = { externalProject: '', title: '', description: '' };
 const when = (at: number) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const labelFor = (row: IssueActivity) => row.state === 'pending' ? 'Creating ticket' : row.state === 'rejected' ? 'Draft needs changes' : row.state === 'uncertain' ? 'Create not confirmed' : row.issue?.verified ? 'Verified in tracker' : 'Created · verification pending';
@@ -130,6 +130,8 @@ export function CreateTrackerTicket({ projectId, projectName, work, feature, clo
         <div><h2 id="tw-create-title">Create ticket</h2><p className="muted">{projectName}{feature ? ` · ${feature.title}` : ''}</p></div>
         <button type="button" className="btn small ghost" aria-label="Close ticket form" disabled={busy} onClick={close}>✕</button>
       </header>
+      {work.trackers.some(t => t.id === provider && (t.config.periods || t.config.issueKeys)) &&
+        <p className="muted">This creates an issue in {labels[provider]}. The new issue may fall outside your Plan filters. Set its {provider === 'jira' ? 'sprint in Jira' : 'cycle in Linear'} or change the tracked issues in Plan → Trackers.</p>}
       <fieldset disabled={attempt !== 'idle'} className="tw-fields">
         <label>Tracker
           <select className="field" value={provider} onChange={(e) => { const next = e.target.value as Provider; setProvider(next); setTransport('api'); setOptions(undefined); setProjectChoices([]); setMcpSaved(false); setDraft({ ...startDraft(next, feature), title: draft.title, description: draft.description }); }}>
@@ -194,7 +196,7 @@ export function TrackerTickets({ projectId, projectName, work, feature, refresh 
   feature?: FeatureView;
   refresh: () => void;
 }) {
-  const canCreate = providers(work).length > 0;
+  const canCreate = providers(work).length > 0 && !work.trackers.some(t => t.id === feature?.tracker && t.config.ticketAccess === 'read');
   const [modal, setModal] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [rows, setRows] = useState<IssueActivity[]>();
@@ -254,7 +256,7 @@ export function TrackerTickets({ projectId, projectName, work, feature, refresh 
         {row.issue && <button className="btn small ghost" disabled={!!busy} onClick={() => verify(row.requestId)}>{busy === row.requestId ? 'Checking…' : 'Verify'}</button>}
       </div>)}
     </div>}
-    {modal && <CreateTrackerTicket projectId={projectId} projectName={projectName} work={work} feature={feature} close={() => setModal(false)} created={(item) => {
+    {canCreate && modal && <CreateTrackerTicket projectId={projectId} projectName={projectName} work={work} feature={feature} close={() => setModal(false)} created={(item) => {
       if (!active.current) return;
       remember(item);
       setExpanded(true);

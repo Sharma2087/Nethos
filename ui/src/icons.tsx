@@ -3,6 +3,8 @@
 
 /** Line icons on a 24-unit grid, drawn in the current text color. */
 const PATHS: Record<string, string[]> = {
+  play: ['M7 4.5 19 12 7 19.5z'],
+  pause: ['M8 5v14','M16 5v14'],
   phone: ['M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2','M11 18h2'],
   info: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M12 11v5', 'M12 7.6h.01'],
   compare: ['M4 6h3c4 0 6 12 10 12h3', 'M4 18h3c1.6 0 2.8-1.8 4-4', 'M13 10c1.3-2.5 2.5-4 4-4h3'],

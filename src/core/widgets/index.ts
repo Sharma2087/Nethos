@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { changesBetween, widgetContext, type StudioRequest, type StudioTurn, type StudioView } from './studio';
+import { askWidget, reviseWidget, WidgetSourceError } from './studio-model';
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -11,7 +13,7 @@ import type { Coordinator } from '../coord';
 import type { Follower } from '../follow';
 import { cleanLayout, home, loadLayout, saveLayout, MAX_HOME_SECTIONS, type HomeSection } from '../home';
 import { readAppearance } from './appearance';
-import { htmlHasArc, renderWidgetHtml, validateWidgetHtml } from './html-view';
+import { htmlHasArc, renderWidgetHtml, validateWidgetHtml, WidgetLayoutError } from './html-view';
 import { modelCatalog, validModel } from '../models';
 import { arcRequest, installedLayout, validateChart, validateTaskChart } from './chart-spec';
 import { validateQuery } from './query';
@@ -38,7 +40,29 @@ const BRIEF_MIN = 60;
 const MAX_WIDGETS = 40;
 const MAX_PROJECT_WIDGETS = 12;
 
+interface StudioRecord {
+  revision:string;
+  turns:StudioTurn[];
+  versions:{id:string; at:number; spec:WidgetSpec}[];
+  preview?:WidgetSpec;
+}
+
+function proofFor(result:Pick<WidgetResult,'spec'|'data'|'note'|'error'>) {
+  // Ignore refresh timestamps and display extents. Always compare the actual observations.
+  const {data,note,error}=result;
+  return crypto.createHash('sha256').update(JSON.stringify([
+    data?.kind==='chart'?{...data,extent:undefined}:data,note,error,
+  ])).digest('hex');
+}
+
+function sameScope(a:WidgetSpec,b:WidgetSpec) {
+  return a.place===b.place && isDeepStrictEqual([...a.projects].sort(),[...b.projects].sort()) &&
+    isDeepStrictEqual(a.connector,b.connector) && (a.kind==='brief')===(b.kind==='brief') &&
+    a.prompt===b.prompt;
+}
+
 interface WidgetFile {
+  studios?:Record<string,StudioRecord>;
   version: 1;
   widgets: WidgetSpec[];
   removed: { spec: WidgetSpec; token: string; at: number; position: number; section?: HomeSection }[];
@@ -56,7 +80,7 @@ function read(): WidgetFile {
     const f = JSON.parse(readFileSync(FILE(), 'utf8')) as WidgetFile;
     if (!Array.isArray(f?.widgets) || f.removed !== undefined && !Array.isArray(f.removed)) throw new Error('Invalid widget file');
     return {
-      version: 1, widgets: f.widgets, removed: f.removed ?? [], extents:f.extents ?? {},
+      version: 1, studios:f.studios, widgets: f.widgets, removed: f.removed ?? [], extents:f.extents ?? {},
       briefs: f.briefs && typeof f.briefs === 'object' && !Array.isArray(f.briefs) ? f.briefs : {},
       taskResults: f.taskResults && typeof f.taskResults === 'object' && !Array.isArray(f.taskResults) ? f.taskResults : {},
     };
@@ -111,7 +135,7 @@ export function cleanSpec(raw: unknown, projects: { id: string; name: string }[]
     projects: place ? [place] : !fixedProjects && kind === 'data' && picked.length === projects.length ? [] : picked,
     ...(fixedProjects ? { fixedProjects: true as const } : {}),
     ...(place ? { place } : {}),
-    ...(r.html && (kind === 'query' || kind === 'data') && r.onChange === true ? {onChange:true as const} : {}),
+    ...((kind === 'query' || kind === 'data') && r.onChange === true ? {onChange:true as const} : {}),
     ...(r.cols !== undefined && Number.isFinite(Number(r.cols)) ? { cols: nearest(Number(r.cols), [3, 4, 6, 8, 12]) } : {}),
     refreshMin,
     createdAt: prev?.createdAt ?? Date.now(),
@@ -132,7 +156,7 @@ export function cleanSpec(raw: unknown, projects: { id: string; name: string }[]
     const query = validateQuery(r.query, r.view);
     if (r.chart !== undefined) {
       if (r.limit !== undefined || r.view !== 'table') throw Error('Use the complete chart dataset and its underlying table.');
-      return {...base,kind,title:text(r.title,80) || 'Chart',query,view:'table',chart:validateChart(r.chart,query),...(r.onChange === true ? {onChange:true} : {})};
+      return {...base,kind,title:text(r.title,80) || 'Chart',query,view:'table',chart:validateChart(r.chart,query)};
     }
     const limit = r.limit;
     if (limit !== undefined && (!query.groupBy || ['day','month'].includes(query.groupBy) || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 50)) {
@@ -394,14 +418,15 @@ export class Widgets extends EventEmitter {
     return calculated;
   }
 
-  private async result(spec: WidgetSpec, f: WidgetFile, b?: Base): Promise<WidgetResult> {
+  private async result(spec: WidgetSpec, f: WidgetFile, b?: Base, preview = false): Promise<WidgetResult> {
     if (spec.kind === 'connector') {
       try {
         if (!spec.connector || !spec.place) throw new Error();
         const key = taskBindingKey(spec.connector, spec.place);
         const entry = f.taskResults[spec.id];
         return this.taskResult(spec, entry?.key === key ? entry : undefined);
-      } catch {
+      } catch (error) {
+        if (preview && error instanceof WidgetLayoutError) throw error;
         return { spec, at: 0, error: 'Review this widget’s project and task mapping to reconnect its source.' };
       }
     }
@@ -428,6 +453,7 @@ export class Widgets extends EventEmitter {
       }
       return {spec,data,note,at:b.now,...(spec.chart || spec.html ? {observedAt:spec.query?.source === 'commits' ? b.now : b.observedAt,expiresAt} : {})};
     } catch (e) {
+      if (preview && e instanceof WidgetLayoutError) throw e;
       return { spec, at: b.now, error: String((e as Error).message ?? e) };
     }
   }
@@ -562,6 +588,138 @@ export class Widgets extends EventEmitter {
     return { result, how, provider, model };
   }
 
+  private studioRuns=new Map<string,AbortController>();
+
+  /** Only a saved, in-scope widget can supply evidence. Never trust client-supplied data or a proposed definition. */
+  async studio(request:StudioRequest, signal?:AbortSignal):Promise<StudioView> {
+    const {expected,action,revision}=request;
+    const id=expected?.id;
+    const current=()=>{
+      const file=read();
+      const spec=file.widgets.find(w=>w.id===id);
+      if (!spec || !isDeepStrictEqual(spec,expected)) throw new WidgetConflict('This widget changed. Reopen the saved widget.');
+      const record:StudioRecord=file.studios?.[id] ?? {revision:'',turns:[],versions:[]};
+      if (action!=='open' && record.revision!==revision) throw new WidgetConflict('The conversation changed. Reload it before continuing.');
+      return {file,spec,record};
+    };
+    const {file,spec,record}=current();
+    const agent=this.engine.settings.agent;
+    const configured={provider:agent.provider,model:agent.model || (agent.provider==='anthropic-api'?agent.anthropicModel:undefined)};
+    const resultFor=async (candidate:WidgetSpec) => {
+      let r:WidgetResult;
+      try { r=await this.result(candidate,read(),undefined,true); }
+      catch (error) {
+        if (error instanceof WidgetLayoutError) throw error;
+        throw new WidgetSourceError('Refresh this source before previewing the view.');
+      }
+      if (r.error || !r.data) throw new WidgetSourceError(r.error || 'Refresh the widget before previewing this change.');
+      if (candidate.html && candidate.kind==='brief') renderWidgetHtml(candidate.html,candidate.title,r.data);
+      return r;
+    };
+    const view=async (state:StudioRecord,preview?:WidgetResult,base=spec):Promise<StudioView>=>{
+      const details:StudioView={
+        configured,revision:state.revision,turns:state.turns,
+        versions:state.versions.map(({id,at,spec:old})=>({id,at,title:old.title,summary:changesBetween(base,old).join(' · ')})),
+      };
+      if (state.preview) {
+        try {
+          details.preview=preview ?? await resultFor(state.preview);
+          details.proof=proofFor(details.preview);
+          details.changes=changesBetween(spec,state.preview);
+        } catch (e) {details.previewError=(e as Error).message;}
+      }
+      return details;
+    };
+    const store=(next:StudioRecord,preview?:WidgetResult)=>{
+      signal?.throwIfAborted();
+      const latest=current().file;
+      next.revision=crypto.randomUUID();
+      (latest.studios??={})[id]=next;
+      write(latest);
+      return view(next,preview);
+    };
+    switch (action) {
+      case 'open': return view(record);
+      case 'clear': return store({...record,turns:[]});
+      case 'discard': return store({...record,preview:undefined});
+      case 'apply': {
+        if (!record.preview || !request.proof) throw Error('Review a preview first.');
+        await this.save(record.preview,undefined,spec,undefined,{proof:request.proof,revision:record.revision});
+        const saved=read().studios?.[id];
+        if (!saved) throw Error('Reopen the saved widget.');
+        return view(saved,undefined,record.preview);
+      }
+      case 'version':
+      case 'edit':
+      case 'ask': break;
+      default: throw Error('Choose a widget action.');
+    }
+    const prior=record.preview ?? spec;
+    const b=await this.context();
+    const validate=async (raw:unknown)=>{
+      const candidate=cleanSpec({
+        ...(raw as Partial<WidgetSpec>),id,place:spec.place,cols:spec.cols,ask:spec.ask,
+        projects:spec.projects,fixedProjects:spec.fixedProjects || (!spec.place && spec.projects.length>0 && (raw as WidgetSpec).kind==='data') || undefined,
+        refreshMin:spec.refreshMin,onChange:spec.onChange,designer:spec.designer,
+        connector:spec.connector,prompt:spec.prompt,
+      },b.all,spec);
+      if (!candidate || !sameScope(spec,candidate) || candidate.refreshMin!==spec.refreshMin)
+        throw Error('Keep this widget’s project and source permissions. Change scope in Edit.');
+      if (!changesBetween(spec,candidate).length) throw Error('The proposal matches the saved view. Try a more specific change.');
+      if (candidate.appearance?.layout && (candidate.chart || candidate.view!=='table' || !candidate.query?.groupBy))
+        throw Error('Remove the linked layout before switching to this view.');
+      return resultFor(candidate);
+    };
+    if (action==='version') {
+      const version=record.versions.find(v=>v.id===request.version);
+      if (!version) throw new WidgetConflict('That version is unavailable. Reload the conversation.');
+      const preview=await validate(version.spec);
+      return store({...record,preview:preview.spec},preview);
+    }
+    if (typeof request.question!=='string' || !request.question.trim() || request.question.length>4000 ||
+        typeof request.filter!=='string' || request.filter.length>120) throw Error('Enter a message of up to 4,000 characters.');
+    if (this.studioRuns.has(id)) throw new WidgetConflict('A request is already in progress for this widget.');
+    if (this.studioRuns.size>=4) throw Error('Four widgets are working. Wait for one to finish.');
+    const run=new AbortController();
+    const stop=AbortSignal.any([run.signal,this.sourceSignal(signal)]);
+    this.studioRuns.set(id,run);
+    try {
+      const question=request.question.trim();
+      const chosen=await this.designerAgent(request.choice,b,spec.place);
+      const provider=request.choice ? {provider:chosen.provider,model:chosen.model||undefined} : configured;
+      if (!request.provider || request.provider.provider!==provider.provider || request.provider.model!==provider.model)
+        throw new WidgetConflict('The configured provider changed. Reload and check where your message will go.');
+      const result=await this.result(prior,file,b);
+      const context=widgetContext(result,record.turns,action,request.includeRows===true,request.includeHistory===true,request.filter,provider);
+      if (context.text!==request.context) throw new WidgetConflict('The widget data changed. Refresh the widget and reload the conversation to review it.');
+      if (request.includeRows && !result.data) throw Error('Refresh the source or turn off row sharing.');
+      if (context.text.length>75000) throw Error('Narrow the rows or turn off recent messages.');
+      current();
+      const invoke=async (system:string,prompt:string)=>{
+        stop.throwIfAborted();
+        return (await widgetText(chosen,system,context.text,prompt,stop)).output;
+      };
+      const turn:StudioTurn={mode:action,question,answer:'',...provider,explicitProvider:!!request.choice,at:Date.now()};
+      if (!request.includeHistory) turn.omitHistory=true;
+      if (request.includeRows) {
+        if (request.filter.trim()) turn.narrowed=true;
+        turn.sourceAt=result.observedAt??result.at;
+        turn.rows=context.records.length;
+        turn.total=context.total;
+      }
+      let preview:WidgetResult|undefined;
+      if (action==='ask') Object.assign(turn,await askWidget(invoke,question,context));
+      else {
+        preview=await reviseWidget(invoke,question,prior,validate);
+        turn.answer='Proposed “'+preview.spec.title+'” · '+changesBetween(spec,preview.spec).join(' · ');
+      }
+      stop.throwIfAborted();
+      return store({...record,turns:[...record.turns,turn].slice(-20),preview:preview?.spec??record.preview},preview);
+    } finally {
+      if (this.studioRuns.get(id)===run) this.studioRuns.delete(id);
+    }
+  }
+
   homeLayout() {
     const active = inPlace(read().widgets);
     const widgets = new Set(active.map(w => w.id));
@@ -595,7 +753,7 @@ export class Widgets extends EventEmitter {
     return saveLayout({ sections });
   }
 
-  async save(raw: unknown, briefText?: string, expected?: unknown, receipt?: string): Promise<WidgetResult> {
+  async save(raw: unknown, briefText?: string, expected?: unknown, receipt?: string, reviewed?:{revision:string; proof:string}): Promise<WidgetResult> {
     const b = (raw as Partial<WidgetSpec>)?.kind === 'connector' ? undefined : await this.context();
     const projects = b?.all ?? (await this.engine.current()).projects;
     let f = read();
@@ -616,11 +774,20 @@ export class Widgets extends EventEmitter {
     const max = spec.place ? MAX_PROJECT_WIDGETS : MAX_WIDGETS;
     if (!prev && inPlace(f.widgets, spec.place).length >= max) throw new Error(spec.place ? `A project holds up to ${max} widgets. Remove one first.` : `Home holds up to ${max} widgets. Remove one first.`);
     // Evaluate before committing. A failed custom calculation must leave the saved widget intact.
-    const calculated = spec.kind === 'query' || spec.kind === 'data' && spec.html ? await this.computeWidget(spec, this.forSpec(b!, spec)) : undefined;
+    const calculated = spec.kind === 'query' || spec.kind === 'data' && (spec.html || reviewed) ? await this.computeWidget(spec, this.forSpec(b!, spec)) : undefined;
     if (calculated) {
       f = read();
       if (f.removed.some(entry => entry.spec.id === id) || !isDeepStrictEqual(f.widgets.find(w => w.id === id), prev)) throw new WidgetConflict('This widget changed while its data was being checked. Reopen the saved widget.');
       if (!prev && inPlace(f.widgets, spec.place).length >= max) throw new WidgetConflict('This dashboard filled up while the widget was being checked.');
+    }
+    if (reviewed) {
+      const studio=f.studios?.[spec.id];
+      if (!prev || !studio?.preview || studio.revision!==reviewed.revision || !isDeepStrictEqual(raw,studio.preview))
+        throw new WidgetConflict('This preview changed. Reload the conversation before applying.');
+      const result=calculated ? {spec,...calculated} : spec.connector ? this.taskResult(spec,f.taskResults[spec.id]) :
+        {spec,data:{kind:'brief' as const,text:f.briefs[spec.id]?.text || ''},error:f.briefs[spec.id]?.error};
+      if (!result.data || result.error || proofFor(result)!==reviewed.proof)
+        throw new WidgetConflict('The data changed. Reload the preview and check the new results.');
     }
     let reviewedSource = false;
     if (spec.kind === 'connector') {
@@ -657,6 +824,18 @@ export class Widgets extends EventEmitter {
       calculated.data.extent = [Math.min(old?.[0] ?? 0,calculated.data.extent[0]),Math.max(old?.[1] ?? 1,calculated.data.extent[1])];
       (f.extents ??= {})[spec.id] = calculated.data.extent;
     }
+    // The definition, previous version and consumed preview commit in one file replacement.
+    if (prev && !isDeepStrictEqual(prev, JSON.parse(JSON.stringify(spec)))) {
+      const studios=f.studios ??= {};
+      if (!sameScope(prev,spec)) delete studios[spec.id];
+      else {
+        const old=studios[spec.id];
+        const versions=changesBetween(prev,spec).length
+          ? [{id:crypto.randomUUID(),at:Date.now(),spec:prev},...(old?.versions ?? [])].slice(0,10)
+          : old?.versions ?? [];
+        studios[spec.id]={revision:crypto.randomUUID(),turns:old?.turns??[],versions};
+      }
+    }
     f.widgets = prev ? f.widgets.map(w => w.id === spec.id ? spec : w) : [...f.widgets, spec];
     try { write(f); } catch (error) {
       if (originalLayout) saveLayout(originalLayout);
@@ -683,6 +862,8 @@ export class Widgets extends EventEmitter {
     if (expected && !isDeepStrictEqual(spec, expected)) throw new WidgetConflict('This widget changed. Reopen it before removing it.');
     const sections = spec.place ? [] : this.homeLayout().sections;
     const position = spec.place ? f.widgets.indexOf(spec) : sections.findIndex(s => s.widgetId === id);
+    this.studioRuns.get(id)?.abort();
+    (f.studios??={})[id]={...f.studios[id]??{turns:[],versions:[]},revision:crypto.randomUUID()};
     f.removed.push({spec, token:crypto.randomUUID(), at:Date.now(), position, section:sections[position]});
     f.widgets = f.widgets.filter((w) => w.id !== id);
     write(f);
@@ -712,6 +893,7 @@ export class Widgets extends EventEmitter {
       }
     } else {
       forgetDrafts?.(id);
+      if (f.studios) delete f.studios[id];
       delete f.briefs[id];
       if (f.extents) delete f.extents[id];
       delete f.taskResults[id];

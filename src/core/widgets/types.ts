@@ -5,8 +5,8 @@
  * Widgets are sections on Home or a project's Overview that you ask for in plain words.
  *
  *   data   a number, chart or table from a fixed catalog of metrics that Nethos computes
- *          itself (metrics.ts). A model only helps pick which metric you meant; the figures
- *          never pass through one, so they are exact and refreshing them costs nothing.
+ *          itself (metrics.ts). A model only helps pick which metric you meant; refreshing needs no
+ *          model. Widget chat can include selected source rows in an explicit request.
  *   query  a custom combination of supported data, filters, grouping and aggregation.
  *   connector  a reviewed project task count from a host tool or a user-imported result.
  *   brief  a few lines written by the small model from the portfolio digest (a status for

@@ -35,7 +35,7 @@ export function TrackerPreview({preview}: {preview: TrackerScopePreview}) {
   const failed = preview.diagnostics.some(d => d.code === 'SOURCE_READ_FAILED');
   return <section className="tw-preview tw-scope-preview" aria-label="Scope preview">
     <div role="status" className="tw-scope-check">
-      <strong>{failed ? 'Couldn’t read the source' : `${preview.features} feature${preview.features===1?'':'s'} · ${preview.tickets} unique ticket${preview.tickets===1?'':'s'}`}</strong>
+      <strong><span className="tw-count">Preview · </span>{failed ? 'Couldn’t read the source' : `${preview.features} feature${preview.features===1?'':'s'} · ${preview.tickets} unique ticket${preview.tickets===1?'':'s'}`}</strong>
       {!failed && preview.checked && <>
         <TicketTotals checked={preview.checked}/>
         <EstimateTotals checked={preview.checked}/>
@@ -46,9 +46,12 @@ export function TrackerPreview({preview}: {preview: TrackerScopePreview}) {
       {preview.sample.map(feature => <details key={feature.id} className="tw-preview-feature">
         <summary><strong>{feature.key}</strong> {feature.title} <span className="muted">· {feature.tickets} ticket{feature.tickets===1?'':'s'}</span></summary>
         <div className="tw-feature-scope">
-          {feature.area && <span className="muted">{feature.area}</span>}
-          <TicketTotals checked={feature.checked}/>
-          <EstimateTotals checked={feature.checked}/>
+          {feature.doc ? <span className="muted">{feature.doc}</span> : feature.area && feature.area !== feature.title && <span className="muted">{feature.area}</span>}
+          {!!feature.related?.length && <span>Design and planning files · {feature.related.join(' · ')}</span>}
+          {(!preview.checked || preview.features > 1 || preview.tickets !== feature.tickets) && <>
+            <TicketTotals checked={feature.checked}/>
+            <EstimateTotals checked={feature.checked}/>
+          </>}
           {feature.examples.length > 0 && <>
             <strong>{feature.examples.length < feature.tickets ? `First ${feature.examples.length} of ${feature.tickets} counted tickets` : 'Counted tickets'}</strong>
             <ul className="tw-sample-tickets">{feature.examples.map(ticket => <li key={ticket.key + ticket.title}>

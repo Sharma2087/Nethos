@@ -8,6 +8,7 @@ import { GUIDE_TOPICS, isGuideTopic, type GuideTopic } from '../../../src/core/g
 import type { GuidePrefs, GuideRoute, GuideScreen } from '../../../src/core/desktop-guide';
 import ReactMarkdown from 'react-markdown';
 import { WelcomeTour } from './WelcomeTour';
+import type { ViewSection } from './ViewHelp';
 import { GuideHandbook } from './GuideHandbook';
 import { HANDBOOK, handbookAnswer, handbookPaths, handbookSources, guideTask, pageTopic } from '../../../src/core/guide-handbook';
 import { Icon } from '../icons';
@@ -15,11 +16,12 @@ import { GuideGreeting, GuideLanding } from './GuideRobot';
 import { GuideBot } from '../GuideBot';
 import './welcome-guide.css';
 
-type Mode = 'idle' | 'tour' | 'panel' | 'handbook';
+type Mode = 'idle' | 'tour' | 'panel' | 'handbook' | 'tutorials';
 export type GuideRequest = { seq: number; kind: 'tour' | 'enable' | 'settings-help' };
 interface Props {
   dock: HTMLElement | null;
   request?: GuideRequest;
+  section?: ViewSection;
   context: GuideScreen;
   projects: { id: string; name: string }[];
   blocked: boolean;
@@ -95,7 +97,7 @@ function AgentGuide() {
   </div>;
 }
 
-export function DesktopGuide({ dock, request, context, projects, blocked, compact, explore, navigate }: Props) {
+export function DesktopGuide({ dock, request, section, context, projects, blocked, compact, explore, navigate }: Props) {
   const [prefs,setPrefs] = useState<GuidePrefs>({seen:false,enabled:true});
   const [mode,setMode] = useState<Mode>('idle');
   const [greet,setGreet] = useState(false);
@@ -275,7 +277,13 @@ export function DesktopGuide({ dock, request, context, projects, blocked, compac
     catch {setError('Could not hide the guide. Try again.');}
   };
 
-  const read = (id:GuideTopic) => {setGreet(false);setReturnToPanel(true);setReferenceQuestion(pane==='ask' && response ? question : undefined);setArticle(id);setMode('handbook');};
+  const read = (id: GuideTopic, format: 'handbook' | 'tutorials' = 'handbook') => {
+    setGreet(false);
+    setReturnToPanel(true);
+    setReferenceQuestion(pane === 'ask' && response ? question : undefined);
+    setArticle(id);
+    setMode(format);
+  };
   const startAsk = (id?:GuideTopic) => {
     setGreet(false);setRoute('handbook');setPane('ask');setMode('panel');setPick(undefined);setAskPage(id);setQuestion('');
     setResponse(undefined);setError('');setCopied(false);setInclude(false);
@@ -298,7 +306,7 @@ export function DesktopGuide({ dock, request, context, projects, blocked, compac
   return <>
     {prefs.enabled && dock && !(blocked && detached) && createPortal(button,detached ? document.body : dock)}
     {mode==='tour' && createPortal(<WelcomeTour point={show} ask={startAsk} close={close} explore={()=>{close();explore();}}/>,document.body)}
-    {mode==='handbook' && createPortal(<GuideHandbook selected={article} select={setArticle} question={referenceQuestion}
+    {(mode==='handbook' || mode==='tutorials') && createPortal(<GuideHandbook key={mode} startTutorial={mode==='tutorials'} section={section} selected={article} select={setArticle} question={referenceQuestion}
       close={()=>setMode(returnToPanel && prefs.enabled ? 'panel' : 'idle')} point={id=>show(id)} ask={startAsk}/>,document.body)}
     {mode==='panel' && !blocked && createPortal(<section ref={setCard} role="dialog" aria-labelledby={titleId} className="guide-panel" style={{top:position.top,left:position.left}}
       onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();close();}}}>
@@ -309,6 +317,7 @@ export function DesktopGuide({ dock, request, context, projects, blocked, compac
       pane==='agent' ? <AgentGuide/> :
       pane==='menu' ? <div className="guide-choices">
         <button onClick={()=>{setGreet(false);setMode('tour');}}><Icon name="layers"/><span>Take a walkthrough</span><b aria-hidden="true">→</b></button>
+        <button onClick={()=>read(pageTopic(context.screen),'tutorials')}><Icon name="play"/><span>Tutorials</span><b aria-hidden="true">→</b></button>
         <button onClick={()=>startAsk()}><Icon name="message"/><span>Ask a question</span><b aria-hidden="true">→</b></button>
         <button onClick={()=>read(pageTopic(context.screen))}><Icon name="folder"/><span>Browse the handbook</span><b aria-hidden="true">→</b></button>
       </div> :

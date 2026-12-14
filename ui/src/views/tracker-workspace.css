@@ -49,7 +49,8 @@
 .tw-scope-choices { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); }
 .tw-choices { min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 .tw-choices legend { padding: 0 5px; font-size: 12px; font-weight: 600; }
-.tw-choices > input { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+.tw-choice-tools { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+.tw-choice-tools input { flex: 1 1 125px; width: 100%; min-width: 0; box-sizing: border-box; }
 .tw-choices > div { display: grid; gap: 6px; max-height: 154px; overflow: auto; }
 .tw-choices label { width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
 .tw-estimate-fields { display: grid; gap: 8px; }
@@ -68,3 +69,36 @@
 @media (max-width: 720px) {
   .tw-scope-preview li { grid-template-columns: 1fr; gap: 1px; }
 }
+
+.tracker .tracker-status { flex-wrap: wrap; }
+.tracker .tracker-form { grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); }
+.tracker .tracker-form:empty, .tw-focus-grid:empty { display: none; }
+.tracker .tf .field { box-sizing: border-box; min-width: 0; }
+.tracker .tf.full { grid-column: 1 / -1; }
+.tw-choices .check { display: flex; align-items: baseline; gap: 6px; padding-block: 2px; cursor: pointer; }
+.tw-choices .check span { min-width: 0; overflow-wrap: anywhere; }
+.tw-choices .check input { flex: none; margin: 0; }
+.tw-choices .check:has(:checked), .tw-count, .tw-applied { color: var(--accent); }
+.tw-applied { margin: 6px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+.tw-focus { display: grid; gap: 8px; margin-top: 14px; padding: 12px 0 0; border-top: 1px solid var(--line); }
+.tw-focus .tw-actions { justify-content: space-between; }
+.tw-focus .tw-current { width: fit-content; cursor: pointer; padding-block: 4px; }
+.tw-focus-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px; min-width: 0; }
+.tw-focus-grid .tw-choices > div { max-height: 202px; }
+.tracker .tw-mapping { margin-top: 10px; }
+.tw-advanced { border-left: 2px solid var(--line); padding-left: 12px; }
+.tw-scope-preview { border-block: 1px solid var(--line); padding: 12px 0; overflow-wrap: anywhere; }
+@media (max-width: 620px) {
+  .tracker-head { flex-wrap: wrap; gap: 5px; }
+  .tw-preview li { grid-template-columns: minmax(0,1fr); }
+}
+
+.tw-issue-selection { display: grid; gap: 5px; min-width: 0; }
+.tw-issue-selection .tf { flex-flow: row wrap; align-items: center; gap: 8px; }
+.tw-issue-selection .tf .field { width: auto; max-width: 100%; flex: 1 1 152px; }
+.tw-focus-grid { align-items: start; }
+.tracker .tw-scope-preview { padding: 12px; }
+.tw-source-summary p { overflow-wrap: anywhere; }
+
+.tw-overview-scope { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding-block: 10px; margin-bottom: 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.tw-overview-scope > div { display: grid; gap: 4px; flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; }

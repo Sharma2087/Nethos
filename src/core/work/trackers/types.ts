@@ -137,7 +137,7 @@ export interface Tracker {
   /** A cheap call that proves the settings and token work; resolves to a line for the user. */
   test?(ctx: TrackerContext): Promise<string>;
   /** Read-only setup metadata, independent of Create issues permission. */
-  setupOptions?(ctx: TrackerContext): Promise<TrackerSetupOptions>;
+  setupOptions?(ctx: TrackerContext, browse?: boolean): Promise<TrackerSetupOptions>;
   /** Explicit window actions only: never called by a collector or background refresh. */
   createOptions?(ctx: TrackerContext, selection: TrackerCreateSelection): Promise<TrackerCreateOptions>;
   createTicket?(ctx: TrackerContext, input: TrackerTicketCreateInput): Promise<TrackerTicketReceipt>;

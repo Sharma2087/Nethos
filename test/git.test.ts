@@ -4,10 +4,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { aheadBehind } from '../src/core/git';
+import { sqliteJson } from '../src/core/util';
 
 test('aheadBehind: work that reached base as rebased or cherry-picked copies has nothing left to merge', async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'nethos-git-'));
@@ -56,19 +57,48 @@ test('aheadBehind: work that reached base as rebased or cherry-picked copies has
   }
 });
 
-test('a write-ahead database whose app has quit is still read', async () => {
-  const { sqliteJson } = await import('../src/core/util');
-  const { execFileSync, spawnSync } = await import('node:child_process');
-  const { mkdtempSync, rmSync } = await import('node:fs');
-  const os = await import('node:os');
-  const path = await import('node:path');
+test('a write-ahead database whose app has quit is still read', async t => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'nethos-wal-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const db = path.join(dir, 'state.sqlite');
   execFileSync('sqlite3', [db, 'pragma journal_mode=wal; create table t(x); insert into t values (7); pragma wal_checkpoint(truncate);']);
   // What an app leaves when it quits cleanly: the database alone, still marked write-ahead.
   rmSync(`${db}-wal`, { force: true });
   rmSync(`${db}-shm`, { force: true });
-  const plain = spawnSync('sqlite3', ['-readonly', `file:${db}?mode=ro`, 'select x from t'], { encoding: 'utf8' });
-  assert.match(plain.stderr, /unable to open database file/, 'a plain read-only open fails here, which is the case being handled');
+  // SQLite builds differ on whether a plain read-only open can succeed here.
   assert.deepEqual(await sqliteJson<{ x: number }>(db, 'select x from t'), [{ x: 7 }]);
+});
+
+test('SQLite retries a failed read as immutable only when no WAL is present', async t => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'nethos-sqlite-cli-'));
+  const previous = process.env.PATH!;
+  t.after(() => {
+    process.env.PATH = previous;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const db = path.join(dir, 'state.sqlite');
+  const calls = path.join(dir, 'calls');
+  writeFileSync(db, '');
+  // Exercise both CLI behaviours independently of the system sqlite3 version.
+  writeFileSync(path.join(dir, 'sqlite3'), `#!/bin/sh
+set -eu
+test "$1" = -readonly
+printf '%s\\n' "$5" >> "$(dirname "$0")/calls"
+case "$6" in
+  'select 1') echo '[{"x":1}]' ;;
+  'invalid') echo 'syntax error' >&2; exit 1 ;;
+  *) case "$5" in
+       *'&immutable=1') echo '[{"x":7}]' ;;
+       *) echo 'unable to open database file' >&2; exit 1 ;;
+     esac ;;
+esac
+`, { mode: 0o755 });
+  process.env.PATH = dir + path.delimiter + previous;
+  assert.deepEqual(await sqliteJson(db, 'select 1'), [{ x: 1 }]);
+  assert.deepEqual(await sqliteJson(db, 'select x from t'), [{ x: 7 }]);
+  await assert.rejects(sqliteJson(db, 'invalid'), /syntax error/);
+  writeFileSync(db + '-wal', '');
+  await assert.rejects(sqliteJson(db, 'select x from t'), /unable to open database file/);
+  const uri = `file:${encodeURI(db)}?mode=ro`;
+  assert.deepEqual(readFileSync(calls, 'utf8').trim().split('\n'), [uri, uri, uri + '&immutable=1', uri, uri]);
 });

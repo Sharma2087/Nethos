@@ -736,9 +736,9 @@ export class Engine extends EventEmitter {
     return previewTracker(trackerId, base, saved, patch, token);
   }
 
-  async trackerSetupOptions(projectId: string, trackerId: string, patch: Partial<TrackerConfig>, token?: string) {
+  async trackerSetupOptions(projectId: string, trackerId: string, patch: Partial<TrackerConfig>, token?: string, browse = false) {
     const { base, saved } = await this.trackerContext(projectId);
-    return trackerSetupOptions(trackerId, base, saved, patch, token);
+    return trackerSetupOptions(trackerId, base, saved, patch, token, browse);
   }
 
   async applyTracker(projectId: string, trackerId: string, patch: Partial<TrackerConfig>, token?: string) {
@@ -795,6 +795,7 @@ export class Engine extends EventEmitter {
     const input = cleanTicketCreateInput(raw);
     const { base, saved } = await this.trackerContext(projectId);
     if (!saved?.[trackerId]?.enabled) throw new Error('Enable and verify this tracker in Plan first.');
+    if (saved[trackerId].ticketAccess === 'read') throw new Error('Track only is enabled. Change Ticket actions in Plan → Trackers to create issues.');
     if (featureId) {
       const feature = (await this.work(projectId)).features.find((f) => f.id === featureId);
       if (!feature) throw new Error('The local feature is no longer in this project.');

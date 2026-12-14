@@ -8,7 +8,7 @@ For one branch pair, open **Health → Review both branches → Intelligent inte
 
 ## Track a release across agents and branches
 
-Open **Plan → Merge order**, or use **Review merge order** in **Coordinate → Workstreams**. Both lead to the same saved plan. Select the info button to the right of the tabs for the [short guide](../ui/public/handbook/harbor-merge-help.png). Open **Local branches and suggested order** below the plan to compare it with the local recommendation. The suggested positions in Workstreams use local dependencies. Editing a plan does not reorder anything in GitLab.
+Open **Plan → Merge order**, or use **Review merge order** in **Coordinate → Workstreams**. Both lead to the same saved plan. Select the info button to the right of the tabs for the [Harbor tutorial](../ui/public/handbook/harbor-merge-help.png). Choose **Next** to inspect each step or **Reference** for the full directions. Open **Local branches and suggested order** below the plan to compare it with the local recommendation. The suggested positions in Workstreams use local dependencies. Editing a plan does not reorder anything in GitLab.
 
 1. Choose **Set up plan** the first time or **Edit plan** later. Confirm the integration base in the project header. Production and the release goal are optional.
 2. For a local rehearsal, use **Add a branch**. To track GitLab, choose the exact project in **GitLab access** and click **Find open MRs**. For a private project, configure read access in **Health**. A remote named `gitlab` identifies a custom GitLab host. Use **Only MRs without a local branch** to find remote work when available. Open the MR link to review it in GitLab. A matching local branch is required to rehearse it.

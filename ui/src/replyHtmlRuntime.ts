@@ -4,7 +4,7 @@
 import { startPreview } from './replyPreviewRuntime';
 
 const htmlTags = new Set(('article section aside header footer main nav div span p h1 h2 h3 h4 h5 h6 strong b em i small code pre blockquote hr br ul ol li dl dt dd time figure figcaption table thead tbody tfoot tr th td caption colgroup col details summary meter progress label input select option style mark sub sup kbd').split(' '));
-const htmlAttrs = new Set('class id style title role aria-label aria-labelledby aria-describedby open name for value max min low high optimum step colspan rowspan scope checked selected type'.split(' '));
+const htmlAttrs = new Set('class id style title role aria-label aria-live aria-labelledby aria-describedby open name for value max min low high optimum step colspan rowspan scope checked selected type'.split(' '));
 
 function htmlView(root: HTMLElement, source: string) {
   const template = document.createElement('template');

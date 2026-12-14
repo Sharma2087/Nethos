@@ -12,7 +12,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { jiraTracker } from '../src/core/work/trackers/jira';
 import { linearTracker } from '../src/core/work/trackers/linear';
-import { createTrackerTicket, previewTracker, TRACKERS, TrackerCreateNotSentError, TrackerCreateUnconfirmedError } from '../src/core/work/trackers';
+import { createTrackerTicket, trackerCreateOptions, updateTrackerConfig, previewTracker, TRACKERS, TrackerCreateNotSentError, TrackerCreateUnconfirmedError } from '../src/core/work/trackers';
 import { DEFAULT_SETTINGS } from '../src/core/settings';
 import type { Project } from '../src/core/types';
 import type { TrackerConfig, TrackerContext } from '../src/core/work/trackers/types';
@@ -279,4 +279,34 @@ test('tracker actions: the exported wrapper preserves mutation error classes whi
       await assert.rejects(createTrackerTicket('jira', base, { jira: { enabled: true } }, { externalProject: 'AE', title: 'Fixture' }), (error: unknown) => error instanceof Kind && error.message === 'Fixture error [redacted]');
     }
   } finally { TRACKERS[index] = original; }
+});
+
+test('Track only blocks ticket creation and creation metadata for both providers', async () => {
+  for (const id of ['jira', 'linear']) {
+    const cfg: TrackerConfig = { enabled: true, ticketAccess: 'read', ...(id === 'jira'
+      ? { site: 'https://example.atlassian.net', email: 'test@example.invalid', projects: 'AE' } : {}) };
+    const saved = { [id]: cfg };
+    const legacy = { ...cfg };
+    delete legacy.ticketAccess;
+    assert.equal(updateTrackerConfig(id, undefined, legacy).ticketAccess, 'read');
+    assert.equal(updateTrackerConfig(id, { [id]: legacy }, {enabled:false}).ticketAccess, 'create');
+    await assert.rejects(trackerCreateOptions(id, base, saved), /Track only/);
+    await assert.rejects(createTrackerTicket(id, base, saved, { externalProject: 'AE', title: 'Fixture' }),
+      (error: unknown) => error instanceof TrackerCreateNotSentError && /Track only/.test(error.message));
+    assert.equal(updateTrackerConfig(id, saved, {enabled:false}).ticketAccess, 'read');
+  }
+});
+
+test('an explicitly selected Jira epic can accept its first ticket before a sprint contains work', async t => {
+  const f = await jiraFixture(t);
+  const input = { externalProject: 'AE', issueType: '10001', title: 'Verify release', parent: 'AE-1' };
+  const config = { ...f.config, featureKeys: 'AE-1', periods: 'current', issueKeys: 'AE-7', ticketAccess: 'create' };
+  const wrong = { ...config, featureKeys: 'AE-9' };
+  await assert.rejects(jiraTracker.createTicket!({ ...f.ctx, config: wrong }, input), /unavailable|scope/);
+  assert.equal(f.mutations(), 0);
+  const receipt = await jiraTracker.createTicket!({ ...f.ctx, config }, input);
+  assert.equal(receipt.key, 'AE-2');
+  assert.equal(f.mutations(), 1);
+  assert.equal(config.periods, 'current');
+  assert.equal(config.issueKeys, 'AE-7');
 });

@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import { api, type Project, type TicketMcpStatus, type TrackerScopePreview, type TrackerSetupOptions, type TrackerStatus, type WorkView } from '../api';
 import { Spinner } from '../bits';
+import { FocusEditor, ScopeChoices, scopeSummary } from './TrackerFocus';
 import { TrackerPreview } from './TrackerPreview';
 import { ago } from '../format';
 import './tracker-workspace.css';
@@ -25,26 +26,6 @@ function linearChoices(value: string | undefined, options: { id: string; label: 
   }))];
   const retained = selected.filter((ref) => !options.some((item) => item.id === ref)).map((ref) => ({ id: ref, label: `Saved filter · ${ref}` }));
   return { values: [...options, ...retained], selected };
-}
-
-function ScopeChoices({ label, values, selected, toggle, disabled }: {
-  label: string;
-  values: { id: string; label: string }[];
-  selected: string[];
-  toggle: (id: string) => void;
-  disabled: boolean;
-}) {
-  const [query, setQuery] = useState('');
-  const matches = values.filter((item) => `${item.label} ${item.id}`.toLowerCase().includes(query.trim().toLowerCase()));
-  return <fieldset className="tw-choices">
-    <legend>{label}</legend>
-    {values.length > 8 && <input className="field" aria-label={`Filter ${label.toLowerCase()}`} placeholder="Filter choices…" value={query} onChange={(event) => setQuery(event.target.value)} />}
-    <div>{matches.slice(0, 80).map((item) => <label key={item.id} className="check">
-      <input type="checkbox" checked={selected.includes(item.id)} disabled={disabled} onChange={() => toggle(item.id)} /> {item.label}
-    </label>)}</div>
-    {!matches.length && <span className="muted">No matches.</span>}
-    {matches.length > 80 && <span className="muted">Showing 80 of {matches.length}. Filter to find another choice.</span>}
-  </fieldset>;
 }
 
 function TrackerMcpSettings({ project, tracker }: { project: Project; tracker: TrackerStatus }) {
@@ -90,7 +71,7 @@ function TrackerMcpSettings({ project, tracker }: { project: Project; tracker: T
 
 function TrackerCard({ t, project, setWork }: { t: TrackerStatus; project: Project; setWork: (w: WorkView) => void }) {
   const guided = ['jira', 'linear', 'docs'].includes(t.id);
-  const saved = (k: string) => String(t.config[k] ?? t.fields.find((f) => f.key === k)?.options?.[0]?.value ?? '');
+  const saved = (k: string) => String(t.config[k] ?? (k === 'ticketAccess' && t.enabled ? 'create' : undefined) ?? t.fields.find((f) => f.key === k)?.options?.[0]?.value ?? '');
   const [draft, setDraft] = useState<Record<string, string>>(() => Object.fromEntries(t.fields.map((f) => [f.key, saved(f.key)])));
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState<string>();
@@ -100,10 +81,15 @@ function TrackerCard({ t, project, setWork }: { t: TrackerStatus; project: Proje
   const [preview, setPreview] = useState<TrackerScopePreview>();
   const [discovery, setDiscovery] = useState<TrackerSetupOptions>();
   const [cleared, setCleared] = useState<string[]>([]);
-  const allWhenEmpty: Record<string, string> = t.id === 'linear' ? {
+  const allWhenEmpty: Record<string, string> = {
+    issueKeys: 'Include all matching issues', featureKeys: 'Include all matching features',
+    periods: t.id === 'jira' ? 'Include all sprints and backlog' : 'Include all cycles and backlog',
+    ledgerFiles: 'Return to automatic file matching',
+    ...(t.id === 'linear' ? {
     projects: 'Use all visible Linear projects', teams: 'Use all visible Linear teams', initiatives: 'Include projects from any initiative',
-  } : t.id === 'jira' ? { releaseVersions: 'Include all Jira fix versions and unversioned work' } : {};
-  const applyReady = !cleared.length && !!preview && !preview.diagnostics.some((diagnostic) => diagnostic.code === 'SOURCE_READ_FAILED');
+  } : t.id === 'jira' ? { releaseVersions: 'Include all Jira fix versions and unversioned work' } : {}),
+  };
+  const applyReady = !cleared.length && !!preview && (t.id !== 'docs' || preview.complete) && !preview.diagnostics.some((diagnostic) => diagnostic.code === 'SOURCE_READ_FAILED');
   const dirty = t.fields.some((f) => (draft[f.key] ?? '') !== saved(f.key));
   const change = (key: string, value: string) => {
     setDraft((previous) => ({ ...previous, [key]: value }));
@@ -114,6 +100,9 @@ function TrackerCard({ t, project, setWork }: { t: TrackerStatus; project: Proje
     setPreview(undefined);
     setResult(undefined);
     if (key === 'site' || key === 'email' || key === 'scopedToken') setDiscovery(undefined);
+    if (['projects', 'teams', 'initiatives', 'featureTypes', 'countMode'].includes(key)) {
+      setDiscovery(prev => prev && { ...prev, focus: undefined });
+    }
     if (key === 'groupBy' && value === 'field') setAdvanced(true);
   };
 
@@ -140,9 +129,8 @@ function TrackerCard({ t, project, setWork }: { t: TrackerStatus; project: Proje
       return { ok: true, message: 'Token saved in your Keychain.' };
     });
   const test = () => act('test', () => api.testTracker(project.id, t.id));
-  const discover = () => act('discover', async () => {
-    setDiscovery(undefined);
-    setDiscovery(await api.discoverTracker(project.id, t.id, { ...draft, enabled: true }, token.trim() || undefined));
+  const discover = (browse = false) => act(browse ? 'browse' : 'discover', async () => {
+    setDiscovery(await api.discoverTracker(project.id, t.id, { ...draft, enabled: true }, token.trim() || undefined, browse));
   });
   const previewScope = () => act('preview', async () => {
     setPreview(undefined);
@@ -181,6 +169,7 @@ function TrackerCard({ t, project, setWork }: { t: TrackerStatus; project: Proje
   const changeJiraProject = (id: string) => {
     const next = toggled(chosenJira, id);
     change('projects', next.join(', '));
+    if (!next.includes(id) && estimateByProject.has(id)) setEstimateField(id, '');
     if (!next.includes(id) && versions.delete(id)) change('releaseVersions', [...versions].map(([key, ids]) => `${key}=${ids.join('|')}`).join(', '));
   };
   const changeVersion = (projectKey: string, id: string) => {
@@ -202,8 +191,10 @@ function TrackerCard({ t, project, setWork }: { t: TrackerStatus; project: Proje
     </label>
   );
 
+  const advancedField = (f: TrackerStatus['fields'][number]) => !!f.advanced || guided && ['projects', 'teams', 'groupBy', 'includeUnparented'].includes(f.key);
+  const active = scopeSummary(t);
   return (
-    <div className={`card tracker${t.enabled ? '' : ' off'}`}>
+    <div className={`card tracker${t.enabled ? '' : ' off'}`} role="region" aria-label={t.label + ' tracker'}>
       <div className="tracker-head">
         <div style={{ minWidth: 0 }}>
           <div className="card-title" style={{ marginBottom: 2 }}>
@@ -239,9 +230,10 @@ function TrackerCard({ t, project, setWork }: { t: TrackerStatus; project: Proje
             </span>
           ) : (
             <span className="tag">
-              {countLabel(t.features, 'feature')} · {countLabel(t.tickets, 'ticket')}
+              {configuring && guided && 'Currently tracking · '}{countLabel(t.features, 'feature')} · {countLabel(t.tickets, 'ticket')}
             </span>
           )}
+          {t.config.ticketAccess === 'read' && <span className="muted">Track only</span>}
           {lastCompleteAt && <span className="muted">Last complete read <time dateTime={new Date(lastCompleteAt).toISOString()} title={new Date(lastCompleteAt).toLocaleString()}>{ago(lastCompleteAt)} ago</time></span>}
           {t.attemptedAt && (t.error || t.complete === false) && <span className="muted">Latest attempt <time dateTime={new Date(t.attemptedAt).toISOString()} title={new Date(t.attemptedAt).toLocaleString()}>{ago(t.attemptedAt)} ago</time></span>}
         </div>
@@ -251,12 +243,11 @@ function TrackerCard({ t, project, setWork }: { t: TrackerStatus; project: Proje
         {t.complete === false && <strong>Partial or stale scope. Completion dates are withheld. </strong>}
         {t.warnings?.map((warning) => <div key={warning}>{warning}</div>)}
       </div>}
+      {t.enabled && !configuring && active && <p className="tw-applied">{active}</p>}
+      {configuring && !discovery && active && !dirty && <p className="tw-applied">Saved scope · {active}</p>}
       {configuring && <div className="tracker-form">
-        {t.fields.filter((f) => !f.advanced).map(field)}
-        {t.fields.some((f) => f.advanced) && <div className="tf full">
-          <button className="btn small ghost" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>{advanced ? 'Hide advanced mapping' : 'Advanced mapping'}</button>
-        </div>}
-        {advanced && t.fields.filter((f) => f.advanced).map(field)}
+        {t.fields.filter(f => !advancedField(f)).map(field)}
+
         {t.secret && (
           <label className="tf full">
             <span className="tf-label">
@@ -269,15 +260,15 @@ function TrackerCard({ t, project, setWork }: { t: TrackerStatus; project: Proje
                 {busy === 'token' ? <Spinner /> : 'Save token'}
               </button>}
             </span>
-            <span className="tf-help">{!t.enabled && 'Credentials are not checked while this source is off. '}{t.secret.help} Kept in your macOS Keychain and only sent to this tracker’s own address.</span>
+            <span className="tf-help">{t.secret.help} {guided ? 'Saved in Keychain on apply.' : 'Use Save token to store it in Keychain.'}</span>
           </label>
         )}
       </div>}
 
       {configuring && (t.id === 'jira' || t.id === 'linear') && <div className="tw-discovery">
         <div className="tw-actions">
-          <button className="btn small" disabled={!!busy || (t.id === 'jira' && !draft.site?.trim())} onClick={discover}>{busy === 'discover' ? <><Spinner /> Loading choices</> : discovery ? 'Refresh available choices' : 'Find projects and teams'}</button>
-          <span className="muted">{t.id === 'jira' ? 'Pick project keys, then load available release versions.' : 'Choose teams and projects by name. A blank list includes all accessible entries for that filter.'}</span>
+          <button className="btn small" disabled={!!busy || (t.id === 'jira' && !draft.site?.trim())} onClick={() => discover()}>{busy === 'discover' ? <><Spinner /> Loading choices</> : discovery ? 'Refresh projects' : t.id === 'jira' ? 'Find Jira projects' : 'Find projects and teams'}</button>
+          <span className="muted">{t.id === 'jira' ? 'Select one or more projects. Browsing epics also loads release versions.' : 'Choose your teams and projects by name.'}</span>
         </div>
         {discovery && <div className="tw-scope-choices">
           {discovery.cloudId && <p className="muted small">Jira Cloud site verified for scoped API access.</p>}
@@ -294,7 +285,7 @@ function TrackerCard({ t, project, setWork }: { t: TrackerStatus; project: Proje
           {t.id === 'jira' && chosenJira.map((key) => discovery.versionsByProject[key]?.length
             ? <ScopeChoices key={key} label={`${key} fix versions`} disabled={!!busy} values={discovery.versionsByProject[key]}
               selected={versions.get(key) ?? []} toggle={(id) => changeVersion(key, id)} />
-            : <div key={key} className="muted">{Object.hasOwn(discovery.versionsByProject, key) ? `${key} has no visible active fix versions.` : `Refresh choices to load fix versions for ${key}.`}</div>)}
+            : <div key={key} className="muted">{Object.hasOwn(discovery.versionsByProject, key) ? `${key} has no visible active fix versions.` : `Browse epics to load releases for ${key}.`}</div>)}
           {t.id === 'jira' && versions.size > 0 && <p className="muted">Only projects with selected fix versions contribute work while release filtering is on.</p>}
           {t.id === 'jira' && chosenJira.length > 0 && estimateFields.length > 0 && <fieldset className="tw-choices tw-estimate-fields">
             <legend>Estimate fields</legend>
@@ -310,20 +301,31 @@ function TrackerCard({ t, project, setWork }: { t: TrackerStatus; project: Proje
             })}
             <p className="muted small">Choose the field your team estimates in, then preview scope.</p>
           </fieldset>}
-          {discovery.diagnostics.map((item) => <p key={item.code + item.message} className="muted" role="status">{item.message}</p>)}
+
         </div>}
       </div>}
 
+      {configuring && guided && <>
+        <FocusEditor id={t.id} draft={draft} change={change} discovery={discovery} busy={busy} load={() => discover(true)} />
+        {discovery?.diagnostics.filter(item => item.code !== 'VISIBLE_SCOPE_ONLY').map(item => <p key={item.code + item.message} className="muted" role="status">{item.message}</p>)}
+      </>}
+      {configuring && t.fields.some(advancedField) && <button className="btn small ghost tw-mapping" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>{advanced ? 'Hide advanced mapping' : 'Advanced mapping'}</button>}
+      {configuring && advanced && <div className="tracker-form tw-advanced">
+        {t.fields.filter(f => advancedField(f) && !['ledgerFiles', 'issueMode'].includes(f.key)).map(field)}
+      </div>}
       {configuring && !!cleared.length && <div className="tw-callout" role="status">
         <p>Clearing these filters broadens the plan. Choose a new scope or confirm the change before previewing.</p>
         <div className="tw-actions">{cleared.map((key) => <button key={key} className="btn small" disabled={!!busy} onClick={() => setCleared((previous) => previous.filter((field) => field !== key))}>{allWhenEmpty[key]}</button>)}</div>
       </div>}
 
-      {configuring && preview && <TrackerPreview preview={preview} />}
+      {configuring && preview && <>
+        <TrackerPreview preview={preview} />
+        {preview.complete && !preview.tickets && <p className="muted">No tickets match. Applying keeps this empty scope until matching work appears or you edit the filters.</p>}
+      </>}
 
       <div className="tracker-actions">
         {guided && configuring && <>
-          <button className="btn small" disabled={!!busy || !!cleared.length} onClick={previewScope}>{busy === 'preview' ? <><Spinner /> Reading scope</> : 'Preview scope'}</button>
+          <button className="btn small" disabled={!!busy || !!cleared.length || (t.id === 'jira' && (!chosenJira.length || !draft.site?.trim()))} onClick={previewScope}>{busy === 'preview' ? <><Spinner /> Reading scope</> : 'Preview scope'}</button>
           <button className="btn small primary" disabled={!applyReady || !!busy} onClick={apply}>{busy === 'apply' ? <Spinner /> : 'Apply to project'}</button>
         </>}
         {!guided && <button className="btn small primary" disabled={!dirty || !!busy} onClick={() => save()}>
@@ -334,7 +336,7 @@ function TrackerCard({ t, project, setWork }: { t: TrackerStatus; project: Proje
             {busy === 'test' ? <Spinner /> : 'Test connection'}
           </button>
         )}
-        {t.enabled && (
+        {t.enabled && (!guided || !configuring) && (
           <button className="btn small ghost" disabled={!!busy} onClick={sync}>
             {busy === 'sync' ? <Spinner /> : 'Read again'}
           </button>
@@ -342,7 +344,7 @@ function TrackerCard({ t, project, setWork }: { t: TrackerStatus; project: Proje
         {guided && t.enabled && !configuring && <button className="btn small ghost" disabled={!!busy} onClick={() => act('disable', async () => { setWork(await api.saveTracker(project.id, t.id, { enabled: false })); })}>Turn off</button>}
         {result && <span role={result.ok ? 'status' : 'alert'} className={`tracker-result ${result.ok ? 'ok' : 'bad'}`}>{result.message}</span>}
       </div>
-      {t.enabled && (t.id === 'linear' || (t.id === 'jira' && /^https:\/\/[^/]+\.atlassian\.net\/?$/i.test(String(t.config.site)))) && <TrackerMcpSettings project={project} tracker={t} />}
+      {t.enabled && !configuring && t.config.ticketAccess !== 'read' && (t.id === 'linear' || (t.id === 'jira' && /^https:\/\/[^/]+\.atlassian\.net\/?$/i.test(String(t.config.site)))) && <TrackerMcpSettings project={project} tracker={t} />}
     </div>
   );
 }
@@ -435,11 +437,11 @@ export function TrackersView({ project, work, setWork }: { project: Project; wor
   return (
     <>
       <div className="muted" style={{ fontSize: 12.5, marginBottom: 12 }}>
-        Choose the sources for {project.name}. Preview each scope before applying it. Ticket changes require an explicit action.
+        Choose what to track for {project.name}. Preview the work before saving. You can stop tracking an issue here and keep it in the original source.
       </div>
       {work.trackers.map((t) => (
         // Re-mounts after a save, so the form shows the settings as the server tidied them.
-        <TrackerCard key={`${t.id}:${JSON.stringify(t.config)}`} t={t} project={project} setWork={setWork} />
+        <TrackerCard key={`${project.id}:${t.id}:${JSON.stringify(t.config)}`} t={t} project={project} setWork={setWork} />
       ))}
     </>
   );

@@ -3,20 +3,25 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { HANDBOOK, handbookOrder, screenshotPath, handbookPaths, guideTasks, guideTask, askGuideReference } from '../../../src/core/guide-handbook';
+import type { ViewSection } from './ViewHelp';
+import { HelpMode, TutorialPlayer } from './Tutorial';
 import { type GuideTopic, GUIDE_TOPICS } from '../../../src/core/guide-topics';
 
 interface Props {
   selected: GuideTopic;
   question?: string;
+  startTutorial?: boolean;
+  section?: ViewSection;
   select: (page: GuideTopic) => void;
   close: () => void;
   point: (page: GuideTopic) => void;
   ask: (page: GuideTopic) => void;
 }
 
-export function GuideHandbook({ selected, select, close, point, ask, question }: Props) {
+export function GuideHandbook({ selected, select, close, point, ask, question, section, startTutorial = false }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const reader = useRef<HTMLElement>(null);
+  const [tutorial, setTutorial] = useState(startTutorial);
   const [expanded,setExpanded] = useState(false);
   const [figure,setFigure]=useState<{file:string;caption:string}>();
   const previousFigure=useRef<HTMLButtonElement|null>(null);
@@ -36,7 +41,7 @@ export function GuideHandbook({ selected, select, close, point, ask, question }:
     const task = reader.current?.querySelector('details[open]');
     if (!expanded && task) task.scrollIntoView({block:'nearest'});
     else reader.current?.scrollTo(0,0);
-  }, [selected,expanded,question]);
+  }, [selected,expanded,question,tutorial]);
   const toggleImage = () => {
     if (expanded && figure) {
       setFigure(undefined);
@@ -50,29 +55,33 @@ export function GuideHandbook({ selected, select, close, point, ask, question }:
 
   return <dialog className={'guide-handbook'+(expanded?' image-open':'')} ref={dialog} aria-labelledby="handbook-title"
     onCancel={event=>{event.preventDefault();if(expanded)toggleImage();else close();}}>
-    <header><h2 id="handbook-title">Nethos handbook</h2>
-      <button className="btn icon-btn" aria-label="Close handbook" onClick={close}>×</button></header>
+    <header><h2 id="handbook-title">{tutorial ? 'Tutorials' : 'Nethos handbook'}</h2>
+      <button className="btn icon-btn" aria-label={tutorial ? 'Close tutorials' : 'Close handbook'} onClick={close}>×</button></header>
     <div className="handbook-content">
       {!expanded && <nav aria-label="Handbook pages">{handbookOrder.map(id =>
         <button key={id} aria-current={id===selected?'page':undefined} onClick={()=>select(id)}>{HANDBOOK[id].name}</button>)}</nav>}
       <article ref={reader}>
         <h3>{article.name}</h3>
-        <div hidden={expanded}><p className="handbook-path">{handbookPaths[selected]}</p><p>{article.summary}</p><ol>{article.steps.map(step=><li key={step}>{step}</li>)}</ol>
-          {guideTasks.filter(task=>task.topic === selected).map(task=><details className="handbook-task" key={task.title} open={task === selectedTask}>
-            <summary>{task.title}</summary>{task.why && <p>{task.why}</p>}<p className="handbook-path">{task.path}</p>
-            <ol>{task.steps.map(step=><li key={step}>{step}</li>)}</ol>
-            {task.figure && <figure className="handbook-example">
-              <button className="handbook-shot" aria-label={'Enlarge screenshot · '+task.title} onClick={event=>{
-                previousFigure.current=event.currentTarget;
-                setFigure(task.figure);toggleImage();
-              }}><img loading="lazy" src={'./handbook/'+task.figure.file} alt={task.figure.caption}/></button>
-              <figcaption>{task.figure.caption} <span>Sample workspace</span></figcaption>
-            </figure>}
-          </details>)}</div>
-        <figure><button ref={zoomButton} className="handbook-shot" aria-label={expanded?'Reduce screenshot':'Enlarge screenshot'} aria-expanded={expanded} onClick={toggleImage}>
-          <img src={figure?'./handbook/'+figure.file:screenshotPath(selected)} alt={figure?.caption??article.caption} /></button>
-          <figcaption>{figure?.caption??article.caption} <span>Sample workspace</span></figcaption>
-        </figure>
+        {!expanded && <HelpMode tutorial={tutorial} change={setTutorial}/>}
+        <TutorialPlayer id={selected} preferred={section} active={tutorial}/>
+        {!tutorial && <>
+          <div hidden={expanded}><p className="handbook-path">{handbookPaths[selected]}</p><p>{article.summary}</p><ol>{article.steps.map(step=><li key={step}>{step}</li>)}</ol>
+            {guideTasks.filter(task=>task.topic === selected).map(task=><details className="handbook-task" key={task.title} open={task === selectedTask}>
+              <summary>{task.title}</summary>{task.why && <p>{task.why}</p>}<p className="handbook-path">{task.path}</p>
+              <ol>{task.steps.map(step=><li key={step}>{step}</li>)}</ol>
+              {task.figure && <figure className="handbook-example">
+                <button className="handbook-shot" aria-label={'Enlarge screenshot · '+task.title} onClick={event=>{
+                  previousFigure.current=event.currentTarget;
+                  setFigure(task.figure);toggleImage();
+                }}><img loading="lazy" src={'./handbook/'+task.figure.file} alt={task.figure.caption}/></button>
+                <figcaption>{task.figure.caption} <span>Sample workspace</span></figcaption>
+              </figure>}
+            </details>)}</div>
+          <figure><button ref={zoomButton} className="handbook-shot" aria-label={expanded?'Reduce screenshot':'Enlarge screenshot'} aria-expanded={expanded} onClick={toggleImage}>
+            <img src={figure?'./handbook/'+figure.file:screenshotPath(selected)} alt={figure?.caption??article.caption} /></button>
+            <figcaption>{figure?.caption??article.caption} <span>Sample workspace</span></figcaption>
+          </figure>
+        </>}
       </article>
     </div>
     <footer><button className="btn small" onClick={()=>ask(selected)}>Ask about this page</button>

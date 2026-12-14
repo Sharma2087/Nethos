@@ -152,6 +152,7 @@ function Chart({ d }: { d: Extract<WidgetData, { kind: 'series' }> }) {
 function Table({ d, nav }: { d: Extract<WidgetData, { kind: 'table' }>; nav: WidgetNav }) {
   if (!d.rows.length) return <div className="empty small">Nothing to show right now.</div>;
   const go = (r: Record<string, string | number | undefined>) => {
+    if (nav.preview) return;
     if (typeof r._thread === 'string') return () => nav.thread(r._thread as string);
     if (typeof r._url === 'string' && r._url) return () => window.open(r._url as string, '_blank');
     if (typeof r._project === 'string' && !r._project.startsWith('~')) return () => nav.project(r._project as string, typeof r._tab === 'string' ? r._tab : typeof r._branch === 'string' ? 'overview' : undefined, typeof r._branch === 'string' ? r._branch : undefined);
@@ -256,7 +257,7 @@ export function WidgetBody({ r, nav, asTable, onPlotReady }: { r: WidgetResult; 
         [key,key === 'day' ? dayLabel(String(value),true) : key === 'statusClass' ? chartLabel(String(value)) : value])))}} nav={nav}/>;
     if (asTable || !r.spec.chart || !chart) return table;
     if (r.spec.chart.renderer && !installedLayout(r.spec.chart.renderer)) return <><p>This renderer is unavailable in this version. Your chart definition is preserved.</p>{table}</>;
-    return <><Suspense fallback={<Spinner/>}><DesignedChart chart={chart} data={d} title={r.spec.title} countLabel={countLabel}/></Suspense>
+    return <><Suspense fallback={<Spinner/>}><DesignedChart chart={chart} data={d} title={r.spec.title} countLabel={countLabel} onPlotReady={onPlotReady}/></Suspense>
       <details className="wm-options" onToggle={e => setTableOpen(e.currentTarget.open)}><summary>Data table</summary>{tableOpen && table}</details>
       {r.at > 0 && <small className="muted">Source as of <time dateTime={new Date(r.observedAt ?? r.at).toISOString()}>{new Date(r.observedAt ?? r.at).toLocaleTimeString()}</time></small>}</>;
   }

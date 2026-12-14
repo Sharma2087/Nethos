@@ -462,7 +462,7 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
                 {spec.connector?.mode === 'snapshot' ? <><span>Updates</span><span className="help">Import a new tool result to update this snapshot.</span></> : <><label htmlFor={formId + '-refresh'}>Refresh</label>
                 <div>
                   <select id={formId + '-refresh'} className="field" value={spec.onChange ? 'live' : spec.refreshMin} disabled={!!busy} onChange={e => edit(e.target.value === 'live' ? {onChange:true} : {onChange:undefined,refreshMin:Number(e.target.value)})}>
-                    {(spec.chart || spec.html && spec.kind !== 'brief') && !spec.connector && <option value="live">When source data changes</option>}
+                    {(spec.kind==='query' || spec.kind==='data') && <option value="live">When source data changes</option>}
                     {refresh.filter(m => m === 0 || (spec.kind === 'brief' ? m >= 60 : spec.kind === 'connector' ? m >= 15 : true)).map(m =>
                       <option key={m} value={m}>{refreshLabel(m)[0].toUpperCase() + refreshLabel(m).slice(1)}</option>)}
                   </select>

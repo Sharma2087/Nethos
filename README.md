@@ -9,6 +9,9 @@ A macOS workspace for following Claude Code, Codex and Cursor across Git branche
 | I want to… | Where to start | What to look for |
 | --- | --- | --- |
 | Try it without a project | Run the demo below and open the [Harbor walkthrough](docs/harbor-walkthrough.md) | Simulate a message pickup without contacting a provider. |
+| Track a sprint, cycle or ticket list | **Plan → Trackers → Set up** | Choose Jira, Linear or a Markdown plan in your repo. Use **Preview scope** to check counts and points. New Jira and Linear connections default to **Track only**. |
+| Learn the current section | **Info → Tutorial** beside the project tabs, or **Guide → Tutorials** | Follow a fictional Harbor example with **Play** or **Next**. [See the merge order tutorial](ui/public/handbook/harbor-merge-help.png). |
+| [Ask about a saved widget](ui/public/Nethos-Manual.md#chat-with-an-expanded-widget) | **Home or Overview → Expand widget → Chat** | Check an answer against cited rows. In **Edit view**, try a searchable directory, compare the preview and apply it. **Versions** lets you go back. |
 | Get directions | **Guide → Ask a question → Local handbook** | Ask “Why is my request still queued?” Open the matching illustrated reference. |
 | Give a coding assistant the product spec | [Read the agent guide](ui/public/Nethos-Agent-Guide.md) or choose **Guide → Agent guide → Copy agent guide** | The same standalone Markdown works in any chat. It contains no live workspace data. |
 | Let an agent see current work | **Connected tools → Set up an agent** | Check the project and branch returned by `my_context`. This optional connection can record claims, notes and reports. |
@@ -52,6 +55,7 @@ Tests use disposable data and simulated providers. No personal project, tracker 
 ## Guides
 
 - [Illustrated field guide](ui/public/Nethos-Field-Guide.pdf) and [desktop manual](ui/public/Nethos-Manual.md)
+- [Use and share interactive widgets](docs/sharing-widgets.md) · Try a searchable branch directory and import a teammate’s design.
 - [Share project decisions across Claude Code and Codex](docs/shared-context.md) and [coordinate threads](docs/thread-queue-and-project-coordination.md)
 - [Project memory](docs/project-memory-review.md), [reviewing a decision](docs/workflow-decision-review.md) and [integration checks](docs/intelligent-integration.md)
 - [GitLab merge order and CI](docs/merge-and-ci.md), [Jira planning](docs/jira-epic-tracking.md) and [connected tools](docs/tools-hub.md)

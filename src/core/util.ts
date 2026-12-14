@@ -52,9 +52,8 @@ export async function sqliteJson<T = Record<string, unknown>>(dbPath: string, sq
   const uri = `file:${encodeURI(dbPath)}?mode=ro`;
   const query = (u: string) => run('sqlite3', ['-readonly', '-json', '-cmd', '.timeout 3000', u, sql], { timeoutMs });
   let res = await query(uri);
-  // A database in write-ahead mode whose app has quit has no -wal or -shm beside it, and a
-  // read-only open can't make them: it fails with "unable to open database file". Nothing is
-  // writing then, so it is read as a file that won't change.
+  // Some SQLite builds cannot open a checkpointed database read-only after its
+  // sidecars disappear. Never retry as immutable while a WAL exists.
   if (res.code !== 0 && /unable to open database file/i.test(res.stderr) && !existsSync(`${dbPath}-wal`)) res = await query(`${uri}&immutable=1`);
   if (res.code !== 0) throw new Error(`sqlite3 ${path.basename(dbPath)}: ${res.stderr.trim().slice(0, 300)}`);
   const out = res.stdout.trim();

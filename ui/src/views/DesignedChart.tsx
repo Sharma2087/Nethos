@@ -104,7 +104,7 @@ function plotRows(chart:ChartDefinition,data:Data) {
   return rows;
 }
 
-export default function DesignedChart({chart,data:source,title,countLabel='Count'}: {chart:ChartDefinition;data:Data;title:string;countLabel?:string}) {
+export default function DesignedChart({chart,data:source,title,countLabel='Count',onPlotReady}: {chart:ChartDefinition;data:Data;title:string;countLabel?:string;onPlotReady?:(design?:string)=>void}) {
   const controlId = useId();
   const interaction = chart.interaction;
   const field = interaction?.field;
@@ -128,10 +128,18 @@ export default function DesignedChart({chart,data:source,title,countLabel='Count
   const host = useRef<HTMLDivElement>(null);
   const [failed,setFailed] = useState(false);
   const [width,setWidth] = useState(280);
+  const [height,setHeight] = useState(178);
   useEffect(() => {
     if (!host.current) return;
-    const observer = new ResizeObserver(entries => setWidth(Math.max(100,Math.round(entries[0].contentRect.width))));
-    observer.observe(host.current);
+    const node=host.current;
+    const observer = new ResizeObserver(() => {
+      const pane=node.closest<HTMLElement>('.widget-surface:modal .widget-content');
+      setWidth(Math.max(100,node.clientWidth));
+      setHeight(pane ? Math.round(Math.min(480,Math.max(178,pane.clientHeight*.54))) : 178);
+    });
+    observer.observe(node);
+    const container=node.closest('.widget-content');
+    if (container) observer.observe(container);
     return () => observer.disconnect();
   },[]);
   useEffect(() => {
@@ -141,16 +149,17 @@ export default function DesignedChart({chart,data:source,title,countLabel='Count
     let dispose: (()=>void) | undefined;
     const node = host.current;
     const draw = () => {
+      onPlotReady?.(undefined);
       dispose?.();
       view?.finalize();
       const styles = getComputedStyle(node);
       const ink = styles.color;
       const border = styles.getPropertyValue('--line').trim() || '#737888';
       const layers = chart.layers.map(l => unit(l,chart,data,countLabel));
-      const plot = {width:chart.facet ? Math.max(80,Math.min(width-82,240)) : Math.max(70,width-76),height:178,
+      const plot = {width:chart.facet ? Math.max(80,Math.min(width-82,240)) : Math.max(70,width-76),height:chart.facet || chart.layers[0]?.mark==='arc'?178:height,
         ...(layers.length === 1 ? layers[0] : {layer:layers})};
       const spec = {data:{values:plotRows(chart,data)}, background:null,
-        config:{view:{stroke:null},axis:{labelColor:ink,titleColor:ink,gridColor:border,gridOpacity:0.25,labelLimit:86},legend:{labelColor:ink,titleColor:ink},header:{labelColor:ink,titleColor:ink}},
+        config:{view:{stroke:null},axis:{labelColor:ink,titleColor:ink,gridColor:border,gridOpacity:0.25,labelLimit:110,...(height>178?{labelFontSize:12,titleFontSize:12,labelPadding:6}:{})},axisX:{labelAngle:0,labelOverlap:'greedy',labelSeparation:6},legend:{labelColor:ink,titleColor:ink},header:{labelColor:ink,titleColor:ink}},
         ...(chart.facet ? {facet:{field:chart.facet,type:'nominal'},columns:1,spec:plot} : plot)};
       const local = loader();
       local.load = async () => { throw Error('This chart uses local observations only.'); };
@@ -158,15 +167,18 @@ export default function DesignedChart({chart,data:source,title,countLabel='Count
       const current = view = new View(runtime,{renderer:'svg',expr:expressionInterpreter,loader:local})
         .tooltip(()=>{}).initialize(node).hover();
       void current.runAsync().then(() => {
-        if (active && current === view) dispose=inspectChart(node,current);
+        if (active && current === view) {
+          dispose=inspectChart(node,current);
+          onPlotReady?.('chart');
+        }
       }).catch(() => { if (active && current === view) setFailed(true); });
     };
     const redraw = () => { try {setFailed(false); draw();} catch {setFailed(true);} };
     redraw();
     const themes = new MutationObserver(redraw);
     themes.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme','style']});
-    return () => {active = false; themes.disconnect(); dispose?.(); view?.finalize(); node.replaceChildren();};
-  },[chart,data,width,countLabel]);
+    return () => {active = false; onPlotReady?.(undefined); themes.disconnect(); dispose?.(); view?.finalize(); node.replaceChildren();};
+  },[chart,data,width,height,countLabel,onPlotReady]);
   const arc = chart.layers[0]?.mark === 'arc' ? chart.layers[0] : undefined;
   const total = arc ? data.rows.reduce((sum,r) => sum+Number(r[arc.angle!]),0) : 0;
   return <figure className="designed-chart" aria-label={title} style={{margin:'8px 0',minWidth:0}}>

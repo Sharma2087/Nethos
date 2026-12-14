@@ -1,0 +1,20 @@
+{
+  "format": "nethos.widget",
+  "version": 3,
+  "scope": "selected",
+  "title": "Branch directory",
+  "kind": "query",
+  "view": "table",
+  "query": {
+    "source": "branches",
+    "measure": "ahead",
+    "groupBy": "branch"
+  },
+  "chart": {
+    "version": 1,
+    "dimensions": ["branch"],
+    "measures": ["ahead"],
+    "layers": [{ "mark": "bar", "x": "branch", "y": "ahead", "fill": "#258a83" }]
+  },
+  "html": "<style>.directory header{display:flex;gap:1rem;flex-wrap:wrap}.directory details{padding:.7rem 0;border-bottom:1px solid var(--line)}.directory summary{cursor:pointer;overflow-wrap:anywhere}.directory strong{font-variant-numeric:tabular-nums}.directory small{color:var(--accent)}</style><section class=\"directory\"><header aria-live=\"polite\"><span>Matching branches <strong>{{rows.count}}</strong></span><span>Sum of commits ahead <strong>{{sum.ahead}}</strong></span></header><widget-rows searchable=\"true\" sortable=\"true\"><details><summary>{{row.branch}} · <strong>{{row.ahead}}</strong> ahead</summary><small>Commits on this branch beyond its comparison base. Shared commits can count on multiple branches.</small></details></widget-rows></section>"
+}
