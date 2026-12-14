@@ -226,7 +226,8 @@ test('the examples printed in the manual open the right task and give numbered l
     ['home','Explore sample workspace'], ['home','Copy agent guide'], ['tools','Set up an agent'],
     ['home','Needs you'], ['coordinate','Shared context'], ['coordinate','Waiting for reply'],
     ['coordinate','AGENTS.md'], ['health','Branch overlap'], ['plan','Merge order'],
-    ['usage','Refresh usage'], ['coordinate','Intelligent integration'], ['health','Review both branches'],
+    ['usage','Refresh usage'], ['settings','Background checks'], ['coordinate','Intelligent integration'],
+    ['health','Review both branches'],
     ['widgets','Create preview'], ['widgets','Copy configuration'], ['notifications','Notification preferences'],
     ['settings','Away access'],
   ];

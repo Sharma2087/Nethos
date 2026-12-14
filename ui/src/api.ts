@@ -404,7 +404,7 @@ export async function stream(path: string, body: unknown, onEvent: (e: AgentEven
   }
 }
 
-export type ServerEvent = {type:'integration';project:string} | {type:'notifications';fresh:string[]} | { type: 'thread-links'; project: string } | {type:'reply-edit';thread:string} | { type: 'loop-check'; project: string } | { type: 'loop'; project: string } | { type: 'updated'; generatedAt: number } | { type: 'project-git'; project: string } | { type: 'coord'; project: string } | { type: 'follow'; project: string } | { type: 'tools' } | { type: 'widgets' };
+export type ServerEvent = {type:'integration';project:string;message?:string} | {type:'notifications';fresh:string[]} | { type: 'thread-links'; project: string } | {type:'reply-edit';thread:string} | { type: 'loop-check'; project: string } | { type: 'loop'; project: string } | { type: 'updated'; generatedAt: number } | { type: 'project-git'; project: string } | { type: 'coord'; project: string } | { type: 'follow'; project: string } | { type: 'tools' } | { type: 'widgets' };
 
 type WindowSubscription = { event: (e: ServerEvent) => void; reconnect?: () => void; connection?: (online: boolean) => void };
 const subscriptions = new Set<WindowSubscription>();

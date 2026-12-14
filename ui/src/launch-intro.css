@@ -48,8 +48,8 @@
   place-items: center;
 }
 .launch-robot .guide-orb { width: 100%; }
+.launch-robot .guide-orb:not(.orb-working) .orb-surface { inset: 3%; }
 .launch-robot .orb-surface {
-  inset: 3%;
   box-shadow: 0 8px 16px -8px #12203855, 0 0 0 1px #7190af2b;
 }
 .launch-robot .orb-surface::before {
@@ -83,27 +83,27 @@
 .launch-error .btn { margin-top: 6px; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .launch-intro:not(.launch-still) .launch-art { --gather: 2.38s; }
-  .launch-intro:not(.launch-still) .launch-tile { animation: launch-tile var(--gather) both; }
-  .launch-intro:not(.launch-still) .launch-orbit {
+  .launch-intro:not(.launch-still, .launch-return) .launch-art { --gather: 2.38s; }
+  .launch-intro:not(.launch-still, .launch-return) .launch-tile { animation: launch-tile var(--gather) both; }
+  .launch-intro:not(.launch-still, .launch-return) .launch-orbit {
     animation: launch-orbit 1.96s .42s cubic-bezier(.38,0,.58,1) both;
   }
-  .launch-intro:not(.launch-still) .launch-strand {
+  .launch-intro:not(.launch-still, .launch-return) .launch-strand {
     animation: launch-coil var(--gather) both;
   }
-  .launch-intro:not(.launch-still) .launch-robot {
+  .launch-intro:not(.launch-still, .launch-return) .launch-robot {
     animation: launch-sphere .76s 1.81s cubic-bezier(.30,0,.48,1) both;
   }
-  .launch-intro:not(.launch-still) .orb-surface {
+  .launch-intro:not(.launch-still, .launch-return) .orb-surface {
     animation: launch-round .54s 2.14s ease-in-out both, orb-float 3.2s 2.68s ease-in-out infinite;
   }
-  .launch-intro:not(.launch-still) .orb-surface::before {
+  .launch-intro:not(.launch-still, .launch-return) .orb-surface::before {
     animation: launch-spin 1.08s 1.8s cubic-bezier(.45,.08,.35,.96) both, orb-colors 12s 2.88s linear infinite;
   }
-  .launch-intro:not(.launch-still) .orb-surface::after {
+  .launch-intro:not(.launch-still, .launch-return) .orb-surface::after {
     animation: launch-gloss .44s 1.97s ease-out both;
   }
-  .launch-intro:not(.launch-still) .orb-visor {
+  .launch-intro:not(.launch-still, .launch-return) .orb-visor {
     animation: launch-face .49s 2.27s cubic-bezier(.23,.76,.26,1) both;
   }
   .launch-intro.launch-leaving { animation: launch-exit .22s ease-out forwards; }
@@ -169,7 +169,18 @@
 }
 /* If the workspace is still loading, skip and reduced motion show the
    finished bot immediately. No rotating layers remain behind the face. */
-.launch-still .launch-mark { visibility: hidden; }
+.launch-still .launch-mark, .launch-return .launch-mark { visibility: hidden; }
+.launch-return .orb-laptop::before {
+  border-radius: 12% / 22%;
+  transform: perspective(220px) rotateX(-13deg);
+}
+.launch-return .orb-laptop::after { border-radius: 2px 2px 8px 8px; }
+.launch-return .orb-laptop i { border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .launch-return .orb-working .orb-surface { animation-delay: -1.2s; }
+  .launch-return .orb-working .orb-surface::before { animation-duration: 3.6s; }
+  .launch-return .orb-gaze i { animation-delay: -2.4s; }
+}
 .launch-still .guide-orb *, .launch-still .orb-surface::before { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .launch-mark { visibility: hidden; }

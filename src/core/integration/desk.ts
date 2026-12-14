@@ -9,7 +9,7 @@ import { readCombinedCI, resolutionRemotes } from '../record/resolution';
 import type { Snapshot } from '../types';
 import { BranchRevisionChanged, type ConflictPair } from '../record/conflict-review';
 import { ReviewValidationError, type ReviewContext } from '../record/merge-review';
-import { inspect, ChangedInputs, type Eligibility, type Inspection } from './eligibility';
+import { digest, inspect, ChangedInputs, type Eligibility, type Inspection } from './eligibility';
 import {
   assess,
   challenge,
@@ -32,10 +32,12 @@ export type Stage =
   | 'challenging'
   | 'decision'
   | 'recommended'
+  | 'prepared'
   | 'verified'
   | 'stale'
   | 'stopped'
   | 'failed';
+export type WatchPermission = 'pinned' | 'follow' | 'prepare';
 export interface Attempt {
   id: string;
   pair: ConflictPair;
@@ -48,6 +50,9 @@ export interface Attempt {
   started: number;
   updated: number;
   expires: number;
+  watch?: WatchPermission;
+  scope?: string;
+  comparison?: Pick<ReviewContext, 'git' | 'conflictCount' | 'checkedAt'>;
   ci?: Awaited<ReturnType<typeof readCombinedCI>>;
   receipts: TestReceipt[];
   candidate?: Candidate;
@@ -72,6 +77,7 @@ export interface Request {
   remote?: string;
   pair?: ConflictPair;
   plan?: IntegrationPlan;
+  watch?: WatchPermission;
   guard?: string;
   id?: string;
 }
@@ -85,7 +91,7 @@ type Inputs = {
   policy: (project: string) => LoopPolicy;
   ask: Consult;
   runner?: Runner;
-  changed?: (project: string) => void;
+  changed?: (project: string, message?: string) => void;
 };
 const running = (a: Attempt) => ['reviewing', 'combining', 'testing', 'challenging'].includes(a.stage);
 const active = (a: Attempt) => running(a) || a.stage === 'watching';
@@ -95,6 +101,11 @@ const watchNote = (gate: Eligibility) =>
     ? 'Check the completion evidence for both goals.'
     : 'Ready for you to review the goals and select tests.');
 const stale = 'The inputs changed. Review the latest revisions before starting again.';
+const comparison = ({ git, conflictCount, checkedAt }: ReviewContext) => ({ git, conflictCount, checkedAt });
+const prepareNote = 'Waiting for the next project scan to confirm both commits and prepare one local branch.';
+const preparedNote = 'Local branch prepared. Inspect the changes and run tests before merging. No tests or CI ran.';
+const permissionScope = (project: Snapshot['projects'][number], revision: LoopPolicy['revision']) =>
+  digest([project.id, project.commonDir, project.root, project.baseBranch, revision]);
 
 export class IntegrationDesk {
   private items: Attempt[] = [];
@@ -117,7 +128,7 @@ export class IntegrationDesk {
         this.items = records;
         let interrupted = false;
         for (const row of this.items) {
-          if (!active(row) && !['verified', 'recommended'].includes(row.stage)) continue;
+          if (!active(row) && !['verified', 'recommended', 'prepared'].includes(row.stage)) continue;
           interrupted = true;
           row.stage = active(row) ? 'stopped' : 'stale';
           row.note = 'Nethos restarted. Review the inputs before continuing.';
@@ -136,10 +147,10 @@ export class IntegrationDesk {
     writeFileSync(file, JSON.stringify(this.items), { flag: 'wx', mode: 0o600 });
     renameSync(file, this.file);
   }
-  private set(row: Attempt, stage: Stage, note: string) {
+  private set(row: Attempt, stage: Stage, note: string, message?: string) {
     Object.assign(row, { stage, note, updated: Date.now() });
     this.save();
-    this.inputs.changed?.(row.pair.project);
+    this.inputs.changed?.(row.pair.project, message);
   }
   private async read(pair: ConflictPair) {
     return inspect(await this.inputs.snapshot(), pair, this.inputs.policy(pair.project));
@@ -148,7 +159,7 @@ export class IntegrationDesk {
     signal.throwIfAborted();
     const result = await this.read(row.pair);
     signal.throwIfAborted();
-    if (this.closed || Date.now() > row.expires || result.gate.guard !== row.guard) throw new ChangedInputs(stale);
+    if (this.closed || Date.now() >= row.expires || result.gate.guard !== row.guard) throw new ChangedInputs(stale);
     return result;
   }
   async request(req: Request): Promise<DeskView> {
@@ -209,6 +220,17 @@ export class IntegrationDesk {
       }
       if (!req.guard || req.guard !== gate.guard || this.closed) throw Error(stale);
       const plan = parsePlan(req.plan);
+      const watch = plan.mode === 'observe';
+      const permission = req.watch ?? 'pinned';
+      if (req.watch !== undefined && (!watch || !['pinned', 'follow', 'prepare'].includes(req.watch)))
+        throw Error('Choose a valid watch permission.');
+      if (permission === 'prepare') {
+        if (facts.git !== 'clean' || facts.conflictCount || facts.files.length)
+          throw Error('Only a clean Git comparison can prepare a branch in the background.');
+        if (gate.blockers.length) throw Error(gate.blockers[0]);
+        if (gate.needsConfirmation.length && !plan.confirmed)
+          throw Error('Confirm that both objectives are complete at these exact commits.');
+      }
       if (plan.mode === 'auto') {
         const limit = automaticLimit(input);
         if (limit) throw Error(limit);
@@ -219,8 +241,7 @@ export class IntegrationDesk {
       if (plan.mode !== 'observe' && gate.blockers.length) throw Error(gate.blockers[0]);
       if (plan.mode === 'auto' && gate.needsConfirmation.length && !plan.confirmed)
         throw Error('Confirm that both objectives are complete at these exact commits.');
-      const now = Date.now(),
-        watch = plan.mode === 'observe';
+      const now = Date.now();
       const attempt: Attempt = {
         id: randomUUID(),
         pair,
@@ -232,7 +253,12 @@ export class IntegrationDesk {
         updated: now,
         expires: now + (watch ? 3600000 : 600000),
         stage: watch ? 'watching' : 'reviewing',
-        note: watch ? watchNote(gate) : 'Checking both goals against the original threads.',
+        note: permission === 'prepare' ? prepareNote : watch ? watchNote(gate) : 'Checking both goals against the original threads.',
+        ...(watch && {
+          watch: permission,
+          comparison: comparison(facts),
+          scope: permissionScope(input.project, this.inputs.policy(req.project).revision),
+        }),
         receipts: [],
       };
       // Retain every checkout reference. Bound older attempts without workspaces.
@@ -251,7 +277,7 @@ export class IntegrationDesk {
       if (!watch) this.start(attempt, input);
     } else if (req.action !== 'list') throw Error('Reopen this integration.');
     for (const item of items())
-      if (active(item) && item.expires < Date.now())
+      if (active(item) && item.expires <= Date.now())
         this.stop(item, 'Time limit reached. Review the inputs to continue.');
     return { items: items(), remotes };
   }
@@ -309,6 +335,19 @@ export class IntegrationDesk {
     const refresh = async () => {
       await this.current(row, signal);
     };
+    if (plan.mode === 'observe') {
+      // A one-use grant cannot fall through to a provider, a conflict resolver or a test runner.
+      if (row.watch !== 'prepare') throw new ChangedInputs(stale);
+      const fresh = await this.current(row, signal);
+      if (fresh.facts.git !== 'clean' || fresh.facts.conflictCount || fresh.facts.files.length ||
+          fresh.gate.blockers.length || (fresh.gate.needsConfirmation.length && !plan.confirmed))
+        throw new ChangedInputs(stale);
+      const { candidate } = await construct(fresh, this.parent, row.id, signal);
+      row.candidate = candidate;
+      this.save();
+      await refresh();
+      return this.set(row, 'prepared', preparedNote, 'Local branch prepared. Review it before merging.');
+    }
     const advice = await assess(input, plan, ask, signal);
     await refresh();
     row.summary = {
@@ -364,14 +403,58 @@ export class IntegrationDesk {
     this.checking.add(row.id);
     const initial = row.stage;
     try {
-      const { gate } = await this.read(row.pair);
+      let pair = row.pair;
+      const snap = await this.inputs.snapshot();
       if (row.stage !== initial || this.closed) return;
       if (initial === 'watching') {
-        if (Date.now() > row.expires)
+        if (Date.now() >= row.expires) return this.stop(row, 'Watch expired. Select the current commits to resume.');
+        // Tracking edits also emit "updated" with the existing snapshot. Only a scan
+        // that started after consent can consume a one-time checkout permission.
+        if (row.watch === 'prepare' && !(snap.generatedAt > row.started)) return;
+        const project = snap.projects.find(p => p.id === row.pair.project);
+        if (!project || permissionScope(project, this.inputs.policy(project.id).revision) !== row.scope ||
+            project.branches.find(b => b.name === row.base)?.head !== row.baseHead)
+          throw new ChangedInputs(stale);
+        if (row.watch === 'follow') {
+          const tip = (branch: string) => {
+            const b = project.branches.find(b => b.name === branch);
+            if (!b?.head || b.detached || b.isBase || b.state === 'closed' || b.state === 'merged')
+              throw new ChangedInputs(stale);
+            return { branch, head: b.head };
+          };
+          pair = { ...pair, left: tip(pair.left.branch), right: tip(pair.right.branch) };
+        }
+      }
+      const input = await inspect(snap, pair, this.inputs.policy(pair.project));
+      const { gate, facts } = input;
+      if (row.stage !== initial || this.closed) return;
+      if (initial === 'watching') {
+        if (Date.now() >= row.expires)
           return this.stop(row, 'Watch expired. Select the current commits to resume.');
-        if (gate.baseHead !== row.baseHead || gate.base !== row.base) return this.set(row, 'stale', stale);
+        if (gate.baseHead !== row.baseHead || gate.base !== row.base ||
+            permissionScope(input.project, this.inputs.policy(pair.project).revision) !== row.scope)
+          throw new ChangedInputs(stale);
+        if (row.watch === 'prepare') {
+          if (gate.guard !== row.guard || gate.blockers.length || facts.git !== 'clean')
+            throw new ChangedInputs(stale);
+          row.comparison = comparison(facts);
+          this.set(row, 'combining', 'Preparing one isolated local branch. No tests or model calls.');
+          this.start(row, input);
+          return;
+        }
+        const changed = facts.git !== row.comparison?.git || facts.conflictCount !== row.comparison.conflictCount;
+        const moved = pair.left.head !== row.pair.left.head || pair.right.head !== row.pair.right.head;
+        row.pair = pair;
+        row.comparison = comparison(facts);
+        row.guard = gate.guard;
         const note = watchNote(gate);
-        if (note !== row.note) this.set(row, 'watching', note);
+        if (changed || moved || note !== row.note) {
+          const message = changed
+            ? facts.git === 'conflict' ? 'Git found conflicts on your watched branches.'
+              : facts.git === 'clean' ? 'Git found no conflicts on your watched branches.' : 'Git comparison unavailable.'
+            : note !== row.note && !gate.blockers.length ? 'Your watched branches are ready for review.' : undefined;
+          this.set(row, 'watching', note, message);
+        }
         return;
       }
       if (gate.guard !== row.guard) throw new ChangedInputs(stale);
@@ -379,6 +462,8 @@ export class IntegrationDesk {
         const dir = realpathSync(row.candidate.path);
         if (path.dirname(dir) !== realpathSync(this.parent) || !(await intact(row.candidate)))
           throw new ChangedInputs(stale);
+        if (row.stage === initial && !this.closed && initial === 'stale' && row.watch === 'prepare')
+          return this.set(row, 'prepared', preparedNote);
       }
       if (
         row.stage === initial &&
@@ -393,15 +478,16 @@ export class IntegrationDesk {
     } catch {
       if (row.stage === initial && !this.closed) {
         delete row.ci;
-        this.set(row, 'stale', stale);
+        this.set(row, 'stale', stale, initial === 'watching' ? 'Branch watch stopped. Recheck the inputs.' : undefined);
       }
     } finally {
       this.checking.delete(row.id);
     }
   }
-  tick() {
+  async tick() {
     if (this.closed || this.unavailable) return;
     const seen = new Set<string>();
+    const pending: Promise<void>[] = [];
     for (const row of this.items) {
       if (seen.has(row.pair.project)) continue;
       seen.add(row.pair.project);
@@ -409,12 +495,13 @@ export class IntegrationDesk {
       // Manual rechecks and CI lookups always verify the exact pair afresh.
       if (
         row.stage === 'watching' ||
-        (row.expires > Date.now() && ['verified', 'recommended'].includes(row.stage))
+        (row.expires > Date.now() && ['verified', 'recommended', 'prepared'].includes(row.stage))
       )
-        void this.recheck(row).catch(() => {
+        pending.push(this.recheck(row).catch(() => {
           this.unavailable = true;
-        });
+        }));
     }
+    await Promise.all(pending);
   }
   close() {
     this.closed = true;

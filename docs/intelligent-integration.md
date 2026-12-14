@@ -2,6 +2,24 @@
 
 Use **Intelligent integration** to answer a specific question. Can two finished changes coexist without dropping either requirement? A local candidate gives you code and tests to inspect. Both source branches stay in place. Starting a Project loop preview grants no integration permission.
 
+## Background checks
+
+Suppose Claude is changing an importer and Codex is adding retries. You want to know if their changes start conflicting while you work elsewhere.
+
+1. Open **Settings → Background checks**. Choose the project. Under **Branch watch**, choose **Start from** and **Merge in**, then **Check readiness**. Inspect the branch names, commits, base, Git result and owner status. This preview starts no watch.
+2. Under **Allow for this pair**, choose one permission. The first two use **Watch for 1 hour**. The third requires **Allow once on next scan**.
+
+| Permission | What Nethos does on local project scans |
+| --- | --- |
+| **Check these commits** | Checks for Git conflicts and readiness. If either commit moves, the watch stops. |
+| **Follow new commits** | Rechecks the latest commits on those two local branch names. A change in the Git result can trigger an in-app notice. No branch is created. |
+| **Prepare one local branch** | Requires a clean Git result, finished owners and complete evidence. If passing reports are missing, verify both goals and confirm them yourself. On the next fresh scan, unchanged inputs allow a single separate checkout. A moved commit or changed evidence cancels the request. |
+
+3. Return here or open **Coordinate → Project loop → Intelligent integration** for the last check, blockers and **Stop watching**. Starting and stopping take effect immediately. Closing Settings or choosing Cancel leaves an active watch running. With manual scanning, choose **Rescan**. Watches expire after an hour and stop on restart. A change to the target base or workflow also stops the watch.
+4. If you see **Local branch · untested**, choose **Show in Finder** to inspect the separate repository. Neither original branch moves. Run your own checks before merging. For a conflict, review the files in **Health → Branch risks → Branch overlap** or explicitly choose the reviewed and tested process below.
+
+Background checks use local Git and linked session evidence. They never fetch, push, send messages, call a reviewer, run project tests or grant CI approval. A clean Git result alone cannot tell whether both features work.
+
 ## Walkthrough
 
 Suppose one agent is adding retries to an uploader. A second agent is speeding up an importer. Both add a handler at the same point in a registry. You want one registration for each handler.
@@ -60,7 +78,7 @@ flowchart TD
 
 ## Design and review plan
 
-The unit of consent is one project, an ordered pair of commits, the target base, the two goals and the tests the engineer selected. A watch can outlive the activity feed. Never infer a task is finished from silence. Never publish a candidate or mark a source conflict gone just because a local attempt succeeded.
+For Auto-integrate, consent covers one project, an ordered pair of commits, the target base, the two goals and the tests the engineer selected. Only a read-only watch can follow new commits. Never infer a task is finished from silence. Never publish a candidate or mark a source conflict gone just because a local attempt succeeded.
 
 | Stage | Evidence and design choice | Acceptance check |
 | --- | --- | --- |

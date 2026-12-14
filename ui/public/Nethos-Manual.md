@@ -63,7 +63,7 @@ npm test           # fixture and integration tests
 
 **Which help should I use?** For directions, use **Guide → Ask a question → Local handbook**. For a live question such as “Which branch is blocking our rollout?”, check the project and use **Ask**. To collect an owner’s explanation, choose **Coordinate → Shared context → Ask a thread**. Only the last path queues a question for the original thread.
 
-On first launch, the colored threads form the guide while Nethos reads local sessions. **Skip intro** or **Escape** skips the animation. Reduce Motion shows a still guide. On return, the workspace opens when the initial read is ready.
+On first launch, the colored threads form the guide while Nethos reads local sessions. On return, the robot works at its laptop until the workspace is ready. **Skip intro** or **Escape** skips the animation. Reduce Motion shows a still guide.
 
 New Home layouts put **Needs you** and **Projects** first. **Customize** reveals layout controls and the sample workspace. In a project, the **info** button at the right of the tabs explains the selected view. Choose **Guide → Browse the handbook** for examples with expandable screenshots. [See navigation](handbook/harbor-navigation.png) · [See contextual help](handbook/harbor-merge-help.png) · [See the handbook](../../docs/harbor-handbook.png)
 
@@ -91,6 +91,7 @@ On first use, the walkthrough shows a fictional project. Jump between chapters o
 | Does a clean Git merge mean I can ship? | **Health → Branch risks → Branch overlap**. Confirm both behaviors and combined CI. |
 | What do I do after GitLab merges the first MR? | **Plan → Merge order**. Update your base, choose **Check now** and inspect the pipeline. |
 | How much Claude or Codex usage is left? | **Sidebar → Sources → provider balance** for the account’s observation and reset times. |
+| Can I watch for conflicts while I work? | **Settings → Background checks**. Choose a project and two branches, then **Check readiness → Follow new commits → Watch for 1 hour**. [See all three permissions](../../docs/intelligent-integration.md#background-checks). |
 | Can I combine two finished features without interrupting their owners? | **Coordinate → Project loop → Intelligent integration**. Check the commits, confirm both goals and choose tests. [Try the walkthrough](../../docs/intelligent-integration.md#walkthrough). |
 | How do I compare two conflicting branches? | **Project → Health → Branch risks → Branch overlap** for the file tree, patches and thread evidence. |
 | How do I chart monthly commits on my base branch? | **Home or project Overview → Ask for a widget → Create preview** to verify branch and date scope. |

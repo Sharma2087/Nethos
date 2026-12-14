@@ -238,3 +238,19 @@
 .ig .ig-content .ig-pair small {
   margin-top: 3px;
 }
+.ig-watch, .ig-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.ig-settings > .field { width: 100%; min-width: 0; }
+.ig-watch {
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--info) 6%, var(--panel));
+  padding: 12px;
+}
+.ig-watch p { margin: 0; }
+.ig .ig-verdict[data-result='conflict'] { color: var(--warn); }
+.ig .ig-verdict[data-result='clean'] { color: var(--ready); }
+.ig-allow, .ig-run { scroll-margin-block: 16px; }
+.ig .ig-pair > label + label { margin-top: 0; }

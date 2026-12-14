@@ -289,7 +289,7 @@ function ThreadContents({
 
       <div className="drawer-body thread-content">
         {err && <div className="thread-alert" role="alert">{err} <button className="link-quiet" onClick={() => void load()}>Refresh thread</button></div>}
-        {!d && !err && <p className="muted" role="status"><Spinner /> Reading thread…</p>}
+        {!d && !err && <p className="muted" role="status"><GuideBot working /> Reading thread…</p>}
         {d && s && (
           <>
             {replyUpdated && <div className="thread-response-update" role="status">

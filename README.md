@@ -10,6 +10,7 @@ A macOS workspace for following Claude Code, Codex and Cursor across Git branche
 | --- | --- | --- |
 | Try it without a project | Run the demo below and open the [Harbor walkthrough](docs/harbor-walkthrough.md) | Simulate a message pickup without contacting a provider. |
 | Track a sprint, cycle or ticket list | **Plan → Trackers → Set up** | Choose Jira, Linear or a Markdown plan in your repo. Use **Preview scope** to check counts and points. New Jira and Linear connections default to **Track only**. |
+| [Watch two branches while I work](docs/intelligent-integration.md#background-checks) | **Settings → Background checks → Check readiness** | Follow local commits for conflicts or allow a single untested branch from two finished, unchanged commits. No model calls or pushes. |
 | Learn the current section | **Info → Tutorial** beside the project tabs, or **Guide → Tutorials** | Follow a fictional Harbor example with **Play** or **Next**. [See the merge order tutorial](ui/public/handbook/harbor-merge-help.png). |
 | [Ask about a saved widget](ui/public/Nethos-Manual.md#chat-with-an-expanded-widget) | **Home or Overview → Expand widget → Chat** | Check an answer against cited rows. In **Edit view**, try a searchable directory, compare the preview and apply it. **Versions** lets you go back. |
 | Get directions | **Guide → Ask a question → Local handbook** | Ask “Why is my request still queued?” Open the matching illustrated reference. |

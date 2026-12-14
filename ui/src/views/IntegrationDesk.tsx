@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import { useEffect, useRef, useState } from 'react';
-import type { Attempt, Preview, Request, Stage } from '../../../src/core/integration/desk';
+import type { Attempt, Preview, Request, Stage, WatchPermission } from '../../../src/core/integration/desk';
+import { GuideBot } from '../GuideBot';
 import type { Mode, IntegrationPlan } from '../../../src/core/integration/decision';
 import type { ConflictPair } from '../../../src/core/record/conflict-review';
 import { api, subscribe, type Project } from '../api';
@@ -19,6 +20,7 @@ const labels: Record<Stage, string> = {
   challenging: 'Checking for regressions',
   decision: 'Needs your review',
   recommended: 'Recommendation',
+  prepared: 'Local branch · untested',
   verified: 'Local checks passed',
   stale: 'Recheck needed',
   stopped: 'Stopped',
@@ -27,6 +29,16 @@ const labels: Record<Stage, string> = {
 const phases: Stage[] = ['reviewing', 'combining', 'testing', 'challenging'];
 const active = (row: Attempt) => phases.includes(row.stage) || row.stage === 'watching';
 const modes: Record<Mode, string> = { observe: 'Watch', recommend: 'Recommend', auto: 'Auto-integrate' };
+const permissions: Record<WatchPermission, string> = {
+  pinned: 'Check these commits',
+  follow: 'Follow new commits',
+  prepare: 'Prepare one local branch',
+};
+function gitLabel(check: NonNullable<Attempt['comparison']>) {
+  if (check.git === 'unknown') return 'Git comparison unavailable';
+  if (check.git === 'clean') return 'No Git conflicts';
+  return 'Git conflicts in ' + check.conflictCount + (check.conflictCount === 1 ? ' file' : ' files');
+}
 const actions = {
   observe: 'Watch for 1 hour',
   recommend: 'Request recommendation',
@@ -62,10 +74,10 @@ function Run({
     <section className="ig-run" data-stage={stage}>
       <div className="ig-line">
         <strong role="status">
-          {pending && <Spinner />} {labels[stage]}
+          {pending && <GuideBot working />} {labels[stage]}
         </strong>
         <small>
-          {modes[plan.mode]} · {new Date(row.started).toLocaleString()}
+          {row.watch ? permissions[row.watch] : modes[plan.mode]} · {new Date(row.started).toLocaleString()}
         </small>
         {active(row) ? (
           <button
@@ -110,6 +122,7 @@ function Run({
           ))}
         </ol>
       )}
+      {row.comparison && <small>{gitLabel(row.comparison)} · Last checked {new Date(row.comparison.checkedAt).toLocaleTimeString()}</small>}
       <p>{row.note}</p>
       {active(row) && (
         <small>
@@ -135,7 +148,7 @@ function Run({
           <div>
             <b title={candidate.branch}>{candidate.branch.slice(0, 27)}…</b>{' '}
             <code>{candidate.sha.slice(0, 8)}</code>
-            <small>Local checkout · Source conflict stays open until you land the fix.</small>
+            <small>{row.watch === 'prepare' ? 'Separate checkout · Original branches unchanged.' : 'Local checkout · Source conflict stays open until you land the fix.'}</small>
           </div>
           <button
             type="button"
@@ -238,20 +251,24 @@ function Run({
 export function IntegrationDesk({
   project,
   fixed,
-}: { project: Project; fixed?: never } | { project?: never; fixed: ConflictPair }) {
+  background = false,
+}: { project: Project; fixed?: never; background?: boolean } | { project?: never; fixed: ConflictPair; background?: never }) {
   const id = project?.id ?? fixed!.project;
-  const [open, setOpen] = useState(false),
+  const [open, setOpen] = useState(background),
     [remotes, setRemotes] = useState<string[]>([]),
     [rows, setRows] = useState<Attempt[]>([]);
   const [selection, select] = useState({ left: '', right: '' }),
     [preview, setPreview] = useState<Preview>();
   const [plan, edit] = useState(blank),
+    [watch, setWatch] = useState<WatchPermission>('pinned'),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  const panel = useRef<HTMLDetailsElement>(null);
+  const reveal = useRef<'options' | 'result'>();
   const seq = useRef(0),
     sending = useRef(false);
   const current = rows.find(active);
-  const visible = rows.filter((row) => !fixed || same(row.pair, fixed));
+  const visible = rows.filter((row) => background ? !!row.watch : !fixed || same(row.pair, fixed));
   const latest = visible[0];
   const branches =
     project?.branches.filter(
@@ -268,12 +285,13 @@ export function IntegrationDesk({
   const auto = plan.mode === 'auto',
     review = plan.mode !== 'observe';
   const blocked = review && !!gate?.blockers.length;
-  const confirm = auto && !!gate?.needsConfirmation.length;
-  const valid =
-    !review ||
-    (plan.check.trim().length >= 5 &&
-      sides.every((s) => plan.goals[s].trim().length >= 5 && (!auto || plan.tests[s].trim())) &&
-      (!confirm || plan.confirmed));
+  const prepare = !review && watch === 'prepare';
+  const canPrepare = !!gate && !gate.blockers.length && evidence?.facts.git === 'clean';
+  const confirm = (auto || prepare) && !!gate?.needsConfirmation.length;
+  const valid = (!confirm || plan.confirmed) && (review
+    ? plan.check.trim().length >= 5 &&
+      sides.every((s) => plan.goals[s].trim().length >= 5 && (!auto || plan.tests[s].trim()))
+    : !prepare || canPrepare);
   async function send(request: Omit<Request, 'project'>) {
     const quiet = request.action === 'list';
     if (sending.current) return;
@@ -290,6 +308,8 @@ export function IntegrationDesk({
       setRows(result.items);
       if (!quiet) setError('');
       if (result.preview) {
+        reveal.current = 'options';
+        setWatch('pinned');
         const g = result.preview.gate;
         setPreview(result.preview);
         const { left, right } = result.preview.suggestions;
@@ -302,6 +322,7 @@ export function IntegrationDesk({
         });
       }
       if (request.action === 'start') {
+        reveal.current = 'result';
         setPreview(undefined);
         edit(blank());
       }
@@ -314,6 +335,14 @@ export function IntegrationDesk({
       }
     }
   }
+  useEffect(() => {
+    // Only scroll after a direct action. A scheduled scan should never move the reader.
+    if (!reveal.current || busy || !panel.current?.open) return;
+    const result = reveal.current === 'result';
+    reveal.current = undefined;
+    panel.current.querySelector<HTMLElement>(result ? '.ig-run' : '.ig-allow')
+      ?.scrollIntoView({ block: result ? 'center' : 'nearest' });
+  }, [busy, rows, watch]);
   useEffect(() => {
     const refresh = () => void send({ action: 'list' });
     refresh();
@@ -347,17 +376,19 @@ export function IntegrationDesk({
   );
   return (
     <details
+      ref={panel}
       className="ig"
+      open={open}
       onToggle={(e) => {
         if (e.target === e.currentTarget) setOpen(e.currentTarget.open);
       }}
     >
       <summary>
         <span>
-          <Icon name="merge" size={16} /> Intelligent integration
+          <Icon name="merge" size={16} /> {background ? 'Branch watch' : 'Intelligent integration'}
         </span>
         <small>
-          {latest ? labels[latest.stage] : 'Off'} <Icon name="chevronRight" size={14} />
+          {current && current !== latest ? 'Integration active' : latest?.stage === 'watching' && latest.comparison ? 'Watching · ' + gitLabel(latest.comparison) : latest ? labels[latest.stage] : 'Off'} <Icon name="chevronRight" size={14} />
         </small>
       </summary>
       {open && (
@@ -365,18 +396,18 @@ export function IntegrationDesk({
           {latest && run(latest)}
           {latest?.stage === 'watching' && (
             <small>
-              Stop watching to review the current commits. In manual scan mode, choose Rescan to update the watch.
+              {latest.watch === 'prepare' ? 'Stop watching to cancel preparation.' : 'Stop watching before starting a review.'} In manual scan mode, choose Rescan to update the watch.
             </small>
           )}
           {current && current !== latest && (
-            <p>Another pair is active. Open Coordinate → Project loop to manage it.</p>
+            <p>An integration is active. Open Coordinate → Project loop to manage it.</p>
           )}
           {!current && (
             <>
-              <p>
+              {!background && <p>
                 Check two branches against their original goals. Each run is optional and leaves both branches and
                 conversations untouched.
-              </p>
+              </p>}
               {!fixed &&
                 (branches.length < 2 ? (
                   <p>Two open local feature branches are required. Rescan after both are available.</p>
@@ -439,6 +470,7 @@ export function IntegrationDesk({
               )}
               {gate && evidence && (
                 <>
+                  <strong className="ig-verdict" data-result={evidence.facts.git}>{gitLabel(evidence.facts)}</strong>
                   <div className="ig-pair">
                     {sides.map((s) => (
                       <div key={s}>
@@ -468,10 +500,10 @@ export function IntegrationDesk({
                       )}
                     </div>
                   )}
-                  {!gate.blockers.length && evidence.manual && (
+                  {!background && !gate.blockers.length && evidence.manual && (
                     <p>{evidence.manual} Choose Recommend to compare the two goals.</p>
                   )}
-                  <div className="ig-modes" role="group" aria-label="Integration mode">
+                  {!background && <div className="ig-modes" role="group" aria-label="Integration mode">
                     {(Object.keys(modes) as Mode[]).map((m) => (
                       <button
                         type="button"
@@ -487,7 +519,7 @@ export function IntegrationDesk({
                         {modes[m]}
                       </button>
                     ))}
-                  </div>
+                  </div>}
                   {review ? (
                     <>
                       <div className="ig-pair">
@@ -602,32 +634,49 @@ export function IntegrationDesk({
                           </details>
                         ))}
                       </details>
-                      {confirm && (
-                        <label className="ig-confirm">
-                          <input
-                            type="checkbox"
-                            checked={plan.confirmed}
-                            onChange={(e) => edit({ ...plan, confirmed: e.target.checked })}
-                          />
-                          I verified both goals are complete at these commits. Passing completion reports are
-                          missing for {gate.needsConfirmation.map((s) => pair[s].branch).join(' and ')}.
-                        </label>
-                      )}
                     </>
                   ) : (
-                    <p>
-                      Recheck on project scans for up to an hour. You decide when to start a review. No model
-                      calls, checkout or tests.
-                    </p>
+                    <div className="ig-watch">
+                      <label>
+                        Allow for this pair
+                        <select className="field" disabled={busy} value={watch} onChange={e => {
+                          reveal.current = 'options';
+                          setWatch(e.target.value as WatchPermission);
+                          edit({ ...plan, confirmed: false });
+                        }}>
+                          <option value="pinned">{permissions.pinned}</option>
+                          {!fixed && <option value="follow">{permissions.follow}</option>}
+                          <option value="prepare" disabled={!canPrepare}>{permissions.prepare}</option>
+                        </select>
+                      </label>
+                      <p>{prepare
+                        ? 'On the next scan, create one separate, untested branch only if both commits, the base and completion evidence still match. Changes cancel permission.'
+                        : watch === 'follow'
+                          ? 'Check the latest local commits on these two branches for conflicts and readiness. No checkout or changes to either branch.'
+                          : 'Check conflicts and readiness at these exact commits. A moved branch stops the watch. No checkout.'}</p>
+                      {!canPrepare && <small>Branch preparation needs a clean Git comparison and finished work on both sides.</small>}
+                      <small>Up to 1 hour while Nethos is running. No model calls, tests, pushes or changes to source branches.</small>
+                    </div>
                   )}
-                  <div className="ig-line">
+                  {confirm && (
+                    <label className="ig-confirm">
+                      <input
+                        type="checkbox"
+                        checked={plan.confirmed}
+                        onChange={(e) => edit({ ...plan, confirmed: e.target.checked })}
+                      />
+                      I verified both goals are complete at these commits. Passing completion reports are
+                      missing for {gate.needsConfirmation.map((s) => pair[s].branch).join(' and ')}.
+                    </label>
+                  )}
+                  <div className="ig-line ig-allow">
                     <button
                       type="button"
                       className="btn primary"
                       disabled={busy || blocked || !valid}
-                      onClick={() => void send({ action: 'start', plan, pair, guard: gate.guard })}
+                      onClick={() => void send({ action: 'start', plan, pair, guard: gate.guard, watch: review ? undefined : watch })}
                     >
-                      {busy && <Spinner />} {actions[plan.mode]}
+                      {busy && <Spinner />} {prepare ? 'Allow once on next scan' : actions[plan.mode]}
                     </button>
                     {review && !valid && (
                       <small>

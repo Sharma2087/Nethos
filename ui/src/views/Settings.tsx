@@ -6,6 +6,7 @@ import { SKY_SCENES } from '../../../src/core/appearance-options';
 import { Icon } from '../icons';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { BaseBranchSelect } from '../BaseBranchSelect';
+import { IntegrationDesk } from './IntegrationDesk';
 import { ModelPicker } from '../ModelPicker';
 import { useModelCatalog } from '../useModelCatalog';
 import { askDefaultLabels } from '../askChoices';
@@ -36,6 +37,41 @@ function SettingsDialog({ children, close, saving = false }: { children: ReactNo
       {children}
     </dialog>
   );
+}
+
+function BackgroundChecks({ overview, current, interval }: { overview: Overview; current?: Project; interval: number }) {
+  const [selected, select] = useState(current?.id ?? '');
+  const [loaded, setLoaded] = useState<Project>();
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setError('');
+    if (selected && selected !== current?.id) {
+      void api.project(selected).then(({ project }) => {
+        if (live) setLoaded(project);
+      }, () => { if (live) setError('Couldn’t refresh this project.'); });
+    }
+    return () => { live = false; };
+  }, [selected, current?.id, overview.generatedAt, retry]);
+  const project = current?.id === selected ? current : loaded?.id === selected ? loaded : undefined;
+  return <section className="ig-settings" aria-label="Background checks">
+    <div className="section-title">Background checks</div>
+    <div className="help">Choose two branches to check while you work. Watch permissions take effect immediately. Save and Cancel only apply to settings.</div>
+    <label htmlFor="watch-project">Project</label>
+    <select id="watch-project" className="field" value={selected} onChange={e => {
+      setLoaded(undefined);
+      setError('');
+      select(e.target.value);
+    }}>
+      <option value="">Choose a project…</option>
+      {overview.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+    </select>
+    {selected && <div className="help">{interval ? 'Saved scan interval · ' + interval + ' seconds' : 'Manual scans only. Choose Rescan to run checks or save an interval above.'} · Stop a watch here or in Coordinate → Project loop.</div>}
+    {error ? <p role="alert">{error} <button type="button" className="btn small" onClick={() => setRetry(retry+1)}>Retry</button></p>
+      : project ? <IntegrationDesk key={project.id} project={project} background />
+        : selected && <span role="status">Reading branches…</span>}
+  </section>;
 }
 
 export function SettingsModal({
@@ -276,6 +312,7 @@ export function SettingsModal({
             <div className="help">Repositories to list even when no session has touched them.</div>
           </div>
 
+          <BackgroundChecks overview={overview} current={project} interval={original.current?.refreshSeconds ?? 0} />
           {!project && (
             <>
               <div className="section-title">Projects</div>

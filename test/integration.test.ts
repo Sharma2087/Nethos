@@ -495,6 +495,12 @@ test('the local guide explains the integration actions and the separate CI step'
   for (const text of ['Check readiness', 'Recommend', 'Build and test locally', 'Check combined CI'])
     assert.ok(result.answer.includes(text));
 });
+test('the offline guide distinguishes background checks from agent review and approval', () => {
+  const result = handbookAnswer('How can I watch for merge conflicts in the background?', 'health');
+  assert.equal(result.destination, 'settings');
+  for (const text of ['Background checks', 'Follow new commits', 'untested', 'Stop watching'])
+    assert.ok(result.answer.includes(text));
+});
 test('a branch change between preview and submission cannot reuse a prior approval', async (t) => {
   const f = repository();
   t.after(f.cleanup);
@@ -512,4 +518,135 @@ test('a branch change between preview and submission cannot reuse a prior approv
   assert.equal(calls, 0);
   assert.equal(existsSync(f.parent), false);
   desk.close();
+});
+
+function cleanImport(f: ReturnType<typeof repository>) {
+  f.git('restore', '--source=main', 'items.js');
+  writeFileSync(path.join(f.repo, 'import.js'), 'module.exports = "import";\n');
+  f.git('add', '.');
+  f.git('commit', '-qm', 'Separate the importer');
+  const head = f.git('rev-parse', 'HEAD');
+  f.snap.projects[0].branches[1].head = head;
+  f.snap.generatedAt = Date.now();
+  return head;
+}
+
+function background(f: ReturnType<typeof repository>) {
+  const calls: string[] = [], messages: string[] = [];
+  const desk = new IntegrationDesk(f.parent, {
+    snapshot: async () => f.snap, policy: () => policy,
+    ask: async () => { calls.push('review'); return answer(); },
+    runner: async () => { calls.push('test'); return 1; },
+    changed: (_, message) => { if (message) messages.push(message); },
+  });
+  const request = { project: pair.project, pair: f.pinned };
+  const start = async (watch: 'prepare' | 'follow' | 'pinned', confirmed = false) => {
+    const guard = (await desk.request({ ...request, action: 'inspect' })).preview!.gate.guard;
+    return (await desk.request({ ...request, action: 'start', guard, watch,
+      plan: { ...plan, mode: 'observe', confirmed } })).items[0];
+  };
+  return { desk, request, start, calls, messages };
+}
+
+test('a read-only watch follows only the selected branches and reports changes without repeated alerts', async t => {
+  const f = repository();
+  t.after(f.cleanup);
+  const { desk, start, calls, messages } = background(f);
+  t.after(() => desk.close());
+  await assert.rejects(start('prepare', true), /clean Git/);
+  const row = await start('follow');
+  assert.equal(row.comparison?.git, 'conflict');
+  assert.equal(row.comparison?.conflictCount, 1);
+  const head = cleanImport(f);
+  await Promise.all([desk.tick(), desk.tick()]);
+  assert.equal(row.stage, 'watching');
+  assert.equal(row.pair.right.head, head);
+  assert.equal(row.comparison?.git, 'clean');
+  await desk.tick();
+  assert.equal(messages.length, 1);
+  f.git('branch', '-f', 'main', head);
+  f.snap.projects[0].branches[2].head = head;
+  await desk.tick();
+  assert.equal(row.stage, 'stale');
+  assert.equal(existsSync(path.join(f.parent, 'checkouts')), false);
+  assert.deepEqual(calls, []);
+});
+
+test('one clean preparation uses the exact two parents once and never claims tests or CI passed', async t => {
+  const f = repository();
+  t.after(f.cleanup);
+  f.pinned.right.head = cleanImport(f);
+  const before = f.git('show-ref', '--heads');
+  const { desk, start, request, calls, messages } = background(f);
+  t.after(() => desk.close());
+  await assert.rejects(start('prepare'), /Confirm/);
+  const row = await start('prepare', true);
+  assert.equal(row.stage, 'watching');
+  await desk.tick();
+  assert.equal(row.stage, 'watching', 'an earlier snapshot cannot consume the grant');
+  assert.equal(existsSync(path.join(f.parent, 'checkouts')), false);
+  f.snap.generatedAt = row.started + 1;
+  await Promise.all([desk.tick(), desk.tick()]);
+  const result = await finish(desk);
+  assert.equal(result.stage, 'prepared', result.note);
+  assert.ok(result.candidate);
+  assert.equal(f.git('-C', result.candidate.path, 'show', '-s', '--format=%P', 'HEAD'),
+    f.pinned.left.head + ' ' + f.pinned.right.head);
+  assert.equal(result.receipts.length, 0);
+  assert.equal(result.ci, undefined);
+  await assert.rejects(desk.request({ ...request, action: 'ci', remote: 'origin', id: result.id }));
+  await desk.tick();
+  assert.equal(readdirSync(path.join(f.parent, 'checkouts')).length, 1);
+  assert.equal(f.git('show-ref', '--heads'), before);
+  assert.equal(f.git('status', '--porcelain'), '');
+  assert.deepEqual(calls, []);
+  assert.equal(messages.length, 1);
+  desk.close();
+  const next = background(f);
+  t.after(() => next.desk.close());
+  assert.equal((await finish(next.desk)).stage, 'stale');
+  const recheck = await next.desk.request({ ...request, action: 'recheck', id: row.id });
+  assert.equal(recheck.items[0].stage, 'prepared');
+  assert.deepEqual(next.calls, []);
+});
+
+test('stop, expiry, changed evidence, movement and restart cancel a one-time branch grant', async t => {
+  const f = repository();
+  t.after(f.cleanup);
+  f.pinned.right.head = cleanImport(f);
+  const { desk, request, start, calls } = background(f);
+  t.after(() => desk.close());
+  const stopped = await start('prepare', true);
+  f.snap.generatedAt = stopped.started + 1;
+  const tick = desk.tick();
+  await desk.request({ ...request, action: 'stop', id: stopped.id });
+  await tick;
+  assert.equal(stopped.stage, 'stopped');
+  const expired = await start('prepare', true);
+  expired.expires = Date.now() - 1;
+  await desk.tick();
+  assert.equal(expired.stage, 'stopped');
+  const changed = await start('prepare', true);
+  f.snap.generatedAt = changed.started + 1;
+  f.snap.sessions[0].busy = true;
+  await desk.tick();
+  assert.equal(changed.stage, 'stale');
+  await assert.rejects(start('prepare', true), /Wait for all work/);
+  f.snap.sessions[0].busy = false;
+  const moved = await start('prepare', true);
+  f.snap.generatedAt = moved.started + 1;
+  f.git('commit', '--allow-empty', '-qm', 'more work');
+  f.snap.projects[0].branches[1].head = f.git('rev-parse', 'HEAD');
+  await desk.tick();
+  assert.equal(moved.stage, 'stale');
+  assert.notEqual(moved.pair.right.head, f.snap.projects[0].branches[1].head);
+  f.pinned.right.head = f.snap.projects[0].branches[1].head!;
+  await start('prepare', true);
+  desk.close();
+  const next = background(f);
+  t.after(() => next.desk.close());
+  await next.desk.tick();
+  assert.equal((await finish(next.desk)).stage, 'stopped');
+  assert.equal(existsSync(path.join(f.parent, 'checkouts')), false);
+  assert.deepEqual([...calls, ...next.calls], []);
 });

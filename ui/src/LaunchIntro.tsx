@@ -19,17 +19,20 @@ export function LaunchIntro({ sources, error, onEnter, onRetry }: {
   onRetry: () => void;
 }) {
   const [still, setStill] = useState(() => matchMedia(motionPreference).matches);
+  const [returning, setReturning] = useState(() => {
+    try { return !!localStorage.getItem('nethos-entered'); } catch { return false; }
+  });
   const [settled, setSettled] = useState(false);
   // Keep the full sequence for a first visit. A repeat visit can enter as
   // soon as the overview arrives, even on a new local server port.
   useEffect(()=>{
     let live=true;
-    try { if (localStorage.getItem('nethos-entered')) {setStill(true);return;} } catch { /* optional */ }
-    void api.guide().then(p=>{if(live && p.seen)setStill(true);},()=>{});
+    if (returning || still) return;
+    void api.guide().then(p=>{if(live && p.seen)setReturning(true);},()=>{});
     return ()=>{live=false;};
-  },[]);
+  },[returning, still]);
   const ready = sources !== undefined;
-  const leaving = ready && (still || settled);
+  const leaving = ready && (returning || still || settled);
   useEffect(() => {
     const media = matchMedia(motionPreference);
     const stop = () => { if (media.matches) setStill(true); };
@@ -48,13 +51,13 @@ export function LaunchIntro({ sources, error, onEnter, onRetry }: {
   useEffect(() => {
     if (!leaving) return;
     try {localStorage.setItem('nethos-entered','1');} catch { /* optional */ }
-    if (still) { onEnter(); return; }
+    if (returning || still) { onEnter(); return; }
     const timer = window.setTimeout(onEnter, EXIT_MS);
     return () => window.clearTimeout(timer);
-  }, [leaving, still, onEnter]);
+  }, [leaving, returning, still, onEnter]);
 
   const checked = sources?.filter(s => !s.disabled);
-  return <main className={'launch-intro' + (still || error ? ' launch-still' : '') + (leaving ? ' launch-leaving' : '')}
+  return <main className={'launch-intro' + (still || error ? ' launch-still' : returning ? ' launch-return' : '') + (leaving ? ' launch-leaving' : '')}
     aria-label="Nethos startup">
     <div className="launch-content">
       <div className="launch-art" aria-hidden="true">
@@ -69,7 +72,7 @@ export function LaunchIntro({ sources, error, onEnter, onRetry }: {
           </g>
           <image className="launch-tile" href={mark} width="240" height="240" />
         </svg>
-        <div className="launch-robot"><GuideBot /></div>
+        <div className="launch-robot"><GuideBot working={returning && !error && !still} /></div>
       </div>
       <h1>Nethos</h1>
       {error ? <div className="launch-error">
@@ -85,6 +88,6 @@ export function LaunchIntro({ sources, error, onEnter, onRetry }: {
           </li>)}</ul>}
       </div>}
     </div>
-    {!still && !settled && !error && <button type="button" className="launch-skip" onClick={() => setStill(true)}>Skip intro</button>}
+    {!returning && !still && !settled && !error && <button type="button" className="launch-skip" onClick={() => setStill(true)}>Skip intro</button>}
   </main>;
 }

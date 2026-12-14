@@ -8,6 +8,7 @@ import { pendingThreadQuestion } from '../../src/core/coord/types';
 import { threadDrafts } from './threadDrafts';
 import { UsageBadge } from './AccountUsage';
 import { LaunchIntro } from './LaunchIntro';
+import { GuideBot } from './GuideBot';
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, subscribe, type BaseHealth, type CoordView, type FollowView, type HomeView as Home, type Overview, type PlanFile, type ProjectData, type ProjectDef, type ProjectSummary, type WorkView as Work } from './api';
 import { SHOWS, since as relativeTime, tildify, type Show } from './format';
@@ -262,9 +263,11 @@ export function App() {
     if (reads.current.active === scope) receiveProject(detail, next);
   }, [receiveWork, receiveProject]);
 
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>();
   const notify = useCallback((msg: string) => {
+    clearTimeout(toastTimer.current);
     setToast(msg);
-    setTimeout(() => setToast(undefined), 2600);
+    toastTimer.current = setTimeout(() => setToast(undefined), msg.length > 70 ? 5500 : 2600);
   }, []);
 
   const [look, setLook] = useAppearance(notify);
@@ -321,6 +324,10 @@ export function App() {
   useEffect(() => {
     load();
     return subscribe((e) => {
+      if (e.type === 'integration') {
+        if (e.message) notify(e.message + ' See Settings → Background checks.');
+        return;
+      }
       if (e.type === 'notifications' || e.type === 'reply-edit' || e.type === 'tools' || e.type === 'loop' || e.type === 'loop-check') return;
       if (e.type === 'project-git') {
         if (e.project === pidRef.current) {
@@ -333,7 +340,7 @@ export function App() {
         loadHome();
       } else load();
     }, load);
-  }, [load, loadCoord, loadFollow, loadHome, receiveProject]);
+  }, [load, loadCoord, loadFollow, loadHome, receiveProject, notify]);
 
   useEffect(() => {
     try {
@@ -904,7 +911,7 @@ export function App() {
             <div className="side-buttons">
               <div className="guide-port" ref={setGuideDock} />
               <button className="btn" style={{ flex: 1, justifyContent: 'center' }} onClick={refresh} disabled={refreshing}>
-                {refreshing ? <Spinner /> : <Icon name="refresh" size={14} />} Rescan
+                {refreshing ? <GuideBot working /> : <Icon name="refresh" size={14} />} Rescan
               </button>
               <button data-guide="settings" className="btn icon-btn" onClick={() => setSettingsOpen(true)} title="Settings" aria-label="Settings">
                 <Icon name="gear" size={15} />
@@ -1110,7 +1117,7 @@ export function App() {
                     openThread={setThread}
                   />
                 ) : (
-                  <div className="empty" role="status">{coordFailed ? <>Couldn’t read thread status. <button className="btn small" onClick={()=>{setCoordFailed(false);loadCoord(project.id);}}>Retry threads</button></> : <><Spinner /> Reading where each thread stands…</>}</div>
+                  <div className="empty" role="status">{coordFailed ? <>Couldn’t read thread status. <button className="btn small" onClick={()=>{setCoordFailed(false);loadCoord(project.id);}}>Retry threads</button></> : <><GuideBot working /> Reading where each thread stands…</>}</div>
                 ))}
               {tab === 'inbox' && <InboxView project={project} view={follow} setView={setFollow} notify={notify} />}
               {tab === 'plan' && (changingBase?<div className="empty" role="status"><Spinner /> Updating branch comparisons…</div>:<PlanView openThread={setThread} askLanding={context=>{askAbout(); setLandingBrief({project:project.id,context});}} key={JSON.stringify([project.id, project.baseBranch])} project={project} work={work} savePlan={savePlan} setWork={(next) => void receiveRefreshedWork(comparison, next).catch(e => notify(e.message))} openFeature={setFeature} openBranch={setDrawer} track={track} explore={() => setSampleOpen('home')} mode={planSetup} setMode={setPlanSetup} failed={workFailed} retry={()=>{setWorkFailed(false);if(comparison)readWork(comparison);}} />)}

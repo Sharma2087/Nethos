@@ -223,7 +223,8 @@ export async function startServer(opts: {
   const peerReviews = new PeerReviews(path.join(DATA_DIR, 'peer-reviews'));
   const integrations = new IntegrationDesk(path.join(PROFILE.service==='CrossOver' ? PROFILE.support : DATA_DIR,'integrations'),{
     snapshot:()=>engine.current(),
-    changed:project=>broadcast({type:'integration',project}),
+    changed:(project,message)=>broadcast({type:'integration',project,
+      message:message && (engine.snapshot?.projects.find(p=>p.id===project)?.name ?? 'Branch watch')+' · '+message}),
     policy:project=>loops.read(project,{persistExpiry:false}).policy,
     ask:async(provider,system,packet,signal)=>{
       const agent=engine.settings.agent;
@@ -303,7 +304,7 @@ export async function startServer(opts: {
   const drafts = new DesignDrafts(path.join(DATA_DIR,'widget-drafts.json'),
     (job,signal,checking) => widgets.draft(job.ask,job.place,job.previous,signal,job.choice,checking,job.sourceReceipt),syncDrafts);
   engine.on('updated', (snap: Snapshot) => {
-    integrations.tick();
+    void integrations.tick();
     if (opts.idleSleepBlocker && !closing) power.restore(snap.projects.flatMap(p => {
       try { return [loops.read(p.id, {persistExpiry:false}).policy]; }
       catch { return []; }
