@@ -1,0 +1,42 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.notice-dock { display:inline-flex; flex:none; -webkit-app-region:no-drag; }
+.notice-bell,.notice-icon { display:inline-grid; place-items:center; width:30px; height:30px; padding:0; border:0; border-radius:8px; background:transparent; color:var(--ink-2); cursor:pointer; }
+.notice-bell { position:relative; }
+.notice-bell:hover,.notice-icon:hover,.notice-icon[aria-pressed=true] { background:var(--hover); color:var(--ink); }
+.notice-bell i,.notice-row i { display:block; width:6px; height:6px; border-radius:50%; background:var(--accent); }
+.notice-bell i { position:absolute; top:3px; right:4px; box-shadow:0 0 0 2px var(--panel-2); }
+.notice-center { position:fixed; inset:12px auto auto 12px; margin:0; padding:0; width:min(388px,calc(100vw - 24px)); max-height:calc(100dvh - 32px); overflow:auto; color:var(--ink); background:linear-gradient(var(--panel),var(--panel)),var(--bg); border:1px solid var(--line-strong); border-radius:14px; box-shadow:0 12px 48px #0003; }
+.notice-center,.notice-toast { -webkit-app-region:no-drag; }
+.notice-center::backdrop { background:rgb(10 12 18 / 12%); }
+.notice-center header,.notice-toolbar { display:flex; align-items:center; gap:10px; padding:14px 16px; border-bottom:1px solid var(--line); }
+.notice-center header > .icon,.notice-kind,.notice-toast > .icon { color:var(--accent); }
+.notice-center h2 { flex:1; margin:0; font-size:16px; line-height:1.3; letter-spacing:-.02em; }
+.notice-center h3 { margin:0 0 12px; font-size:15px; }
+.notice-center .notice-icon,.notice-toast .notice-icon { font-size:19px; }
+.notice-toolbar { justify-content:space-between; min-height:42px; padding:6px 16px; color:var(--ink-2); font-size:12px; }
+.notice-rows { list-style:none; margin:0; padding:4px; }
+.notice-row { width:100%; display:flex; gap:11px; align-items:center; text-align:left; padding:12px; border:0; border-radius:9px; color:var(--ink-2); background:transparent; cursor:pointer; }
+.notice-row:hover { background:var(--hover); }
+.notice-kind { display:grid; place-items:center; width:30px; height:30px; flex:none; border-radius:9px; background:color-mix(in srgb,var(--accent) 12%,var(--panel)); align-self:flex-start; }
+.notice-copy { flex:1; display:grid; gap:3px; min-width:0; overflow-wrap:anywhere; }
+.notice-copy strong { color:var(--ink); font-size:13px; font-weight:590; }
+.notice-copy small,.notice-settings small,.notice-toast small { font-size:12px; color:var(--ink-2); line-height:1.45; }
+.notice-copy > span { font-size:11px; color:var(--ink-3); }
+.notice-meta,.notice-open { display:flex; align-items:center; gap:4px; }
+.notice-meta { gap:10px; }
+.notice-open { color:var(--accent); }
+.notice-empty { display:grid; justify-items:center; gap:8px; padding:28px; color:var(--ink-2); }
+.notice-empty p { margin:0; }
+.notice-center > p,.notice-settings { padding:16px; }
+.notice-settings label { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:12px 0; border-top:1px solid var(--line); font-size:13px; font-weight:550; }
+.notice-settings small,.notice-toast small { display:block; margin-top:3px; font-weight:400; }
+.notice-settings input { width:16px; height:16px; flex:none; accent-color:var(--accent); }
+.notice-settings > button { margin-top:14px; }
+.notice-toast { position:fixed; z-index:65; display:flex; align-items:flex-start; gap:11px; top:16px; right:16px; width:min(340px,calc(100vw - 32px)); padding:13px; border:1px solid var(--line-strong); border-radius:12px; background:linear-gradient(var(--panel),var(--panel)),var(--bg); color:var(--ink); box-shadow:var(--shadow); animation:notice-fade 5s ease both; }
+.notice-toast > .icon { margin-top:3px; flex:none; }
+.notice-toast button:first-of-type { flex:1; border:0; padding:0; background:transparent; color:inherit; text-align:left; font-size:13px; font-weight:600; overflow-wrap:anywhere; cursor:pointer; }
+.notice-toast .notice-icon { width:22px; height:22px; }
+@keyframes notice-fade { 0%,100% {opacity:0} 4%,94% {opacity:1} }
+@media (prefers-reduced-motion:reduce) { .notice-toast {animation:none} }

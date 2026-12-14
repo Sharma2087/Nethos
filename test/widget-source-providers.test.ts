@@ -1,0 +1,171 @@
+// Copyright (c) 2026 Rahul Sharma and Nethos contributors
+// SPDX-License-Identifier: MIT
+
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { discoverWidgetTools, callWidgetTool, readWidgetTaskCounts } from '../src/core/widget-sources/providers';
+
+const schema = { type: 'object', properties: { project: { type: 'string' }, limit: { type: 'integer', maximum: 40 } }, required: ['project'] };
+const task = { name: 'list_tasks', description: 'Project tasks', inputSchema: schema, annotations: { readOnlyHint: true } };
+function server(tools: object = { list_tasks: task }) { return { name: 'bugx', runtimeStatus: 'connected', tools, toolsError: null }; }
+
+function fixture(t: TestContext) {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'widget-tool-fixture-')));
+  const bin = path.join(dir, 'host');
+  const file = path.join(dir, 'scenario.json');
+  const log = path.join(dir, 'calls.ndjson');
+  writeFileSync(log, '');
+  writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('node:fs');
+const scenario = JSON.parse(fs.readFileSync('scenario.json', 'utf8'));
+const record = x => fs.appendFileSync('calls.ndjson',JSON.stringify(x)+'\\n');
+const args = process.argv.slice(2);
+record({args});
+if (args[0] === 'mcp') { console.log(scenario.cli[args.join(' ')] || ''); process.exit(0); }
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+  const f=JSON.parse(line); record(f);
+  if(f.id===undefined) return;
+  const send = x => console.log(JSON.stringify(x));
+  if (scenario.hang===f.method) return;
+  if (scenario.ask===f.method) return send({id:'unrelated',method:'mcpServer/elicitation/request',params:{}});
+  if (scenario.fail===f.method) return send({id:f.id,error:{message:'Private server diagnostics redacted'}});
+  const p = f.params;
+  let result;
+  switch(f.method) {
+  case 'initialize': result={};break;
+  case 'thread/start': result={thread:{id:'scratch-1',ephemeral:!scenario.persist,cwd:p.cwd},cwd:p.cwd,approvalPolicy:'never',sandbox:{type:'readOnly'}};break;
+  case 'mcpServerStatus/list': result=scenario.pages?.[p.cursor||'first']||{data:scenario.servers,nextCursor:null};break;
+  case 'mcpServer/tool/call': result=scenario.toolPages?.[p.arguments.cursor || 'first'] || scenario.result;break;
+  default: return send({id:f.id,error:{message:'Unknown call'}});
+  }
+  send({id:f.id,result});
+});`, { mode: 0o700 });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const set = (details: object = {}) => writeFileSync(file, JSON.stringify({
+    servers: [server()], result: { structuredContent: { tasks: [{ id: '1', status: 'done' }] }, content: [] }, ...details,
+  }));
+  set();
+  return { dir, bin, set, log: () => readFileSync(log,'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)),
+    discover: (signal?: AbortSignal) => discoverWidgetTools('codex', dir, signal, bin) };
+}
+
+test('widget tool uses its own ephemeral connection and calls exactly the reviewed native read', async t => {
+  const f = fixture(t);
+  const catalog = await f.discover();
+  assert.deepEqual(catalog.servers, ['bugx']);
+  assert.equal(catalog.tools[0].callable, true);
+  assert.match(catalog.tools[0].fingerprint, /^[0-9a-f]{64}$/);
+  assert.deepEqual(await callWidgetTool(catalog.tools[0], { project:'Q' }, f.dir, undefined, f.bin), {tasks:[{id:'1',status:'done'}]});
+  const frames = f.log().filter(x => x.method);
+  assert.deepEqual(frames.map(f => f.method), ['initialize','initialized','thread/start','mcpServerStatus/list',
+    'initialize','initialized','thread/start','mcpServerStatus/list','mcpServer/tool/call']);
+  assert.deepEqual(frames.at(-1).params, { threadId:'scratch-1',server:'bugx',tool:'list_tasks',arguments:{project:'Q'} });
+  assert.deepEqual(frames[2].params, {cwd:f.dir,ephemeral:true,approvalPolicy:'never',sandbox:'read-only'});
+});
+
+test('changed identity, authentication, unsafe tools and malformed filters are refused before execution', async t => {
+  const f = fixture(t);
+  const ref = (await f.discover()).tools[0];
+  const read = (args: Record<string, unknown> = {project:'A'}) => callWidgetTool(ref, args, f.dir, undefined, f.bin);
+  await assert.rejects(read({project:3}), /filters/i);
+  await assert.rejects(read({project:'A',limit:41}), /filters/i);
+  await assert.rejects(read({project:'A',unknown:'x'}), /filters/i);
+  f.set({servers:[{ ...server(), runtimeStatus:'authenticationRequired' }]});
+  await assert.rejects(read(), /connection/i);
+  f.set({servers:[{...server(),httpOrigin:'https://different.example'}]});
+  await assert.rejects(read(), /changed/i);
+  for (const annotated of [{ ...task, annotations:{} }, { ...task, annotations:{readOnlyHint:true,destructiveHint:true} },
+    { ...task, inputSchema:{type:'object',properties:{password:{type:'string'}}} }]) {
+    f.set({servers:[server({list_tasks:annotated})]});
+    assert.equal((await f.discover()).tools[0].callable, false);
+    await assert.rejects(read());
+  }
+  f.set({servers:[server({ send_tasks:{...task,name:'send_tasks'},get_url:{...task,name:'get_url'} })]});
+  assert.deepEqual((await f.discover()).tools.map(t => t.callable), [false,false]);
+  assert.equal(f.log().filter(x=>x.method==='mcpServer/tool/call').length,0);
+});
+
+test('structured content and single JSON text are supported; host errors, prose, repeated cursors, approval and persistent threads fail closed', async t => {
+  const f = fixture(t);
+  const ref = (await f.discover()).tools[0];
+  const read = () => callWidgetTool(ref, {project:'A'}, f.dir, undefined, f.bin);
+  f.set({result:{content:[{type:'text',text:'[{"id":3}]'}]}});
+  assert.deepEqual(await read(), [{id:3}]);
+  for (const scenario of [
+    {result:{content:[{type:'text',text:'I found two tasks.'}]}},
+    {result:{isError:true,content:[{type:'text',text:'private result'}]}},
+    {fail:'mcpServer/tool/call'}, {ask:'mcpServerStatus/list'}, {persist:true},
+    {pages:{first:{data:[],nextCursor:'same'},same:{data:[],nextCursor:'same'}}},
+  ]) {
+    f.set(scenario);
+    await assert.rejects(read(), (e:Error) => !/private/i.test(e.message) || e.message.includes('private, read-only source session'));
+  }
+  f.set({hang:'mcpServerStatus/list'});
+  await assert.rejects(f.discover(AbortSignal.timeout(180)), /cancelled|timed out/i);
+});
+
+test('catalog-only hosts never accept a widget read or disclose connector targets', async t => {
+  const f = fixture(t);
+  f.set({cli:{'mcp list':'gmail: https://private.example/secret - ✔ Connected'}});
+  const claude = await discoverWidgetTools('claude',f.dir,undefined,f.bin);
+  assert.deepEqual(claude.servers,['gmail']);
+  assert.equal(JSON.stringify(claude).includes('private.example'),false);
+  f.set({cli:{'mcp list':"BugX Team: ready (your team's MCP allowlist for local agents)\nother: disabled",'mcp list-tools BugX Team':'Tools for BugX Team (1):\n- list_tasks (project)'}});
+  const cursor = await discoverWidgetTools('cursor',f.dir,undefined,f.bin);
+  assert.deepEqual(cursor.servers,['BugX Team','other']);
+  assert.equal(cursor.tools[0].tool,'list_tasks');
+  assert.equal(cursor.tools[0].callable,false);
+  const before = f.log().length;
+  await assert.rejects(callWidgetTool(cursor.tools[0],{},f.dir,undefined,f.bin),/cannot return verified/);
+  assert.equal(f.log().length,before);
+});
+
+
+test('host discovery follows catalog pages and preserves the identities of namespaced tools', async t => {
+  const f = fixture(t);
+  const key = 'mcp__codex_apps__bugx__list_tasks';
+  const declared = { ...task, name:key };
+  f.set({pages:{first:{data:[{...server({}),name:'other'}],nextCursor:'next'},
+    next:{data:[server({[key]:declared})],nextCursor:null}}});
+  const ref = (await f.discover()).tools[0];
+  assert.equal(ref.callable,true);
+  assert.equal(ref.tool,key);
+  const equivalent = { type:'object', required:['project'], properties:{limit:{maximum:40,type:'integer'},project:{type:'string'}} };
+  f.set({servers:[server({[key]:{...declared,inputSchema:equivalent}})]});
+  await callWidgetTool(ref,{project:'skiff'},f.dir,undefined,f.bin);
+  assert.equal(f.log().at(-1).params.tool,key);
+});
+
+
+test('a task refresh reads every result page on one verified connection with only the cursor changed', async t => {
+  const f = fixture(t);
+  const inputSchema = { ...schema, properties: { ...schema.properties, cursor: { type:'string' } } };
+  const servers = [server({ list_tasks:{ ...task, inputSchema } })];
+  const toolPages = {
+    first:{ structuredContent:{ items:[{id:'1',project:'Harbor',state:'Open'},{id:'1G',project:'Grove',state:'Open'}], nextCursor:'page-2' } },
+    'page-2':{ structuredContent:{ items:[{id:'2',project:'Harbor',state:'Done'},{id:'3',project:'Harbor',state:'Open'}], nextCursor:null, complete:true } },
+  };
+  f.set({servers,toolPages});
+  const ref = (await f.discover()).tools[0];
+  const binding = { tool:ref, args:{project:'Harbor',limit:20}, rowsPath:'items', idPath:'id', statusPath:'state',
+    scopePath:'project', scopeValue:'Harbor', openValues:['Open'], doneValues:['Done'] };
+  const start = f.log().length;
+  const counts = await readWidgetTaskCounts(binding, f.dir, undefined, f.bin);
+  assert.deepEqual([counts.open,counts.done,counts.total],[2,1,3]);
+  const frames = f.log().slice(start).filter(f => f.method);
+  assert.deepEqual(frames.map(f => f.method), ['initialize','initialized','thread/start','mcpServerStatus/list','mcpServer/tool/call','mcpServer/tool/call']);
+  assert.deepEqual(frames.slice(-2).map(f => f.params),[
+    {threadId:'scratch-1',server:'bugx',tool:'list_tasks',arguments:{project:'Harbor',limit:20}},
+    {threadId:'scratch-1',server:'bugx',tool:'list_tasks',arguments:{project:'Harbor',limit:20,cursor:'page-2'}},
+  ]);
+  assert.deepEqual(binding.args,{project:'Harbor',limit:20});
+  const strict = { ...inputSchema, properties: { ...inputSchema.properties, cursor:{ type:'string',maxLength:3 } } };
+  f.set({servers:[server({list_tasks:{ ...task,inputSchema:strict }})],toolPages});
+  const changed = (await f.discover()).tools[0];
+  const before = f.log().length;
+  await assert.rejects(readWidgetTaskCounts({...binding,tool:changed}, f.dir, undefined, f.bin), /filter/);
+  assert.equal(f.log().slice(before).filter(f => f.method === 'mcpServer/tool/call').length,1);
+});

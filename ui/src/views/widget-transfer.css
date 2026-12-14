@@ -1,0 +1,19 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.widget-transfer { display: grid; gap: 14px; }
+.widget-transfer h4, .widget-transfer p { margin: 0; }
+.widget-transfer > label { display: grid; gap: 6px; font-size: 13px; font-weight: 550; }
+.widget-transfer .field { width: 100%; }
+.widget-transfer pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15em; overflow: auto; background: var(--panel-2); border: 1px solid var(--line); padding: 10px; border-radius: 8px; font-size: 12px; }
+.widget-transfer summary, .widget-transfer .link-quiet { cursor: pointer; }
+.widget-transfer .link-quiet { justify-self: start; }
+.widget-transfer fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+.widget-transfer fieldset label { display: flex; gap: 6px; align-items: center; }
+.transfer-actions, .transfer-destination { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.transfer-destination span { color: var(--ink-2); }
+
+.wm-designer { margin-block-start: 8px; font-size: .86em; color: var(--muted); }
+.wm-designer summary { cursor: pointer; width: fit-content; }
+.wm-designer label { display: inline-flex; flex-direction: column; gap: 4px; margin: 10px 12px 0 0; max-width: 100%; }
+.designed-chart + details { font-size: .85em; margin-block: 6px; }

@@ -1,0 +1,24 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.usage-badge, .usage-inline { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.usage-badge { display: inline-flex; align-items: center; gap: 6px; inline-size: fit-content; max-inline-size: 100%; padding: 3px 7px; font-family: inherit; line-height: 1.4; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); cursor: pointer; }
+.usage-badge:hover, .usage-badge:focus-visible { color: var(--ink); border-color: var(--accent); }
+.usage-meter { width: 21px; height: 4px; flex: none; border-radius: 4px; overflow: hidden; background: var(--line); }
+.usage-meter i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.usage-low { color: var(--warn); }
+.usage-low .usage-meter i { background: currentColor; }
+.source-usage { padding: 0 8px 5px 24px; }
+.composer-option .usage-inline, .usage-inline { margin-inline-start: 8px; }
+.usage-dialog { box-sizing: border-box; width: min(380px, calc(100vw - 32px)); max-height: 85vh; overflow: auto; margin: auto; padding: 20px; border: 1px solid var(--line); border-radius: 14px; color: var(--ink); background: var(--panel); text-align: left; box-shadow: 0 12px 48px #0004; }
+.usage-dialog::backdrop { background: #10132466; }
+.usage-dialog header, .usage-window > div { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.usage-dialog h2 { margin: 0; font-size: 17px; }
+.usage-dialog p, .usage-dialog small { color: var(--ink-2); line-height: 1.5; }
+.usage-dialog p { margin: 8px 0 12px; font-size: 13px; }
+.usage-window { padding-block: 12px; border-top: 1px solid var(--line); }
+.usage-window meter { display: block; width: 100%; height: 8px; margin: 5px 0; appearance: none; }
+.usage-window meter::-webkit-meter-bar { border: none; background: var(--line); }
+.usage-window meter::-webkit-meter-optimum-value { border-radius: 4px; background: var(--accent); }
+.usage-dialog footer { border-top: 1px solid var(--line); }
+.usage-dialog footer small { display: block; margin-bottom: 10px; }

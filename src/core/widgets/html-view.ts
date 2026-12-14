@@ -1,0 +1,182 @@
+// Copyright (c) 2026 Rahul Sharma and Nethos contributors
+// SPDX-License-Identifier: MIT
+
+import { DOMParser, type Node, type Element } from '@xmldom/xmldom';
+import type { WidgetData } from './types';
+import { MAX_VIEW_LENGTH, widgetPlot } from './plot-grammar';
+
+const tags = new Set('article section aside header footer main div span p h1 h2 h3 h4 strong b em i small code pre blockquote hr br ul ol li dl dt dd figure figcaption table thead tbody tfoot tr th td caption details summary meter progress label input select option style mark sub sup kbd widget-rows'.split(' '));
+const attrs = new Set('class id style title role aria-label aria-labelledby aria-describedby open name for value max min low high optimum step colspan rowspan scope checked selected type'.split(' '));
+const token = /{{(title|label|value|row\.[A-Za-z_][\w-]{0,63})}}/g;
+const escape = (text: string) => text.replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]!));
+const unsafeCSS = /@import|url\s*\(|image-set\s*\(|[<>\\]/i;
+const fail = (message: string): never => { throw new Error(message); };
+
+export const htmlGuide = [
+  'For a custom interactive layout, expandable cards or HTML, add html to a supported recipe. The host fills it from the live dataset each refresh.',
+  'Use a well-formed HTML fragment with quoted attributes and closed tags. Native details/summary, checkbox/radio/range inputs, tables, meters, plain CSS and theme colors var(--ink), var(--surface), var(--accent) work. No scripts, links, external assets or forms.',
+  'Use <widget-rows>...</widget-rows> once to repeat a layout for the visible data. Optional attributes searchable="true" and sortable="true" add local filter and ordering controls. Inside, {{label}} and {{value}} show the row label and value. {{row.FIELD}} addresses a displayed column. {{title}} is the widget title. Bind in text, or value="{{value}}" on a meter or progress element. Include a live binding. Keep the layout usable at card and window widths.',
+  'For graph workspaces place one <widget-plot>JSON</widget-plot> at the root. Inside use a Vega-Lite specification with marks, layered or concatenated views, encoding, tooltips and local selection or range parameters. Omit data/datasets. The host binds label, value and visible source columns. Escape XML-sensitive text inside the JSON. The plot appears above the optional HTML details and follows the same row filter. Use this for interactive combinations beyond the chart presets.',
+  'Example html: <widget-plot>{"mark":"tick","encoding":{"x":{"field":"value","type":"quantitative"},"y":{"field":"label","type":"nominal"}}}</widget-plot><widget-rows searchable="true"><details><summary>{{label}}</summary><p>{{value}}</p></details></widget-rows>.',
+].join(' ');
+
+type Row = Record<string, string | number | undefined>;
+type Item = { label: string; value: string; fields: Row };
+function items(data: WidgetData): Item[] {
+  if (data.kind === 'stat') return [{label:data.label,value:data.value,fields:{label:data.label,value:data.value,foot:data.foot}}];
+  if (data.kind === 'brief') return [{label:'Brief',value:data.text,fields:{text:data.text}}];
+  if (data.kind === 'series') return data.x.map((x,i) => {
+    const label = data.axis === 'day' ? new Date(Number(x)).toLocaleDateString() : x;
+    const value = data.series.reduce((sum,s) => sum + (s.values[i] ?? 0),0);
+    return {label,value:String(value),fields:{...Object.fromEntries(data.series.map(s => [s.key,s.values[i]])),x:label,total:value}};
+  });
+  const columns = data.kind === 'chart' ? data.columns : data.columns.map(c => c.key);
+  return data.rows.map(row => {
+    const fields = Object.fromEntries(columns.map(k => [k,row[k]]));
+    const values = columns.map(k => String(fields[k] ?? ''));
+    return {label:values[0] ?? '',value:values.slice(1).join(' · ') || values[0] || '',fields};
+  });
+}
+
+function compile(source: unknown) {
+  if (typeof source !== 'string' || !source.trim() || source.length > 8000 || /<!|<\?/.test(source))
+    return fail('Use a self-contained HTML fragment of up to 8,000 characters.');
+  let doc;
+  try {
+    doc = new DOMParser({onError:() => {throw Error();}}).parseFromString('<root>'+source+'</root>','application/xml');
+  } catch { return fail('Close each HTML element and quote its attributes so the layout can be read.'); }
+  let searchable = false, sortable = false;
+  let plot: ReturnType<typeof widgetPlot> | undefined;
+  let nodes = 0, repetitions = 0, live = false, repeatNodes = 0;
+  const check = (node: Node, inside: boolean, depth: number) => {
+    if (++nodes > 300 || depth > 22) fail('Simplify the HTML layout before saving.');
+    if (inside) repeatNodes++;
+    if (node.nodeType === 3) {
+      const text = node.nodeValue ?? '';
+      const rest = text.replace(token, (_,name:string) => {
+        if (name !== 'title') {
+          if (!inside) fail('Place live row fields inside widget-rows.');
+          live = true;
+        }
+        return '';
+      });
+      if (/{{|}}/.test(rest) && node.parentNode?.nodeName !== 'style') fail('Use a supported live field in this layout.');
+      return;
+    }
+    const el = node as Element, tag = el.tagName;
+    if (tag === 'widget-plot') {
+      if (plot || depth !== 0 || el.namespaceURI || el.attributes.length || Array.from(el.childNodes).some(n => n.nodeType !== 3))
+        fail('Use one top-level widget-plot containing only its JSON definition.');
+      plot = widgetPlot(el.textContent || '');
+      live = true;
+      return;
+    }
+    if (node.nodeType !== 1 || !tags.has(tag) || el.namespaceURI) fail('Use supported HTML elements and native controls.');
+    if (tag === 'widget-rows') {
+      if (++repetitions > 1) fail('Use one widget-rows element.');
+      for (const a of Array.from(el.attributes)) {
+        if (!['searchable','sortable'].includes(a.name) || a.value !== 'true') fail('Use searchable="true" or sortable="true" on widget-rows.');
+      }
+      searchable = el.hasAttribute('searchable');
+      sortable = el.hasAttribute('sortable');
+    }
+    if (tag === 'style' && (inside || unsafeCSS.test(el.textContent || '') || (el.textContent || '').includes('{{'))) fail('Use local, static CSS in this layout.');
+    if (tag === 'input' && !['checkbox','radio','range'].includes(el.getAttribute('type') || '')) fail('Use a checkbox, radio button or range control.');
+    for (const a of Array.from(el.attributes)) {
+      if (tag === 'widget-rows') continue;
+      if (!attrs.has(a.name) || a.name === 'style' && unsafeCSS.test(a.value)) fail('This layout contains an unsupported attribute or external style.');
+      if (a.value.includes('{{') || a.value.includes('}}')) {
+        if (!inside || !['meter','progress'].includes(tag) || a.name !== 'value' || a.value !== '{{value}}') fail('Use live fields in text or in a meter value.');
+        live = true;
+      }
+    }
+    for (const child of Array.from(el.childNodes)) check(child,inside || tag === 'widget-rows',depth+1);
+  };
+  const roots = Array.from(doc.documentElement!.childNodes);
+  roots.forEach(n => check(n,false,0));
+  if (!live) fail('Bind a row label or value so this widget updates with its data.');
+  return {roots,repeatNodes,nodes,searchable,sortable,plot};
+}
+
+export function htmlHasArc(source:string, donut:boolean): boolean {
+  const plot = compile(source).plot;
+  return !!(donut ? plot?.donut : plot?.arc);
+}
+
+export function validateWidgetHtml(source: unknown): string {
+  compile(source);
+  return source as string;
+}
+
+export type WidgetOrder = 'source' | 'label' | 'highest' | 'lowest';
+
+/** A linked selection lets the reader pick a month in either layer. */
+const activityPlot = {
+  encoding:{
+    x:{field:'label',type:'ordinal',title:'Month',sort:'ascending'},
+    y:{field:'value',type:'quantitative',title:'Commits'},
+    tooltip:[{field:'label',title:'Month'},{field:'value',type:'quantitative',title:'Commits'}],
+  },
+  layer:[
+    {mark:{type:'bar',cornerRadiusTopLeft:4,cornerRadiusTopRight:4},params:[{name:'monthPick',select:{type:'point',fields:['label'],on:'click',clear:'dblclick'}}],encoding:{opacity:{condition:{param:'monthPick',value:0.8},value:0.25}}},
+    {mark:{type:'line',point:true,color:'#448f86'}},
+  ],
+};
+export const MONTHLY_WORKSPACE = '<widget-plot>'+JSON.stringify(activityPlot)+'</widget-plot><widget-rows searchable="true" sortable="true"><details><summary>{{label}}</summary><p>{{value}} commits</p></details></widget-rows>';
+const collator = new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
+export function renderWidgetHtml(source: string, title: string, data: WidgetData, filter = '', order: WidgetOrder = 'source') {
+  const {roots,repeatNodes,nodes,searchable,sortable,plot} = compile(source);
+  const sourceRows = items(data);
+  const term = searchable ? filter.trim().toLocaleLowerCase() : '';
+  const rows = term ? sourceRows.filter(row => [row.label,row.value,...Object.values(row.fields)]
+    .some(value => String(value ?? '').toLocaleLowerCase().includes(term))) : sourceRows;
+  if (sortable && order !== 'source') rows.sort((a,b) => {
+    if (order === 'label') return collator.compare(a.label,b.label);
+    const numeric = a.value.trim() && b.value.trim() && Number.isFinite(Number(a.value)) && Number.isFinite(Number(b.value));
+    const comparison = numeric ? Number(a.value)-Number(b.value) : collator.compare(a.value,b.value);
+    return order === 'highest' ? -comparison : comparison;
+  });
+  const limit = Math.min(60, Math.max(1,Math.floor((1250-nodes)/Math.max(repeatNodes,1))));
+  let renderedRows = 0, bytes = 0;
+  const render = (node: Node, row?: Item): string => {
+    if (node.nodeType === 3) return escape((node.nodeValue || '').replace(token,(_,name:string) => {
+      if (name === 'title') return title;
+      if (name === 'label' || name === 'value') return row?.[name] || '';
+      const field = name.slice(4);
+      if (!row || !Object.hasOwn(row.fields,field)) fail('The layout asks for an unavailable column. Refine it or view the source data.');
+      return String(row!.fields[field] ?? '');
+    }));
+    const el = node as Element, tag = el.tagName;
+    if (tag === 'widget-plot') return '';
+    const children = (item?:Item) => Array.from(el.childNodes).map(n => render(n,item)).join('');
+    if (tag === 'widget-rows') {
+      let html = '';
+      for (const item of rows.slice(0,limit)) {
+        const part = children(item);
+        if (bytes + part.length > 40_000) break;
+        bytes += part.length; renderedRows++; html += part;
+      }
+      return html;
+    }
+    const attributes = Array.from(el.attributes).map(a => {
+      const value = a.value === '{{value}}' ? row?.value || '' : a.value;
+      return ' '+a.name+'="'+escape(value)+'"';
+    }).join('');
+    if (['hr','br','input'].includes(tag)) return '<'+tag+attributes+'>';
+    return '<'+tag+attributes+'>'+(tag === 'style' ? el.textContent : children(row))+'</'+tag+'>';
+  };
+  const html = roots.map(n => render(n)).join('');
+  let plotSource: string | undefined;
+  if (plot) {
+    const first = sourceRows[0];
+    if (first && plot.fields.some(key => key !== 'label' && key !== 'value' && !Object.hasOwn(first.fields,key)))
+      fail('The plot refers to an unavailable column. Use label, value or a displayed source column.');
+    if (rows.length > 1000) fail('Group or filter the data to show up to 1,000 plot rows.');
+    const values = rows.map(row => ({...row.fields, label:row.label, value:row.value.trim() && Number.isFinite(Number(row.value)) ? Number(row.value) : row.value}));
+    plotSource = JSON.stringify({...plot.spec,data:{values}});
+    if (plotSource.length > MAX_VIEW_LENGTH) fail('Narrow the data for this plot to fit the interactive preview.');
+  }
+  return {html, plotSource, shown:renderedRows,total:rows.length,available:sourceRows.length,searchable,sortable,hasRows:repeatNodes > 0};
+}
+
+export const THREAD_LAYOUT = '<style>.phases{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:10px}.phases details{padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}.phases summary{font-weight:600}.phases strong{font-size:1.65em;color:var(--accent);font-variant-numeric:tabular-nums}</style><section class="phases"><widget-rows searchable="true" sortable="true"><details><summary>{{label}}</summary><p><strong>{{value}}</strong> threads</p></details></widget-rows></section>';

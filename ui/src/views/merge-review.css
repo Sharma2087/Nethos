@@ -1,0 +1,119 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.cf-dialog.mr-dialog {
+  width:min(850px,calc(100vw - 28px));
+  background:linear-gradient(var(--overlay),var(--overlay)),var(--bg);
+  --review-top:clamp(14px,6dvh,54px);
+  margin-block-start:var(--review-top);
+  max-height:calc(100dvh - var(--review-top) - 14px);
+  overscroll-behavior:contain;
+}
+.mr-followup { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; }
+.mr-followup[inert] { opacity:.6; }
+.mr-commit { display:block; margin-bottom:6px; font-size:11px; color:var(--ink-3); }
+.mr-body { padding:18px 22px 24px; display:grid; grid-template-columns:minmax(0,1fr); gap:16px; line-height:1.5; overflow-wrap:anywhere; }
+.mr-body p, .mr-body h3, .mr-body h4 { margin:0; }
+.mr-target { display:block; font-size:12px; font-weight:600; margin:4px 0; color:var(--ink-2); }
+.mr-body h3 { font-size:15px; }
+.mr-body p, .mr-body li { font-size:13px; }
+.mr-body small, .mr-coverage, .mr-evidence { font-size:12px; color:var(--ink-2); }
+.mr-body summary { cursor:pointer; }
+.mr-body :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.mr-branches, .mr-intents { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.mr-branches > div, .mr-intents > section { padding:9px 12px; border:1px solid var(--line); border-inline-start:3px solid var(--info); border-radius:var(--r-control); background:var(--panel); min-width:0; }
+.mr-branches > div:nth-child(2), .mr-intents > section:nth-child(2) { border-inline-start-color:var(--merged); }
+.mr-branches > div:first-child, .mr-intents > section:first-child { background:color-mix(in srgb,var(--info) 5%,var(--panel)); }
+.mr-branches > div:nth-child(2), .mr-intents > section:nth-child(2) { background:color-mix(in srgb,var(--merged) 5%,var(--panel)); }
+.mr-branches > div { display:grid; grid-template-columns:auto minmax(0,1fr); column-gap:7px; align-items:center; font-size:13px; }
+.mr-branches small { grid-column:2; margin-top:3px; }
+.mr-branches code { font-size:11px; }
+.mr-branches .icon { color:var(--info); }
+.mr-branches > div:nth-child(2) .icon { color:var(--merged); }
+.mr-git { display:flex; gap:9px; align-items:baseline; }
+.mr-git small { display:block; margin-top:2px; }
+.mr-git .mr-limit { margin-top:5px; color:var(--warn); font-size:12px; }
+.mr-git .icon { flex:none; }
+.mr-git[data-state=conflict] > .icon { color:var(--risk); }
+.mr-coverage { border-block:1px solid var(--line); padding:8px 0; }
+.mr-coverage[open] > p, .mr-source { margin-top:8px; }
+.mr-body pre { margin:5px 0 9px; padding:7px 10px; font-size:11px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; max-height:13rem; overflow:auto; background:var(--panel-2); }
+.mr-source { padding-inline-start:10px; }
+.mr-controls, .mr-submit, .cf-top-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.mr-guidance { display:grid; grid-template-columns:minmax(0,1fr); padding:10px 12px; gap:4px; margin-bottom:14px; border-radius:var(--r-control); background:var(--panel); }
+.mr-guidance label { display:flex; align-items:center; gap:6px; font-size:13px; font-weight:550; }
+.mr-guidance summary { width:fit-content; color:var(--accent); font-size:12px; }
+.mr-guidance pre { font:inherit; font-size:13px; }
+.mr-controls label { font-size:13px; font-weight:550; }
+.mr-controls select.field { width:auto; min-width:min(154px,100%); max-width:100%; }
+.mr-submit { margin-inline-start:auto; max-width:100%; justify-content:flex-end; }
+.mr-submit .btn { min-height:34px; }
+.mr-submit .mr-cancel:disabled { visibility:hidden; }
+.mr-submit .primary { min-width:132px; justify-content:center; }
+.mr-submit .primary[aria-disabled=true] { cursor:progress; }
+.mr-request[aria-busy=true] .mr-submit .primary { background:var(--action-fill); }
+.mr-request .mr-controls { row-gap:12px; }
+.mr-guidance input { accent-color:var(--action-fill); }
+@media (max-width:540px) {
+  .mr-controls select.field { flex:1; min-width:0; }
+  .mr-controls .mr-submit { flex-basis:100%; }
+}
+.mr-request p { margin-top:9px; font-size:12px; color:var(--ink-2); }
+.mr-issue { scroll-margin-block:78px 16px; background:color-mix(in srgb,var(--warn) 7%,var(--panel)); border:1px solid color-mix(in srgb,var(--warn) 26%,var(--line)); border-radius:var(--r-control); padding:12px 14px; font-size:13px; }
+.mr-issue strong { display:block; margin-bottom:3px; }
+.mr-issue strong::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--warn); margin:0 7px 1px 0; }
+.mr-issue p { color:var(--ink-2); }
+.mr-issue details, .mr-issue .btn { margin-top:8px; }
+.mr-issue summary, .mr-issue code, .mr-issue details p { font-size:12px; }
+.mr-issue details p { margin-top:6px; }
+.mr-issue code { user-select:text; }
+.mr-verdict { padding:14px 16px; background:var(--panel-2); border-radius:var(--r-control); }
+.mr-verdict h3 { font-size:20px; margin:3px 0 5px; }
+.mr-verdict { border-inline-start:3px solid var(--info); }
+.mr-verdict[data-kind=adapt], .mr-verdict[data-kind=decide] { border-color:var(--warn); }
+.mr-intents h4 { display:flex; gap:6px; font-size:12px; align-items:baseline; margin-bottom:5px; }
+.mr-intents .icon { flex:none; }
+.mr-evidence { margin-top:6px; }
+.mr-evidence > div { margin-top:6px; }
+.mr-files > details { border-bottom:1px solid var(--line); padding:8px 0; }
+.mr-files summary span { margin-left:10px; font-size:12px; color:var(--ink-2); }
+.mr-error { color:var(--risk); font-size:13px; }
+.mr-body > button { justify-self:start; }
+.mr-body ol { margin:5px 0 0; padding-inline-start:20px; }
+@media(max-width:620px) { .mr-branches, .mr-intents { grid-template-columns:1fr; } .mr-body { padding:14px; } }
+.cf-file-title {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;margin-bottom:6px}
+.cf-file-title h3 {min-width:0;overflow-wrap:anywhere}
+.mr-entry {display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 12px;min-width:0}
+.mr-entry summary, .mr-help summary {cursor:pointer}
+.mr-help {font-size:12px;color:var(--ink-2)}
+.mr-help p {margin:6px 0}
+.mr-recap {max-width:52ch;color:var(--info);font-size:12px}
+.mr-recap p {color:var(--ink);margin:6px 0}
+.mr-recap[data-kind=adapt],.mr-recap[data-kind=decide],.mr-recap[data-kind=verify-inputs] {color:var(--warn)}
+.mr-thread,.mr-edits {display:grid;gap:3px;margin-top:8px}
+.mr-thread button,.mr-resolution button {justify-self:start}
+.mr-edits {color:var(--ink-2);font-size:12px}
+.mr-edits code {white-space:nowrap}
+.mr-resolution {display:grid;gap:8px;border-top:1px solid var(--line);padding-top:14px}
+.mr-resolution h3,.mr-wait,.mr-ci,.mr-actions {display:flex;align-items:center;gap:8px}
+.mr-actions,.mr-handoffs {display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.mr-actions select {width:auto}
+.mr-path {user-select:all;overflow-wrap:anywhere;font-size:12px}
+.mr-ci[data-state=passed] {color:var(--live)}
+.mr-ci[data-state=failed] {color:var(--risk)}
+.cf-records button + button {margin-inline-start:12px}
+.mr-body .spin,.cf-context .spin,.ld-outcome .spin,.cf-browser .spin {width:13px;height:13px;margin:0 4px 0 0;vertical-align:middle;flex:none}
+@media(prefers-reduced-motion:reduce) {.cf-dialog .spin,.ld-outcome .spin,.cf-browser .spin {animation:none}}
+.mr-dialog > .cf-top {position:sticky;top:0;z-index:1;background:var(--overlay)}
+.mr-verdict h3 {scroll-margin-block-start:88px;display:flex;align-items:center;gap:8px}
+.mr-verdict h3 .icon {color:var(--info);flex:none}
+.mr-verdict[data-kind=adapt] h3 .icon,.mr-verdict[data-kind=decide] h3 .icon {color:var(--warn)}
+.mr-git[data-state=clean] > .icon {color:var(--info)}
+.mr-edits {display:flex;flex-wrap:wrap;gap:6px 10px;margin:8px 0}
+.mr-edits small {flex-basis:100%}
+.mr-edits span {display:inline-flex;align-items:center;gap:5px;padding:2px 6px;background:var(--panel-2);border-radius:4px;overflow-wrap:anywhere}
+.mr-edits code b,.mr-edits code i {font-style:normal;font-weight:500}
+.mr-edits code b {color:var(--live)}
+.mr-edits code i {color:var(--risk)}
+.mr-path-row {display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.mr-path-row code {flex:1 1 260px}

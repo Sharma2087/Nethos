@@ -1,0 +1,5 @@
+{"timestamp":"@ISO-120@","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"@ISO-119@","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>cwd: somewhere</environment_context>"}]}}
+{"timestamp":"@ISO-118@","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Speed up the importer."}]}}
+{"timestamp":"@ISO-100@","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"I will profile it first."}]}}
+{"timestamp":"@ISO-60@","type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"call_1"}}

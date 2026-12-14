@@ -1,0 +1,231 @@
+// Copyright (c) 2026 Rahul Sharma and Nethos contributors
+// SPDX-License-Identifier: MIT
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { guideAnswer, guideInput, guidePrefs, manualContext } from '../src/core/desktop-guide';
+import { findGuideTopics, isGuideTopic } from '../src/core/guide-topics';
+import { DEFAULT_SETTINGS } from '../src/core/settings';
+
+test('a new profile welcomes once, with hide and restore surviving new reads', () => {
+  const dir = mkdtempSync(path.join(tmpdir(),'welcome-guide-'));
+  try {
+    assert.deepEqual(guidePrefs(undefined,dir), { seen:false, enabled:true, welcome:false });
+    assert.equal(guidePrefs('claim',dir).welcome,true);
+    assert.equal(guidePrefs('claim',dir).welcome,false);
+    guidePrefs('hide',dir);
+    assert.deepEqual(guidePrefs('claim',dir), { seen:true, enabled:false, welcome:false });
+    guidePrefs('enable',dir);
+    assert.deepEqual(guidePrefs(undefined,dir), { seen:true, enabled:true, welcome:false });
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('guide inputs require a supported route, question and project-bound chat', () => {
+  const body = {route:'claude-handoff',question:' Set up a project '};
+  assert.deepEqual(guideInput(body),{question:'Set up a project',route:body.route,screen:'home',project:undefined,thread:undefined});
+  for (const patch of [{route:'claude-cli'},{route:'unknown'},{question:' '},{question:'z'.repeat(2001)},{thread:'other'},{project:{}}]) {
+    assert.throws(()=>guideInput({...body,...patch}));
+  }
+});
+
+test('local shortcuts and manual retrieval work without a model', () => {
+  assert.equal(findGuideTopics('group my project folders','home')[0],'projects');
+  assert.equal(findGuideTopics('widget chart','plan')[0],'widgets');
+  assert.ok(findGuideTopics('','chats').includes('chats'));
+  assert.equal(findGuideTopics('merge branch','work')[0],'work');
+  assert.equal(isGuideTopic('__proto__'),false);
+  const manual = '# Intro\n\n' + ('Ordinary text. '.repeat(150)+'\n\n').repeat(12) + '## Share a widget\n\nExport the widget recipe to share your chart.';
+  const section = manualContext(manual,{screen:'overview',question:'How can I share a widget?'});
+  assert.ok(section.includes('Export the widget recipe'));
+  assert.ok(section.length<=9000);
+});
+
+test('a Claude Code handoff is prepared locally and clips selected chat evidence', async () => {
+  const input = guideInput({route:'claude-handoff',question:'Where are my chats?',screen:'chats'});
+  const response = await guideAnswer(input,{project:'Harbor',title:'Search API',excerpt:'OMITTED'+'A'.repeat(2000)},'A local manual.',DEFAULT_SETTINGS.agent,new AbortController().signal,async()=>{ throw Error('provider invoked'); });
+  assert.match(response.brief!,/Harbor/);
+  assert.match(response.brief!,/A local manual/);
+  assert.match(response.brief!,/Search API/);
+  assert.doesNotMatch(response.brief!,/OMITTED/);
+});
+
+test('direct answers use the selected provider and only known navigation targets', async () => {
+  const ctl = new AbortController();
+  for (const route of ['codex-cli','anthropic-api']) {
+    const input = guideInput({route,question:'How to make a graph?',screen:'ask'});
+    for (const destination of ['widgets','arbitrary-command']) {
+      const result = await guideAnswer(input,{},'Guide',DEFAULT_SETTINGS.agent,ctl.signal,async(agent,_system,context,_question,signal)=>{
+        assert.equal(agent.provider,route);
+        assert.equal(signal,ctl.signal);
+        assert.match(context,/Guide/);
+        assert.doesNotMatch(context,/"excerpt"/);
+        return {output:JSON.stringify({answer:'Open the widget builder.',destination}),provider:route,model:undefined};
+      });
+      assert.equal(result.answer,'Open the widget builder.');
+      assert.equal(result.destination,destination==='widgets'?'widgets':undefined);
+    }
+  }
+});
+
+test('each guide destination has readable instructions and a real local screenshot', async () => {
+  const { HANDBOOK, handbookOrder, screenshotPath, pageTopic, guideTasks } = await import('../src/core/guide-handbook');
+  const { topicIds } = await import('../src/core/guide-topics');
+  const { readFileSync } = await import('node:fs');
+  assert.deepEqual([...handbookOrder].sort(),[...topicIds].sort());
+  assert.equal(pageTopic('coord'),'coordinate');
+  for (const {figure} of guideTasks) if(figure) {
+    assert.ok(figure.caption.length>15);
+    assert.equal(readFileSync(path.join('ui/public/handbook',figure.file)).readUInt32BE(0),0x89504e47);
+  }
+  for (const id of handbookOrder) {
+    assert.ok(HANDBOOK[id].steps.length >= 2);
+    assert.ok(HANDBOOK[id].caption.length > 15);
+    const bytes = readFileSync(path.join('ui/public',screenshotPath(id)));
+    assert.equal(bytes.readUInt16BE(0),0xffd8,id);
+    assert.equal(bytes.readUInt16BE(bytes.length-2),0xffd9,id);
+  }
+});
+
+test('the local handbook matches the current page, a chosen topic and an unknown question', async () => {
+  const { handbookAnswer } = await import('../src/core/guide-handbook');
+  assert.equal(handbookAnswer('What can I do here?','coord').destination,'coordinate');
+  assert.equal(handbookAnswer('How do I change the theme?','home').destination,'settings');
+  assert.equal(handbookAnswer('How do I make a workflow graph?', 'home').destination, 'coordinate');
+  const shared = handbookAnswer('How do I share a decision between agents?', 'home');
+  assert.equal(shared.destination, 'coordinate');
+  assert.match(shared.answer, /Coordinate → Shared context/);
+  assert.match(shared.answer, /Review reply/);
+  assert.equal(handbookAnswer('How do I make a dashboard graph?', 'home').destination, 'widgets');
+  assert.equal(handbookAnswer('What does this page do?', 'home','chats').destination,'chats');
+  assert.deepEqual(handbookAnswer('What can Nethos do?', 'home').sources,['chats','coordinate','work','plan','widgets']);
+  const unknown=handbookAnswer('underwater turbines','chats');
+  assert.deepEqual(unknown.sources,[]);
+  assert.equal(unknown.destination,undefined);
+});
+
+test('model answers and local handoffs use and return the same handbook reference', async () => {
+  const { HANDBOOK } = await import('../src/core/guide-handbook');
+  for (const route of ['claude-handoff','codex-cli','anthropic-api']) {
+    const input = guideInput({route,screen:'home',article:'settings',question:'How can I change the appearance?'});
+    let context='';
+    const result = await guideAnswer(input,{},'Manual',DEFAULT_SETTINGS.agent,new AbortController().signal,async(_agent,_system,prompt)=>{
+      context=prompt;
+      return {output:'{"answer":"Open Settings.","destination":"settings"}',provider:route,model:undefined};
+    });
+    assert.equal(result.sources[0],'settings');
+    assert.ok((result.brief ?? context).includes(HANDBOOK.settings.caption));
+    assert.ok((result.brief ?? context).includes(HANDBOOK.settings.steps[0]));
+    assert.ok(!(result.brief ?? context).includes('data:image'));
+  }
+  assert.throws(()=>guideInput({route:'codex-cli',article:'../settings',question:'Help'}));
+});
+
+test('directions use the requested destination, real control labels and linked articles', async () => {
+  const {handbookAnswer,articleText,askGuideReference,askGuideInstructions} = await import('../src/core/guide-handbook');
+  for (const [question,topic,control] of [
+    ['How do I get from Plan to my Claude usage?', 'usage', 'Reread snapshot'],
+    ['How can I share a widget with a teammate?', 'widgets', 'Copy configuration'],
+    ['How do I copy a graph as an image?', 'widgets', 'Copy image'],
+    ['How can I share this chart as an image?', 'widgets', 'Copy image'],
+    ['How do I make a monthly commit chart?', 'widgets', 'Create preview'],
+    ['Where is the open tickets by feature view?', 'widgets', 'Breakdown'],
+    ['How do I get guided setup?', 'coordinate', 'Apply to draft'],
+    ['How can I change the review order?', 'coordinate', 'Review next'],
+    ['What changed since my last review?', 'coordinate', 'Mark reviewed'],
+    ['How do I verify a counterexample?', 'plan', 'Record manual result'],
+    ['Where can I check whether both older and newer clients still work?', 'plan', 'Combined checks'],
+    ['How do I change my widget colors?', 'widgets', 'Lagoon'],
+    ['Where is my review checklist?', 'widgets', 'Hide reviewed'],
+    ['Which branches conflict?', 'health', 'Review both branches'],
+    ['Where are notification preferences?', 'notifications', 'In-app pop-ups'],
+    ['How can I check my agents on my phone?', 'settings', 'Away access'],
+    ['How do I replay the walkthrough?', 'settings', 'Take a walkthrough'],
+    ['How do I set up a project loop?', 'coordinate', 'Set up workflow'],
+  ] as const) {
+    const result=handbookAnswer(question,'home');
+    assert.equal(result.destination,topic);
+    assert.ok(result.sources.includes(topic));
+    assert.match(result.answer,/\*\*Where to go\*\*.*→/);
+    assert.match(result.answer,/\n1\. /);
+    assert.ok(result.answer.includes(control));
+    assert.ok(articleText(topic).includes(control));
+  }
+  assert.equal(askGuideReference('How can I share a widget?', 'home'),'widgets');
+  assert.equal(askGuideReference('Where can I see my Claude usage?', 'ask'),'usage');
+  assert.equal(askGuideReference('How do I get from here to Chats?', 'home'),'chats');
+  assert.equal(askGuideReference('Which work can I merge next?', 'ask'),undefined);
+  assert.equal(askGuideInstructions('How do I debug a flaky test?', 'ask'),'');
+  assert.match(askGuideInstructions('How do I share a widget?', 'ask'),/Copy configuration/);
+});
+
+test('a model cannot attach an unrelated real destination to a guide answer', async () => {
+  const input = guideInput({route:'codex-cli',screen:'home',question:'How do I import a widget?'});
+  const result=await guideAnswer(input,{},'Local manual',DEFAULT_SETTINGS.agent,new AbortController().signal,async()=>({
+    output:JSON.stringify({answer:'Review the widget configuration.',destination:'health'}),provider:'codex-cli',model:undefined,
+  }));
+  assert.deepEqual(result.sources,['widgets']);
+  assert.equal(result.destination,undefined);
+});
+
+test('handbook paths distinguish view help, branch planning and sending a plan question',async()=>{
+  const {handbookAnswer}=await import('../src/core/guide-handbook');
+  const help=handbookAnswer('Where is help for merge order?', 'plan');
+  assert.match(help.answer,/Plan → Merge order → Info/);
+  assert.match(handbookAnswer('How do I set a merge order?', 'home').answer,/Set up plan/);
+  const ask=handbookAnswer('How do I ask about this plan?', 'plan');
+  assert.equal(ask.destination,'ask');
+  assert.match(ask.answer,/Remove snapshot/);
+});
+
+test('the examples printed in the manual open the right task and give numbered local directions', async () => {
+  const { handbookAnswer, guideTask } = await import('../src/core/guide-handbook');
+  const manual = readFileSync('ui/public/Nethos-Manual.md', 'utf8');
+  const questions = manual.split('| Try asking the guide |')[1].split('\n\n')[0].split('\n')
+    .filter(line => line.startsWith('| ') && line.includes('?')).map(line => line.split('|')[1].trim());
+  const expected = [
+    ['home','Explore sample workspace'], ['home','Copy agent guide'], ['tools','Set up an agent'],
+    ['home','Needs you'], ['coordinate','Shared context'], ['coordinate','Waiting for reply'],
+    ['coordinate','AGENTS.md'], ['health','Branch overlap'], ['plan','Merge order'],
+    ['usage','Refresh usage'], ['coordinate','Intelligent integration'], ['health','Review both branches'],
+    ['widgets','Create preview'], ['widgets','Copy configuration'], ['notifications','Notification preferences'],
+    ['settings','Away access'],
+  ];
+  assert.equal(questions.length,expected.length);
+  questions.forEach((question,i) => {
+    const [topic,control] = expected[i];
+    const result = handbookAnswer(question,'chats');
+    assert.equal(result.destination,topic,question);
+    assert.ok(result.answer.includes(control),question + ' → ' + control);
+    assert.match(result.answer,/\*\*Where to go\*\*.*→.*\n\n1\. /,question);
+    const task = guideTask(question,result.destination);
+    if (task) assert.ok(result.answer.includes(task.path),question);
+  });
+});
+
+test('the agent guide, product overview and project questions have distinct destinations', async () => {
+  const { handbookAnswer, guideTask, askGuideReference } = await import('../src/core/guide-handbook');
+  const spec = readFileSync('ui/public/Nethos-Agent-Guide.md','utf8');
+  assert.ok(spec.startsWith('# Nethos agent guide'));
+  assert.match(spec,/my_context/);
+  assert.match(spec,/Shared context/);
+  for (const question of ['What is CrossOver?', 'Why would I use Nethos?']) {
+    const result = handbookAnswer(question,'home');
+    assert.match(result.answer,/Claude Code, Codex and Cursor/);
+    assert.ok(result.sources.includes('coordinate'));
+  }
+  assert.equal(guideTask('How do I give this guide to an agent?')?.local,'agent');
+  assert.equal(askGuideReference('How do I get from Plan to Shared context?','ask'),'coordinate');
+  assert.equal(askGuideReference('Which branch should ship first?','ask'),undefined);
+});
+
+test('the optional handoff includes the matching instructions and leaves unrelated tasks out', async () => {
+  const input = guideInput({route:'claude-handoff',screen:'home',question:'Why is my request still queued?'});
+  const result = await guideAnswer(input,{},'Manual',DEFAULT_SETTINGS.agent,new AbortController().signal);
+  assert.deepEqual(result.sources,['coordinate']);
+  assert.match(result.brief!,/Shared context → Requests/);
+  assert.match(result.brief!,/my_context/);
+  assert.doesNotMatch(result.brief!,/Copy selected decisions for a repository|Apply to draft/);
+});

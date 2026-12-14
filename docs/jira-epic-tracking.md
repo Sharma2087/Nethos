@@ -1,0 +1,58 @@
+# Track a Jira epic from scope to delivery
+
+Use one Nethos project for the product or delivery area you review together. Its Plan can include several Jira project keys from one site. A useful first check is to pick an epic you know and see whether its stories, statuses and estimates match Jira before adding more work.
+
+## Set up the scope once
+
+1. Open the project in Nethos and choose **Plan → Trackers → Jira**. For Jira Cloud, enter the site, account email and API token in the connection form. Select the token type you created. The tracker reads Plan through Jira’s API. After setup, **Vendor MCP access** is an optional route for supported ticket actions. An Atlassian connection in a separate chat has its own credentials. [Connection and ticket setup](../ui/public/Nethos-Manual.md#where-features-come-from) · [Atlassian API tokens](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/)
+2. Choose the Jira project keys containing both the epics and the work you want to count. Keep **Feature work types** on automatic for an ordinary epic → story/task/bug hierarchy. Under **Work without a feature**, choose whether unparented tickets should appear under **Other work**. The default count uses stories, tasks and bugs. Choose **Lowest work items** only if your team tracks delivery at the subtask level.
+3. If you review by release, select the **fix versions** for each Jira project in scope. Set the fix version on each counted story, task or bug in Jira. A version on the epic alone does not include its stories. Once you select versions, a Jira project with no selected version contributes no tickets. In a team-managed Jira project, an administrator can enable **Releases** if the field is unavailable. [Atlassian’s release setup](https://support.atlassian.com/jira-software-cloud/docs/enable-releases-and-versions/)
+4. Select the estimate field your team actually fills in. Leave automatic discovery on when the choice is unambiguous. A blank estimate remains unknown. Teams using different fields can select one per Jira project. If teams deliver independently within a project, **Team capacity field ID** lets you use a single-valued team field for their separate delivery histories.
+5. Choose **Preview scope**. Check a familiar epic, a story inside it and a ticket you expect to be excluded. Then choose **Apply to project**. For a single-epic view you can use an optional feature filter such as `key = XOVERQA-1`. Nethos applies this filter to feature roots and, when enabled, directly to unparented work. It reads the selected feature’s descendants.
+
+**If you already use Atlassian MCP in a coding tool**, its current server address is `https://mcp.atlassian.com/v2/mcp`. Supported clients can sign in through Atlassian’s OAuth flow. Nethos’s **Vendor MCP access** uses token authentication, subject to your organization’s MCP settings and the token’s scopes. Plan still needs its own Jira tracker connection. [Atlassian MCP setup](https://support.atlassian.com/atlassian-ai-gateway/docs/get-started-with-the-atlassian-remote-mcp-server/) · [MCP authentication options](https://support.atlassian.com/atlassian-ai-gateway/docs/authentication-and-authorization/)
+
+## Fit Jira’s hierarchy to your product
+
+| How the team organizes work | How to represent it in Plan |
+| --- | --- |
+| A product contains several epics | Keep epics as features and select **Group features by → Jira project**. Each epic opens to its own tickets. |
+| An Initiative or another parent contains epics | Keep epics as features and select **Parent work item**. The automatic grouping uses the parent when available and otherwise uses the Jira project. Maintain the actual parent link in Jira. |
+| The team calls a parent “Motive” or “Objective” | Check one epic in Jira. If the value appears as its parent, use parent grouping. If it is a custom field on the epic, select **A Jira field** and enter its field ID. If it is a Jira label, a feature filter such as `labels = checkout` can narrow scope. |
+| A custom work type itself represents a feature | In **Feature work types**, select that work type by name or ID. Preview its descendant tickets and counting level. |
+
+Jira’s default hierarchy includes epics, standard work items and subtasks. Additional hierarchy levels above epic are available for company-managed projects on eligible Premium and Enterprise plans. Teams using the default hierarchy can track epics without changing any site-wide settings. [Atlassian’s work type hierarchy](https://support.atlassian.com/jira-cloud-administration/docs/configure-the-issue-type-hierarchy/)
+
+## Use the view during the week
+
+- **Engineer.** Open an epic to see outstanding tickets. Change a ticket’s estimate, status, parent or fix version in Jira, then choose **Refresh Jira** in the epic. Check **Last complete read** and the revised ticket row. To create work from Nethos, review the destination, work type, parent and fix version in **Create ticket**. Use **Ticket activity** to inspect the result and follow its Jira link, especially if submission is uncertain.
+- **Reviewer.** Turn on **Show done and dropped** to include closed work. Use the Jira link for the source workflow and resolution. The ticket list keeps Jira’s workflow name. Gray means To do, blue means In progress and green means Done. A custom state such as “In QA” follows its configured category. Nethos can separately mark completed-category work as dropped, for example a duplicate. The status chart groups equivalent delivery states across trackers. Check **Landed on base** separately for Git evidence. A story can be Done while its code still awaits merge.
+- **Engineering manager.** Use **Now + Next** for the chosen delivery lanes or **All features** for a wider review. Read completed and remaining *tickets* first. Open the epic for known points and missing estimates. A target is a date you set. A forecast uses observed ticket completions from the selected capacity groups. A new group needs at least three completions in the usable history and at least three full days of evidence before a forecast can appear. Partial reads or incomplete history can also withhold the date. [How Nethos calculates a forecast](forecast-scope-and-grouping.md)
+
+**When the counts look stale.** Compare the most recent ticket change in Jira with **Last complete read** in Nethos. Choose **Refresh Jira** for the epic or **Refresh trackers** in Plan. A failed read can leave the previous complete values on screen with a warning. Check the connection and retry before reporting those values as current. If the refresh succeeds but a story is missing, check its parent, project key, fix version and counting level. If only points are missing, check the selected estimate field.
+
+![A sample review showing In QA in blue, Done in green, and To Do in gray](field-guide/images/jira-workflow-colors.jpg)
+
+## Share this view as a chart
+
+Import the **Tickets by status** configuration from **Overview → Ask for a widget → Import widget**, preview it against this project, then save it. Each teammate can scope their own Plan to a different release. [Example widget file](examples/tickets-by-status.nethos-widget.json) · [Share a widget](../ui/public/Nethos-Manual.md#share-a-widget-with-a-teammate)
+
+![The imported status chart running against the recipient’s project after restart](field-guide/images/shared-status-widget.jpg)
+
+## Worked example from the QA project
+
+The **Release progress dashboard** epic had four stories in the **Dashboard QA** release. A second epic had one story in a different release, **Future QA**. That story stayed outside the selected release throughout the test.
+
+| Observed change | Stories done | Known points done | Known points remaining | Open stories missing an estimate |
+| --- | ---: | ---: | ---: | ---: |
+| Four stories created with 2, 3, 5 and blank points | 0 of 4 | 0 | 10 | 1 |
+| The 3-point story moved through In Progress to Done | 1 of 4 | 3 | 7 | 1 |
+| An open story was re-estimated from 5 to 8 points | 1 of 4 | 3 | 10 | 1 |
+
+![Nethos Plan showing one of four tickets done, three remaining and the reason a forecast is unavailable](field-guide/images/jira-epic-plan.jpg)
+
+The epic drawer shows which story accounts for each number. In this example, XOVERQA-4 is Done, XOVERQA-5 has the revised eight points and XOVERQA-6 still needs an estimate.
+
+![Nethos epic drawer showing the four test stories, estimates and statuses with completed tickets included](field-guide/images/jira-epic-review.jpg)
+
+The issues, transitions, point change and release membership were verified in live Jira through the Atlassian connector. The screenshots preserve the original test project name and the app branding at the time of verification. They show an isolated build reading snapshots of those same records. Its refresh, scope selection, response to a failed read and subsequent recovery were checked there. Direct authenticated creation and refresh from Nethos against the live site, and forecast accuracy over a real delivery period, remain unverified.

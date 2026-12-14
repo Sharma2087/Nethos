@@ -1,0 +1,436 @@
+// Copyright (c) 2026 Rahul Sharma and Nethos contributors
+// SPDX-License-Identifier: MIT
+
+import type { ConflictPair, ConflictFile, FileExplanation } from '../../src/core/record/conflict-review';
+import type { ReviewContext, ReviewProvider, MergeAdvice } from '../../src/core/record/merge-review';
+import type { ReviewProblem } from '../../src/server/branch-review';
+import type { Appearance } from '../../src/core/appearance-options';
+import type { PeerReview, Reviewer } from '../../src/core/coord/types';
+import type { ReplyEditor } from '../../src/core/coord/reply-edits';
+import type { PublishedCheck } from '../../src/core/loops/check-receipts';
+import type { LoopProviderCapability, LoopProvider } from '../../src/core/loops/providers';
+import type { PilotRehearsal } from '../../src/core/loops/pilot-rehearsal';
+import type { loopReport } from '../../src/core/loops/summary';
+import type { LoopDraft, LoopView, LoopDraftGuard, LoopReference } from '../../src/core/loops/preview';
+import type { LoopPowerStatus } from '../../src/server/loop-power';
+import type { Branch, BranchState, FolderInfo, Project, ProjectSummary, Session, Signal, SourceHealth, Worktree, WorktreeStatus } from '../../src/core/types';
+import type { ProjectDef, Settings } from '../../src/core/settings';
+import type { MemoryUsage, TidyReport } from '../../src/core/hygiene';
+import type { ModelCatalog, ModelOption, ToolModels } from '../../src/core/models';
+import type { MetricInfo, Series, WidgetData, WidgetResult, WidgetSpec } from '../../src/core/widgets/types';
+import type { WidgetHost, WidgetInventory, WidgetToolRef } from '../../src/core/widget-sources/providers';
+import type { TaskSample } from '../../src/core/widget-sources/types';
+import type { FeatureView, Lane, MergeItem, Pace, PlanFile, TicketView, Velocity, WorkView } from '../../src/core/work';
+import type { Progress, ProgressPoint } from '../../src/core/work/progress';
+import type { BaseHealth, CiStatus } from '../../src/core/health';
+import type { BranchCi } from '../../src/core/health/branches';
+import type { CleanupItem, CleanupView } from '../../src/core/cleanup';
+import type { TrackerConfig, TrackerStatus } from '../../src/core/work/trackers';
+import type { TrackerCreateOptions, TrackerCreateSelection, TrackerScopePreview, TrackerSetupOptions, TrackerTicketCreateInput } from '../../src/core/work/trackers/action-types';
+import type { IssueActivity } from '../../src/core/work/issue-journal';
+import type { TicketMcpStatus } from '../../src/core/work/vendor-mcp';
+import type { TmuxView } from '../../src/core/tmux';
+import type { CoordEvent, CoordSettings, CoordView, Decision, Draft, InboxItem, Phase, ThreadDetail, ThreadMessage, ThreadView, ThreadReviewView } from '../../src/core/coord/types';
+import type { FollowItem, FollowSource, FollowView, FoundTool, McpServer, McpStatus, SourceStatus } from '../../src/core/follow/types';
+import type { HomeBranch, HomeEvent, HomeItem, HomeLayout, HomeProject, HomeSection, HomeSource, HomeView, SectionType } from '../../src/core/home';
+import type { ConnectedTool, ToolsView, ToolUse } from '../../src/core/tools';
+import type { RecordCall, RecordMessage, RecordNote, RecordOverlap, RecordPacket } from '../../src/core/record/schema';
+
+import type { McpInSession, ThreadContextView } from '../../src/core/sources/threadContext';
+type ProjectLoopResponse = LoopView & ReturnType<typeof loopReport> & {
+  upcoming?:{title:string;priority?:string;thread:string;key:string}[];
+  decisionKeys:string[];
+  scratchCheck: boolean;
+  power: LoopPowerStatus;
+  manualScans: boolean;
+};
+
+export type { McpInSession, ThreadContextView };
+export type { Branch, BranchState, FolderInfo, Project, ProjectDef, ProjectSummary, Session, Signal, SourceHealth, Worktree, Settings };
+export type { FeatureView, Lane, MergeItem, Pace, PlanFile, Progress, ProgressPoint, TicketView, Velocity, WorkView, BaseHealth, CiStatus, TrackerConfig, TrackerStatus };
+export type { TrackerCreateOptions, TrackerCreateSelection, TrackerScopePreview, TrackerSetupOptions, TrackerTicketCreateInput, IssueActivity, TicketMcpStatus };
+export type { CoordEvent, CoordSettings, CoordView, Decision, Draft, InboxItem, Phase, ThreadDetail, ThreadMessage, ThreadView };
+export type { ThreadReviewView };
+export type { TmuxPane, TmuxView } from '../../src/core/tmux';
+export type { CleanupItem, CleanupView, BranchCi };
+export type { FollowItem, FollowSource, FollowView, FoundTool, McpServer, McpStatus, SourceStatus, HomeItem, HomeProject, HomeView };
+export type { HomeBranch, HomeEvent, HomeLayout, HomeSection, HomeSource, SectionType, ConnectedTool, ToolsView, ToolUse };
+export type { RecordCall, RecordMessage, RecordNote, RecordOverlap, RecordPacket };
+
+/** The commands that connect an agent to Nethos, and the agents that have called it. */
+export interface AgentDoor {
+  bin: string;
+  exists: boolean;
+  claude: string;
+  codex: string;
+  manager: string;
+  seen: RecordCall[];
+}
+
+/** The server hands out a per-launch token in the URL hash; keep it for the tab's lifetime. */
+function readToken(): string {
+  const m = location.hash.match(/token=([^&]+)/);
+  if (m) {
+    try {
+      sessionStorage.setItem('nethos-token', m[1]);
+    } catch {
+      /* storage blocked */
+    }
+    history.replaceState(null, '', location.pathname);
+    return m[1];
+  }
+  try {
+    return sessionStorage.getItem('nethos-token') ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export const TOKEN = readToken();
+// Per document, including duplicated tabs. Reloading starts a different editor.
+let editWindow: string | undefined;
+const replyWindow = () => editWindow ??= crypto.randomUUID();
+export const replyEditor = (key: string): ReplyEditor => ({key,window:replyWindow()});
+const pendingEdits = new Map<string,Promise<unknown>>();
+function editReply(thread:string, action:'claim'|'release', key:string) {
+  // A quick close/reopen must deliver release and re-acquisition in order.
+  const request = (pendingEdits.get(thread) ?? Promise.resolve()).catch(()=>{}).then(()=>
+    call<{ok:boolean}>('/api/thread/reply-edit',{method:'POST',body:JSON.stringify({thread,action,editor:replyEditor(key)})}));
+  pendingEdits.set(thread,request);
+  const clean = () => { if (pendingEdits.get(thread) === request) pendingEdits.delete(thread); };
+  request.then(clean,clean);
+  return request;
+}
+
+export class BranchReviewError extends Error {
+  constructor(message:string, readonly review:ReviewProblem) { super(message); }
+}
+
+async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const boundedRead = !init.method && /^\/api\/(overview|home|project|work|coord|landing)(?:\?|$)/.test(path);
+  const res = await fetch(path, {
+    ...(boundedRead ? {signal:AbortSignal.timeout(30_000)} : {}),
+    ...init,
+    headers: { 'content-type': 'application/json', 'x-nethos-token': TOKEN, ...(init.headers ?? {}) },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok && body.review?.diagnostic) throw new BranchReviewError(body.error,body.review);
+  if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+  return body as T;
+}
+
+export interface ToolInfo {
+  id: string;
+  label: string;
+  color: string;
+}
+
+export interface Overview {
+  generatedAt: number;
+  durationMs: number;
+  windowDays: number;
+  sources: SourceHealth[];
+  tools: ToolInfo[];
+  projects: ProjectSummary[];
+  /** Folders the tools work in, for mapping projects. */
+  folders: FolderInfo[];
+  myProjects: ProjectDef[];
+  unassigned: Session[];
+  dataDir: string;
+}
+
+export type { TidyReport, ModelCatalog, ModelOption, ToolModels, MetricInfo, Series, WidgetData, WidgetResult, WidgetSpec };
+/** Saved widgets with their data, and what a widget can be made of. */
+export interface WidgetsView {
+  widgets: WidgetResult[];
+  removed: { id: string; title: string; token: string; at: number; metric?: string }[];
+  metrics: MetricInfo[];
+  /** Minutes a widget may refresh at on its own; 0 is only when you ask. */
+  refresh: number[];
+}
+/** How much Nethos's memory holds, by kind, with each kind's rule. */
+export type MemoryView = MemoryUsage & { auto: boolean };
+
+export interface ProjectData {
+  project: Project;
+  sessions: Session[];
+  generatedAt: number;
+}
+
+export interface CommitLine {
+  sha: string;
+  at: number;
+  author: string;
+  subject: string;
+}
+
+export interface BranchDetail {
+  baseHead?: string;
+  branch: Branch;
+  baseBranch: string;
+  commits: CommitLine[];
+  diff?: { files: number; insertions: number; deletions: number; top: string[] };
+  worktrees: (Worktree & { status?: WorktreeStatus; files: string[] })[];
+  sessions: Session[];
+  signals: Signal[];
+}
+
+export interface ProviderInfo {
+  signIn?: boolean;
+  defaults?: { model?: string; effort?: string };
+  acrossDeep?: { ok: boolean; detail?: string };
+  threadAsk?: { ok: boolean; detail?: string };
+  id: string;
+  label: string;
+  description: string;
+  ok: boolean;
+  detail: string;
+}
+
+export type AgentEvent =
+  | { type: 'thread-source'; source: import('../../src/core/agent/home-answer').HomeThreadSource }
+  | { type: 'provider'; id: string }
+  | { type: 'text'; text: string }
+  | { type: 'status'; text: string }
+  | { type: 'done'; usage?: { inputTokens?: number; outputTokens?: number; costUsd?: number } }
+  | { type: 'error'; message: string }
+  | { type: 'note-proposal'; revision:string }
+  | { type: 'saved'; path: string };
+
+export type { Appearance } from '../../src/core/appearance-options';
+
+const trackerWorkspace = <T,>(project: string, action: string, body: object) =>
+  call<T>(`/api/tracker/workspace/${action}?project=${encodeURIComponent(project)}`, { method: 'POST', body: JSON.stringify(body) });
+
+export const api = {
+  away: (request?: import('../../src/server/away').AwayRequest) =>
+    call<import('../../src/server/away').AwayView>('/api/away', request ? {method:'POST',body:JSON.stringify(request)} : {}),
+  integration: (request: import('../../src/core/integration/desk').Request) =>
+    call<import('../../src/core/integration/desk').DeskView>('/api/integration',{method:'POST',body:JSON.stringify(request)}),
+  notifications: (action?: import('../../src/core/notifications').NoticeAction) =>
+    call<import('../../src/core/notifications').NoticeList>('/api/notifications', action ? {method:'POST',body:JSON.stringify(action)} : undefined),
+  accountUsage: (provider: import('../../src/core/account-usage').UsageProvider, refresh = false) =>
+    call<import('../../src/core/account-usage').AccountUsage>(`/api/account-usage?provider=${provider}&refresh=${refresh ? '1' : '0'}`),
+  overview: () => call<Overview>('/api/overview'),
+  project: (id: string) => call<ProjectData>(`/api/project?id=${encodeURIComponent(id)}`),
+  refresh: () => call<{ generatedAt: number; durationMs: number }>('/api/refresh', { method: 'POST' }),
+  branch: (project: string, branch: string) =>
+    call<BranchDetail>(`/api/branch?project=${encodeURIComponent(project)}&branch=${encodeURIComponent(branch)}`),
+  session: (id: string) => call<{ excerpt: string }>(`/api/session?id=${encodeURIComponent(id)}`),
+  digest: (project: string, branch?: string) =>
+    call<{ text: string; approxTokens: number }>(`/api/digest?project=${encodeURIComponent(project)}${branch ? `&branch=${encodeURIComponent(branch)}` : ''}`),
+  guide: (action?: import('../../src/core/desktop-guide').GuideAction) =>
+    call<import('../../src/core/desktop-guide').GuidePrefs & {welcome: boolean; provider: string}>('/api/guide', action ? { method:'POST', body:JSON.stringify({action}) } : undefined),
+  guideAnswer: (body: import('../../src/core/desktop-guide').GuideScreen & { question:string; article?:import('../../src/core/guide-topics').GuideTopic; route:import('../../src/core/desktop-guide').GuideRoute }, signal: AbortSignal) =>
+    call<{ answer?:string; destination?:import('../../src/core/guide-topics').GuideTopic; brief?:string; sources:import('../../src/core/guide-topics').GuideTopic[] }>('/api/guide/ask',{method:'POST',body:JSON.stringify(body),signal}),
+  providers: () => call<{ providers: ProviderInfo[]; selected: string }>('/api/providers'),
+  providerSignIn: (id: string) => call<{ command: string; opened: boolean }>('/api/providers/sign-in', { method: 'POST', body: JSON.stringify({ id }) }),
+  settings: () => call<{ settings: Settings; hasApiKey: boolean; dataDir: string }>('/api/settings'),
+  projectLinks: (project: string, search?: string, thread?: string) => call<import('../../src/core/project-links').LinkView>(`/api/project/thread-links?${new URLSearchParams({ project, ...(search === undefined ? {} : { search }), ...(thread ? { thread } : {}) })}`),
+  changeLink: (edit: import('../../src/core/project-links').LinkChange) => call<import('../../src/core/project-links').LinkView>('/api/project/thread-links', { method: 'PUT', body: JSON.stringify(edit) }),
+  previewProject: (id: string, projects: ProjectDef[]) => call<{ threads: number; tools: Record<string, number>; primary: string | null; moves: { folder: string; from: string }[]; incomplete: string[] }>('/api/projects/preview', { method: 'POST', body: JSON.stringify({ id, projects }) }),
+  saveProjects: (projects: ProjectDef[], expected?: ProjectDef[]) => call<{ projects: ProjectSummary[]; myProjects: ProjectDef[] }>('/api/projects', { method: 'PUT', body: JSON.stringify({ projects, expected }) }),
+  setBaseBranch: (project: string, baseBranch: string | null, expected: string | null) =>
+    call<{ baseBranch: string; baseBranchOverride?: string }>('/api/project/base-branch', {
+      method: 'PUT', body: JSON.stringify({ project, baseBranch, expected }),
+    }),
+  saveSettings: (settings: Settings, expected?: Settings) => call<{ settings: Settings }>('/api/settings', {
+    method: 'PUT', body: JSON.stringify(expected ? { settings, expected } : settings),
+  }),
+  saveApiKey: (key: string) => call<{ ok: boolean }>('/api/apikey', { method: 'POST', body: JSON.stringify({ key }) }),
+  memory: (project: string) => call<{ text: string; revision: string; path: string }>(`/api/memory?project=${encodeURIComponent(project)}`),
+  saveMemory: (project: string, text: string, revision?:string) =>
+    call<{ path: string; text:string; revision:string }>(`/api/memory?project=${encodeURIComponent(project)}`, { method: 'PUT', body: JSON.stringify({ text, revision }) }),
+  sharedContext: (project:string, edit?:import('../../src/core/shared-context').SharedAction & {revision:string}) =>
+    call<import('../../src/core/shared-context').SharedView>(`/api/memory/shared?project=${encodeURIComponent(project)}`, { signal:AbortSignal.timeout(15_000), ...(edit ? {method:'POST',body:JSON.stringify(edit)} : {}) }),
+  memoryReview: (project:string, edit?:import('../../src/core/memory-review').ReviewAction, refresh = false) =>
+    call<import('../../src/core/memory-review').MemoryReview>(`/api/memory/review?project=${encodeURIComponent(project)}${refresh ? '&refresh=1' : ''}`, edit ? {method:'POST',body:JSON.stringify(edit)} : undefined),
+  journal: (projectId: string, question: string, answer: string, provider: string) =>
+    call<{ path: string }>('/api/journal', { method: 'POST', body: JSON.stringify({ projectId, question, answer, provider }) }),
+  work: (project: string, force: boolean | string = false) => call<WorkView>(`/api/work?project=${encodeURIComponent(project)}${typeof force === 'string' ? `&tracker=${encodeURIComponent(force)}` : force ? '&force=1' : ''}`),
+  saveTracker: (project: string, id: string, config: Partial<TrackerConfig>) =>
+    call<WorkView>(`/api/tracker?project=${encodeURIComponent(project)}`, { method: 'PUT', body: JSON.stringify({ id, config }) }),
+  saveTrackerToken: (project: string, id: string, token: string) =>
+    call<WorkView>(`/api/tracker/token?project=${encodeURIComponent(project)}`, { method: 'POST', body: JSON.stringify({ id, token }) }),
+  testTracker: (project: string, id: string) =>
+    call<{ ok: boolean; message: string }>(`/api/tracker/test?project=${encodeURIComponent(project)}`, { method: 'POST', body: JSON.stringify({ id }) }),
+  previewTracker: (project: string, id: string, config: Partial<TrackerConfig>, token?: string) =>
+    trackerWorkspace<TrackerScopePreview>(project, 'preview', { id, config, token }),
+  discoverTracker: (project: string, id: string, config: Partial<TrackerConfig>, token?: string) =>
+    trackerWorkspace<TrackerSetupOptions>(project, 'discover', { id, config, token }),
+  applyTracker: (project: string, id: string, config: Partial<TrackerConfig>, token?: string) =>
+    trackerWorkspace<WorkView>(project, 'apply', { id, config, token }),
+  trackerCreateOptions: (project: string, id: string, selection: TrackerCreateSelection = {}) =>
+    trackerWorkspace<TrackerCreateOptions>(project, 'options', { id, selection }),
+  trackerActivity: (project: string) => call<IssueActivity[]>(`/api/tracker/workspace/activity?project=${encodeURIComponent(project)}`),
+  trackerCreate: (project: string, id: string, requestId: string, input: TrackerTicketCreateInput, featureId?: string, transport: 'api' | 'mcp' = 'api') =>
+    trackerWorkspace<IssueActivity>(project, 'create', { id, requestId, input, featureId, transport }),
+  trackerVerify: (project: string, requestId: string) => trackerWorkspace<IssueActivity>(project, 'verify', { requestId }),
+  trackerMcp: (project: string, id: string, token?: string, save = false, useTrackerToken = false) =>
+    trackerWorkspace<TicketMcpStatus>(project, 'mcp', { id, token, save, useTrackerToken }),
+  savePlan: (project: string, plan: PlanFile) =>
+    call<WorkView>(`/api/plan?project=${encodeURIComponent(project)}`, { method: 'PUT', body: JSON.stringify({ plan }) }),
+  health: (project: string, force = false) => call<BaseHealth>(`/api/health?project=${encodeURIComponent(project)}${force ? '&force=1' : ''}`),
+  landing: (project:string, action?:import('../../src/core/landing/store').LandingAction) =>
+    call<import('../../src/core/landing/store').LandingView>(`/api/landing?project=${encodeURIComponent(project)}`,action ? {method:'POST',body:JSON.stringify(action)} : undefined),
+  branchCi: (project: string) => call<BranchCi[]>(`/api/branch-ci?project=${encodeURIComponent(project)}`),
+  saveCiToken: (host: string, token: string) => call<{ ok: boolean }>('/api/citoken', { method: 'POST', body: JSON.stringify({ host, token }) }),
+  track: (project: string, change: { sessions?: string[]; branches?: string[]; closed: boolean }) =>
+    call<{ ok: boolean }>('/api/track', { method: 'POST', body: JSON.stringify({ project, ...change }) }),
+  open: (path: string, app: 'finder' | 'reveal' | 'cursor' | 'terminal') =>
+    call<{ ok: boolean }>('/api/open', { method: 'POST', body: JSON.stringify({ path, app }) }),
+  cleanup: (project: string, force = false) => call<CleanupView>(`/api/cleanup?project=${encodeURIComponent(project)}${force ? '&force=1' : ''}`),
+  memoryUsage: () => call<MemoryView>('/api/memory/usage'),
+  memoryTidy: () => call<MemoryView & { report: TidyReport }>('/api/memory/tidy', { method: 'POST' }),
+  editReply,
+  thread: (id: string) => call<ThreadDetail>(`/api/thread?id=${encodeURIComponent(id)}`,{headers:{'x-nethos-window':replyWindow()}}),
+  widgets: (place?: string) => call<WidgetsView>(`/api/widgets${place ? `?place=${encodeURIComponent(place)}` : ''}`),
+  widgetTools: (place: string, provider: WidgetHost, signal?: AbortSignal) =>
+    call<WidgetInventory>('/api/widgets/tools', { method: 'POST', body: JSON.stringify({ place, provider }), signal }),
+  widgetSample: (place: string, tool: WidgetToolRef, args: Record<string, unknown>, signal?: AbortSignal) =>
+    call<TaskSample>('/api/widgets/sample', { method: 'POST', body: JSON.stringify({ place, tool, args }), signal }),
+  widgetSnapshotSample: (place: string, payload: unknown, signal?: AbortSignal) =>
+    call<TaskSample>('/api/widgets/snapshot-fields', { method: 'POST', body: JSON.stringify({ place, payload }), signal }),
+  widgetSnapshotPreview: (spec: Partial<WidgetSpec>, payload: unknown, signal?: AbortSignal) =>
+    call<WidgetResult>('/api/widgets/snapshot-preview', { method: 'POST', body: JSON.stringify({ spec, payload }), signal }),
+  startDesign: (request: Pick<import('../../src/core/widgets/drafts').DesignJob,'id'|'ask'|'place'|'previous'|'expected'|'choice'|'sourceReceipt'> & {replaces?:string}) =>
+    call<import('../../src/core/widgets/drafts').DesignJob>('/api/widgets/start-design',{method:'POST',body:JSON.stringify(request)}),
+  design: (id:string,action:'watch'|'seen'|'background'|'discard') =>
+    call<import('../../src/core/widgets/drafts').DesignJob>('/api/widgets/design',{method:'POST',body:JSON.stringify({id,action})}),
+  widgetDraft: (ask: string, place?: string, previous?: WidgetSpec, signal?: AbortSignal) =>
+    call<{ result: WidgetResult; how: 'model' | 'words'; provider?: string; model?: string }>('/api/widgets/draft', {
+      method: 'POST', body: JSON.stringify({ ask, place, previous }), signal,
+    }),
+  widgetPreview: (spec: Partial<WidgetSpec>, signal?: AbortSignal) => call<WidgetResult>('/api/widgets/preview', { method: 'POST', body: JSON.stringify({ spec }), signal }),
+  widgetSave: (spec: Partial<WidgetSpec>, briefText?: string, expected?: WidgetSpec | null, receipt?: string, designId?: string) =>
+    call<WidgetResult>('/api/widgets/save', { method: 'POST', body: JSON.stringify({ spec, briefText, expected, receipt, designId }) }),
+  widgetRemove: (id: string, expected?: WidgetSpec) => call<{ ok: boolean }>('/api/widgets/remove', { method: 'POST', body: JSON.stringify({ id, expected }) }),
+  manageRemovedWidget: (action:'restore'|'delete', id:string, place:string, token:string) =>
+    call<{ ok: boolean }>('/api/widgets/'+action, { method:'POST', body:JSON.stringify({id,place,token}) }),
+  widgetRun: (id: string) => call<{ ok: boolean }>('/api/widgets/run', { method: 'POST', body: JSON.stringify({ id }) }),
+  models: (refresh = false, project?: string) => {
+    const params = new URLSearchParams();
+    if (refresh) params.set('refresh', '1');
+    if (project) params.set('project', project);
+    return call<ModelCatalog>(`/api/models${params.size ? '?' + params : ''}`);
+  },
+  threadMessage: (thread: string, text: string, choice: { model?: string; effort?: string; reviewGuard?: LoopDraftGuard; editor?:ReplyEditor } = {}) =>
+    call<{ ok: boolean }>('/api/thread/message', { method: 'POST', body: JSON.stringify({ thread, text, ...choice }) }),
+  threadQueue: (thread: string, text: string, reviewGuard?: LoopDraftGuard, editor?:ReplyEditor) => call<{ message: RecordMessage }>('/api/thread/queue', { method: 'POST', body: JSON.stringify({ thread, text, reviewGuard, editor }) }),
+  threadQueueCancel: (thread: string, id: string) => call<{ ok: boolean }>('/api/thread/queue/cancel', { method: 'POST', body: JSON.stringify({ thread, id }) }),
+  evidence: (project: string, id: string) => call<import('../../src/core/coord/thread-evidence').ThreadEvidence>(`/api/thread/evidence?project=${encodeURIComponent(project)}&id=${encodeURIComponent(id)}`),
+  peerReviews: (thread: string, identity: string, change?: {action: 'prepare'; id: string; reviewer: Reviewer; brief: string} | {action: 'attach'; id: string; findings: string}) =>
+    call<PeerReview[]>(`/api/thread/reviews?${new URLSearchParams({thread, identity})}`, change ? {method: 'POST', body: JSON.stringify(change)} : {}),
+  threadContext: (thread: string) => call<ThreadContextView>(`/api/thread/context?id=${encodeURIComponent(thread)}`),
+  threadOpen: (thread: string, destination: string) => call<{ kind: ThreadDetail['destinations'][number]['kind']; message: string }>('/api/thread/open', { method: 'POST', body: JSON.stringify({ thread, destination }) }),
+  coord: (project: string) => call<CoordView>(`/api/coord?project=${encodeURIComponent(project)}`),
+  activeLoops: () => call<{id:string; name:string; needs:number; threads:number}[]>('/api/project-loop/active'),
+  setupFacts:(project:string)=>call<Awaited<ReturnType<typeof import('../../src/core/loops/setup').setupFacts>>>('/api/project-loop/setup?project='+encodeURIComponent(project)),
+  retryDecision:(project:string,key:string)=>call<{ok:true}>('/api/project-loop/retry-decision?project='+encodeURIComponent(project),{method:'POST',body:JSON.stringify({key})}),
+  loopProviders: (project: string) => call<LoopProviderCapability[]>(`/api/project-loop/providers?project=${encodeURIComponent(project)}`),
+  rehearseLoop: (project: string) => call<PilotRehearsal>(`/api/project-loop/rehearsal?project=${encodeURIComponent(project)}`, {method:'POST'}),
+  reviewLoopReply: (thread: string, guard: LoopDraftGuard) => call<{thread:string; text:string; guard:LoopDraftGuard}>('/api/project-loop/review-reply', {method:'POST', body:JSON.stringify({thread,guard})}),
+  loopCheck: (project: string) => call<PublishedCheck | null>(`/api/project-loop/check?project=${encodeURIComponent(project)}`),
+  runLoopCheck: (project: string, action: {action:'start';provider?:LoopProvider} | {action:'stop';run:string} | {action:'answer'; run:string; request:string; answer:string}) =>
+    call<PublishedCheck>(`/api/project-loop/check?project=${encodeURIComponent(project)}`,{method:'POST',body:JSON.stringify(action)}),
+  projectLoop: (project: string) => call<ProjectLoopResponse>(`/api/project-loop?project=${encodeURIComponent(project)}`),
+  loopMemoryReferences: (project: string) => call<LoopReference[]>(`/api/project-loop?memory=1&project=${encodeURIComponent(project)}`),
+  saveProjectLoop: (project: string, draft: LoopDraft) => call<ProjectLoopResponse>(`/api/project-loop?project=${encodeURIComponent(project)}`, { method: 'PUT', body: JSON.stringify(draft) }),
+  coordReview: (project: string, days: number) => call<ThreadReviewView>(`/api/coord/review?project=${encodeURIComponent(project)}&days=${encodeURIComponent(days)}`),
+  tmuxPanes: (project: string) => call<TmuxView>(`/api/coord/tmux?project=${encodeURIComponent(project)}`),
+  coordDo: (project: string, action: 'reviewed' | 'priority' | 'draft' | 'resolve' | 'send' | 'open' | 'guidance' | 'settings', body: Record<string, unknown>) =>
+    call<CoordView>(`/api/coord/${action}?project=${encodeURIComponent(project)}`, { method: 'POST', body: JSON.stringify(body) }),
+  home: () => call<HomeView>('/api/home'),
+  resolution: (pair:ConflictPair,action:'resolution'|'prepare'|'check-ci',signal:AbortSignal,remote?:string) =>
+    call<{workspace?:import('../../src/core/record/resolution').ResolutionStatus;remotes:string[];
+      ci?:{sha:string;state:'passed'|'failed'|'running'|'unverified';at:number;remote:string}}>('/api/conflict/'+action,{method:'POST',body:JSON.stringify({pair,remote}),signal}),
+  conflictPaths: (pair: ConflictPair, signal: AbortSignal) => call<string[]>('/api/conflict/paths',{method:'POST',body:JSON.stringify({pair}),signal}),
+  mergeReviewContext: (pair: ConflictPair, signal: AbortSignal) =>
+    call<{facts:ReviewContext;preferred:ReviewProvider}>('/api/conflict/review-context',{method:'POST',body:JSON.stringify({pair}),signal}),
+  reviewMerge: (pair:ConflictPair, provider:ReviewProvider, fingerprint:string, signal:AbortSignal, sharedId?:string) =>
+    call<{sharedId?:string;advice:MergeAdvice;fingerprint:string;provider:string;model?:string;checkedAt:number}>('/api/conflict/review',
+      {method:'POST',body:JSON.stringify({pair,provider,fingerprint,sharedId}),signal}),
+  conflictFile: (pair: ConflictPair, path: string, signal: AbortSignal) => call<ConflictFile>('/api/conflict/file',{method:'POST',body:JSON.stringify({pair,path}),signal}),
+  explainConflict: (pair: ConflictPair, path: string, side: number, fingerprint: string, signal: AbortSignal) =>
+    call<FileExplanation | null>('/api/conflict/explain',{method:'POST',body:JSON.stringify({pair,path,side,fingerprint}),signal}),
+  overlaps: (project: string, branch?: string) =>
+    call<{ overlaps: RecordOverlap[]; pairsChecked: number; tookMs: number }>(`/api/record/overlaps?project=${encodeURIComponent(project)}${branch ? `&branch=${encodeURIComponent(branch)}` : ''}`),
+  packet: (project: string, branch: string) => call<{ at: number; project?: { id: string; name: string }; packet: RecordPacket }>(`/api/packet?project=${encodeURIComponent(project)}&branch=${encodeURIComponent(branch)}`),
+  agentDoor: () => call<AgentDoor>('/api/record/connect'),
+  agentNotes: (project: string) => call<{ notes: RecordNote[] }>(`/api/record/notes?project=${encodeURIComponent(project)}`),
+  agentsMd: (project: string, ids: string[]) => call<{ text: string; count: number }>('/api/record/agentsmd', { method: 'POST', body: JSON.stringify({ project, ids }) }),
+  appearance: () => call<Appearance>('/api/appearance'),
+  saveAppearance: (a: Appearance) => call<Appearance>('/api/appearance', { method: 'POST', body: JSON.stringify(a) }),
+  homeLayout: () => call<HomeLayout>('/api/home/layout'),
+  saveHomeLayout: (layout: HomeLayout, preserveWidgets = true) => call<HomeLayout>('/api/home/layout', {
+    method: 'POST', body: JSON.stringify(preserveWidgets ? { layout, preserveWidgets } : layout),
+  }),
+  toolHub: (body: import('../../src/core/tool-hub/types').HubRequest, signal?: AbortSignal) =>
+    call<import('../../src/core/tool-hub/types').HubView>('/api/tools/hub', { method: 'POST', body: JSON.stringify(body), signal }),
+  tools: (refresh = false) => call<ToolsView>(`/api/tools${refresh ? '?refresh=1' : ''}`),
+  toolRelevant: (projectId: string, key: string, relevant: boolean) =>
+    call<{ hidden: Record<string, string[]> }>('/api/tools/relevance', { method: 'POST', body: JSON.stringify({ projectId, key, relevant }) }),
+  toolSignIn: (name: string, root?: string) => call<{ state: string }>('/api/tools/sign-in', { method: 'POST', body: JSON.stringify({ name, root }) }),
+  follow: (project: string) => call<FollowView>(`/api/follow?project=${encodeURIComponent(project)}`),
+  followDo: (project: string, action: 'source' | 'remove' | 'check' | 'done' | 'keywords' | 'slack-token' | 'mcp' | 'mcp-remove' | 'mcp-test' | 'mcp-sign-in', body: Record<string, unknown>) =>
+    call<FollowView>(`/api/follow/${action}?project=${encodeURIComponent(project)}`, { method: 'POST', body: JSON.stringify(body) }),
+  followTools: (project: string) => call<FoundTool[]>(`/api/follow/tools?project=${encodeURIComponent(project)}`, { method: 'POST', body: '{}' }),
+};
+
+/** POST and read newline-delimited JSON events as they arrive. */
+export async function stream(path: string, body: unknown, onEvent: (e: AgentEvent) => void, signal: AbortSignal): Promise<void> {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-nethos-token': TOKEN },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (line) onEvent(JSON.parse(line));
+    }
+  }
+}
+
+export type ServerEvent = {type:'integration';project:string} | {type:'notifications';fresh:string[]} | { type: 'thread-links'; project: string } | {type:'reply-edit';thread:string} | { type: 'loop-check'; project: string } | { type: 'loop'; project: string } | { type: 'updated'; generatedAt: number } | { type: 'project-git'; project: string } | { type: 'coord'; project: string } | { type: 'follow'; project: string } | { type: 'tools' } | { type: 'widgets' };
+
+type WindowSubscription = { event: (e: ServerEvent) => void; reconnect?: () => void; connection?: (online: boolean) => void };
+const subscriptions = new Set<WindowSubscription>();
+let windowEvents: EventSource | undefined;
+
+export function subscribe(onEvent: (e: ServerEvent) => void, reconnect?: () => void, connection?: (online: boolean) => void): () => void {
+  const subscription = { event: onEvent, reconnect, connection };
+  subscriptions.add(subscription);
+  if (!windowEvents) {
+    const stream = windowEvents = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
+    let connected = false;
+    stream.onopen = () => {
+      if (connected) for (const listener of subscriptions) listener.reconnect?.();
+      connected = true;
+      for (const listener of subscriptions) listener.connection?.(true);
+    };
+    stream.onerror = () => {
+      for (const listener of subscriptions) listener.connection?.(false);
+    };
+    stream.onmessage = m => {
+      let event: ServerEvent;
+      try { event = JSON.parse(m.data); } catch { return; }
+      for (const listener of subscriptions) listener.event(event);
+    };
+  }
+  connection?.(windowEvents.readyState === EventSource.OPEN);
+  return () => {
+    subscriptions.delete(subscription);
+    if (!subscriptions.size) { windowEvents?.close(); windowEvents = undefined; }
+  };
+}

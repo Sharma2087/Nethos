@@ -1,0 +1,32 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.snapshot-action { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.snapshot-copy { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.snapshot-feedback { font-size: 12px; color: var(--ink-2); }
+.snapshot-feedback button { text-decoration: underline; }
+.snapshot-heading, .snapshot-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
+.snapshot-toolbar { margin-left: auto; }
+.wg-head { flex-wrap: wrap; }
+.hsec-widget, .pw-card { container: snapshot-card / inline-size; }
+@container snapshot-card (max-width: 580px) {
+.wg-head .snapshot-copy span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+.snapshot-stage { position: fixed; top: 0; left: -100000px; width: 1px; height: 1px; overflow: hidden; pointer-events: none; }
+.snapshot-sheet { box-sizing: border-box; margin: 0; padding: 20px; background: var(--bg); color: var(--ink); --map-fill: var(--panel); --map-stroke: var(--line-strong); }
+.snapshot-sheet > header { display: grid; gap: 4px; margin: 0 0 16px; line-height: 1.3; }
+.snapshot-sheet > header strong { font-size: 19px; overflow-wrap: anywhere; }
+.snapshot-sheet > header small { font-size: 12px; color: var(--ink-2); }
+.snapshot-sheet .dm-canvas { position: relative; transform: none !important; }
+.snapshot-sheet :is(.hsec-body,.wg-brief,.dm-link-rows,.wf-thread-lane,.reply-table) { max-height: none !important; height: auto; overflow: visible !important; }
+.snapshot-sheet .dm-edge.dim { opacity: .67; }
+.snapshot-sheet :is(.dm-focus,.wf-event) { animation: none; }
+.snapshot-sheet .seg button:not(.sel) { display: none; }
+.snapshot-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.snapshot-sheet > img { display: block; max-width: 100%; max-height: none; height: auto; }
+.snapshot-sheet .wf-add { visibility: hidden; }
+
+.snapshot-sheet { container-type: inline-size; }
+.snapshot-sheet.wf-map { background: var(--bg); }
+.snapshot-sheet .designed-chart > div { overflow: visible !important; }
+.snapshot-sheet .dm-node small .icon, .snapshot-sheet .dm-neighbor button .icon { display: none; }

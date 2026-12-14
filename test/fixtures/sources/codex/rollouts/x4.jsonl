@@ -1,0 +1,2 @@
+{"timestamp":"@ISO-500@","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"@ISO-400@","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Read."}}

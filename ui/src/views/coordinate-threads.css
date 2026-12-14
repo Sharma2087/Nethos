@@ -1,0 +1,203 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.coord-thread-list {
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.coord-thread-group {
+  padding: 4px 0;
+}
+
+.coord-thread-group h4 {
+  margin: 4px 11px 1px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.coord-thread-group h4 .num {
+  margin-left: 4px;
+}
+
+.coord-thread-row,
+.coord-thread-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.coord-thread-list > * + * {
+  border-top: 1px solid var(--line);
+}
+
+.coord-thread-row:hover,
+.coord-thread-summary:hover {
+  background: var(--hover);
+}
+
+.coord-thread-row:focus-visible,
+.coord-thread-summary:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.coord-thread-name {
+  display: grid;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.coord-thread-name > strong,
+.coord-thread-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.coord-thread-name > strong {
+  font-size: 13px;
+  font-weight: 620;
+}
+
+.coord-thread-line,
+.coord-thread-when {
+  font-size: 12px;
+}
+
+.coord-thread-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 5px 8px;
+  max-width: 52%;
+}
+
+.coord-thread-when {
+  min-width: 24px;
+  text-align: right;
+}
+
+.coord-thread-chevron {
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 3px;
+  border: solid var(--ink-3);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+
+.coord-thread-disclosure {
+  margin-bottom: 10px;
+}
+
+.coord-thread-summary {
+  font-size: 13px;
+  font-weight: 650;
+  list-style: none;
+}
+
+.coord-thread-summary::-webkit-details-marker {
+  display: none;
+}
+
+.coord-thread-summary .coord-thread-chevron {
+  transition: transform 160ms ease;
+}
+
+.coord-thread-disclosure[open] > .coord-thread-summary .coord-thread-chevron {
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.coord-thread-disclosure[open] > .coord-thread-list,
+.coord-thread-disclosure[open] > .coord-dependency-map {
+  margin-top: 6px;
+  animation: coord-list-reveal 160ms ease both;
+}
+
+.coord-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.coord-history-actions:empty {
+  display: none;
+}
+
+@keyframes coord-list-reveal {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .coord-thread-summary .coord-thread-chevron { transition: none; }
+  .coord-thread-disclosure[open] > .coord-thread-list,
+  .coord-thread-disclosure[open] > .coord-dependency-map { animation: none; }
+}
+
+.decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.decision-actions .search {
+  flex: 1 1 240px;
+  min-width: 0;
+  max-width: 440px;
+  margin-inline-end: auto;
+}
+.decision-actions .btn.small { min-height: 32px; }
+.decision-scope { margin-block: 8px 14px; }
+.decision-scope .link-quiet,
+.decision-a button.link-quiet.small { color: var(--accent); font-weight: 550; }
+.decision-scope .decision-warning { color: var(--warn); }
+.section-title.decision-section { flex-wrap: wrap; gap: 8px; }
+.card.decision { min-width: 0; overflow-wrap: anywhere; }
+.card.decision:has(.decision-head input:checked) {
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--line));
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+}
+.decision .decision-head { flex-wrap: wrap; gap: 6px 9px; }
+.decision-head .num { white-space: nowrap; font-size: 12px; }
+.decision-head .tag { max-width: 100%; white-space: normal; }
+.decision-head .mono { white-space: normal; overflow-wrap: anywhere; }
+.decision-head .decision-thread { flex: 1 1 175px; }
+.card.decision { container-type: inline-size; }
+@container (max-width: 440px) {
+  .decision-head .decision-thread { flex-basis: 100%; white-space: normal; }
+  .decision-head .spacer { display: none; }
+}
+.decision .decision-a .lbl {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: normal;
+  color: var(--ink-2);
+  text-transform: none;
+}
+.decision-a .sc-row { justify-content: space-between; gap: 4px; }
+.decision-a .link-quiet { min-height: 24px; }

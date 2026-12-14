@@ -1,0 +1,89 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.dep-map { --map-fill: var(--panel); --map-stroke: var(--line-strong); container: dependency / inline-size; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; color: var(--ink); overflow: clip; }
+.dep-map :is(button,summary):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.dm-bar { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 6px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.dm-bar strong span, .dm-column, .dm-help, .dm-empty, .dm-neighbor small, .dm-focus-head span { color: var(--ink-2); }
+.dm-bar strong span { font-weight: 400; }
+.dm-zoom { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--line); padding: 2px; border-radius: 8px; }
+.dm-zoom button, .dm-back { border: 0; border-radius: 5px; color: var(--ink); background: transparent; font: inherit; cursor: pointer; }
+.dm-zoom button { min-width: 28px; height: 25px; }
+.dm-zoom button:hover:enabled, .dm-back:hover { background: var(--hover); }
+.dm-back { display: inline-flex; gap: 6px; align-items: center; min-height: 29px; }
+.dm-pane { max-height: min(58vh, 540px); overflow: auto; background-color: color-mix(in srgb,var(--panel) 90%,var(--accent)); background-image: radial-gradient(color-mix(in srgb,var(--ink-3) 24%,transparent) .65px,transparent .8px); background-size: 14px 14px; }
+.dm-canvas { position: relative; transform-origin: top left; }
+.dm-canvas svg, .dm-column, .dm-node { position: absolute; }
+.dm-canvas > svg { inset: 0; pointer-events: none; }
+.dm-column { font-size: 11px; top: 9px; font-weight: 630; }
+.dm-edge { fill: none; stroke: var(--ink-3); stroke-width: 1.3; opacity: .67; }
+.dm-edge.lit { stroke: var(--accent); stroke-width: 2.25; opacity: 1; }
+.dm-edge.dim { opacity: .18; }
+.dm-node { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 3px; text-align: left; font: inherit; background: var(--map-fill); border: 1px solid var(--map-stroke); border-radius: 10px; color: var(--ink); padding: 8px 12px; cursor: pointer; box-shadow: 0 2px 5px #0000000d; }
+.dm-node:hover,.dm-node:focus-visible { background: color-mix(in srgb,var(--map-fill) 93%,var(--accent)); border-color: var(--accent); }
+.dm-node small, .dm-focus-head small { color: var(--ink-2); font-size: 10.5px; font-weight: 600; }
+.dm-node small { display: flex; align-items: center; gap: 6px; }
+.dm-node small::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); flex: none; }
+.dm-node.active small::before { background: var(--accent); }
+.dm-node.done small::before { background: var(--live); }
+.dm-node.blocked small::before { background: var(--warn); }
+.dm-node small svg { position: static; margin-left: auto; }
+.dm-node strong { font-size: 13px; line-height: 1.24; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.dm-node > span { font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dm-help { font-size: 12px; padding: 10px 14px; border-top: 1px solid var(--line); }
+.dm-help summary,.dm-tickets summary { cursor: pointer; width: fit-content; }
+.dm-help p { max-width: 78ch; margin: 8px 0 2px; }
+.dm-focus { padding: 15px; animation: dm-appear 140ms ease-out; }
+.dm-sides { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 25px; align-items: start; }
+.dm-focus-head { position: relative; align-self: center; background: color-mix(in srgb,var(--map-fill) 90%,var(--accent)); border: 1px solid color-mix(in srgb,var(--map-stroke) 55%,var(--accent)); border-radius: 12px; padding: 14px; display: grid; gap: 10px; overflow-wrap: anywhere; }
+.dm-focus-head.has-upstream::before,.dm-focus-head.has-downstream::after { content: '→'; position: absolute; color: var(--ink-3); top: calc(50% - 10px); }
+.dm-focus-head::before { left: -20px; } .dm-focus-head::after { right: -20px; }
+.dm-focus-head .btn { justify-self: start; }
+.dm-focus-head h4 { margin: 4px 0; color: var(--ink); font-size: 16px; }
+.dm-focus-head span, .dm-caution, .dm-empty { font-size: 12px; }
+.dm-neighbors h5 { display: flex; align-items: baseline; gap: 6px; margin: 3px 0 8px; font-size: 12px; }
+.dm-neighbors h5 span { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.dm-neighbor { background: var(--map-fill); border: 1px solid var(--line); border-radius: 9px; margin: 5px 0; padding: 7px 10px; }
+.dm-neighbor button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 5px; text-align: left; color: var(--ink); padding: 2px 0; border: 0; background: transparent; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; overflow-wrap: anywhere; }
+.dm-neighbor button:hover { color: var(--accent); }
+.dm-neighbor svg { flex-shrink: 0; }
+.dm-neighbor small { display: block; font-size: 11px; overflow-wrap: anywhere; line-height: 1.45; }
+.dm-empty { margin: 5px 0; }
+.dm-tickets { margin-top: 15px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+.dm-tickets > summary { padding-block: 4px; }
+.dm-tickets > .dep-map { margin-top: 8px; }
+.dm-caution { color: var(--ink-2); overflow-wrap: anywhere; }
+@container dependency (max-width: 540px) {
+  .dm-sides { grid-template-columns: 1fr; gap: 10px; }
+  .dm-focus-head { grid-row: 1; }
+  .dm-focus-head::before,.dm-focus-head::after { display: none; }
+}
+@keyframes dm-appear { from { opacity: .4; transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .dm-focus { animation: none; } }
+.dm-focus-head h4:focus { outline: none; }
+.dm-focus-head:has(h4:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Center compact maps and give the scaled canvas exactly one scroll footprint. */
+.dep-map { max-width: 1440px; margin-inline: auto; }
+.dm-sized { position: relative; margin-inline: auto; overflow: clip; }
+.dm-canvas { position: absolute; inset: 0 auto auto 0; }
+.dm-loop-box { position: absolute; border-radius: 13px; box-sizing: border-box; background: color-mix(in srgb,var(--panel) 90%,var(--accent)); border: 1px solid color-mix(in srgb,var(--line-strong) 65%,var(--accent)); }
+.dm-loop-bar { min-height: 44px; padding: 0 11px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; justify-content: space-between; }
+.dm-loop-bar strong, .dm-loop-bar button,.dm-loop-note { display: inline-flex; align-items: center; gap: 5px; }
+.dm-loop-bar strong { font-size: 13px; color: var(--ink); }
+.dm-loop-bar svg { position: static; }
+.dm-loop-bar button { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); padding: 3px 6px; cursor: pointer; font: inherit; font-size: 11px; }
+.dm-loop-note { color: var(--ink-2); font-size: 12px; margin: 12px 0 0; }
+.dm-node small em { color: var(--ink-2); font-weight: 400; font-style: normal; }
+.dm-reviewed { padding: 12px 16px; border-block-start: 1px solid var(--line); }
+.dm-reviewed header { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.dm-reviewed h4 { margin: 0; font-size: 14px; }
+.dm-reviewed p,.dm-link-row small { font-size: 12px; color: var(--ink-2); }
+.dm-link-rows { max-height: 32vh; overflow: auto; }
+.dm-link-row { display: grid; grid-template-columns: minmax(0,1fr) 18px minmax(0,1fr); gap: 0 8px; padding: 5px 2px; border-top: 1px solid var(--line); align-items: baseline; }
+.dm-link-row small { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.dm-link-row button { text-align: start; background: none; border: 0; padding: 3px 0; color: var(--ink); cursor: pointer; font: inherit; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.dm-link-row button:hover { color: var(--accent); }
+.dm-loop-example { margin: 0 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink); }
+.dm-loop-example span { color: var(--ink-2); margin-right: 5px; }
+.dm-loop-trace { overflow-wrap: anywhere; }

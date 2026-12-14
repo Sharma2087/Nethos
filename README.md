@@ -1,0 +1,70 @@
+# Nethos
+
+A macOS workspace for following Claude Code, Codex and Cursor across Git branches and worktrees. Find the thread waiting for your answer, compare two branches and check which change can land next.
+
+**Desktop works on its own.** No phone, VPN, cloud account or additional service is required to install Nethos or try the sample workspace.
+
+## Start with one question
+
+| I want to… | Where to start | What to look for |
+| --- | --- | --- |
+| Try it without a project | Run the demo below and open the [Harbor walkthrough](docs/harbor-walkthrough.md) | Simulate a message pickup without contacting a provider. |
+| Get directions | **Guide → Ask a question → Local handbook** | Ask “Why is my request still queued?” Open the matching illustrated reference. |
+| Give a coding assistant the product spec | [Read the agent guide](ui/public/Nethos-Agent-Guide.md) or choose **Guide → Agent guide → Copy agent guide** | The same standalone Markdown works in any chat. It contains no live workspace data. |
+| Let an agent see current work | **Connected tools → Set up an agent** | Check the project and branch returned by `my_context`. This optional connection can record claims, notes and reports. |
+
+Nethos was previously called CrossOver. For a source checkout, ask your agent to read `ui/public/Nethos-Agent-Guide.md` and explain the next step using the actual control names. After building, `./bin/nethos guide` prints the same guide even when the app is closed.
+
+## Run from source
+
+Use a Mac with **Node.js 22.12+** and npm, Git 2.38+ for merge checks, and the system `sqlite3` command. With nvm, use `nvm use` to select the recommended Node 24 release. From the extracted source directory, run
+
+```sh
+npm ci
+npm run demo
+```
+
+The first build needs internet access for npm packages and Electron. Use a supported Node release that meets the minimum version. This is a source release. A local build is for use on your own Mac.
+
+The demo uses a temporary profile with local session readers disabled. On Home, choose **Explore sample workspace**. If it is hidden, choose **Customize** first. After **Exit sample**, try **Guide → Ask a question** or **Guide → Take a walkthrough**. Quit the demo to discard its data. The fictional Harbor release shows what happens when two branches change a sign-in flow. [Follow the walkthrough](docs/harbor-walkthrough.md).
+
+![Fictional Harbor release in the Nethos handbook](docs/harbor-handbook.png)
+
+## Use your own projects
+
+Run `npm run app` to open the regular desktop app. It looks for local coding sessions on launch and saves project state on your Mac. You can skip the demo and run this command immediately after `npm ci`.
+
+1. Open **Projects → + New** and map a checkout. Confirm the base branch in the project header.
+2. Open **Coordinate → Threads** to review questions and match conversations to their branches.
+3. Open **Plan → Merge order** to review dependencies. Check **Health** for conflicts and CI evidence. A local merge check alone cannot establish that a release works.
+
+Install a supported coding tool to see its local sessions. Model requests, connected trackers, messaging and agent actions have separate setup and may use paid services. Check the selected account and context before sending anything.
+
+## Verify the build
+
+```sh
+npm run check      # type checking, isolated tests, production build
+npm run package    # optional local Mac app in release/
+```
+
+Tests use disposable data and simulated providers. No personal project, tracker account or model key is required. See [Contributing](CONTRIBUTING.md) for prerequisites and release checks.
+
+## Guides
+
+- [Illustrated field guide](ui/public/Nethos-Field-Guide.pdf) and [desktop manual](ui/public/Nethos-Manual.md)
+- [Share project decisions across Claude Code and Codex](docs/shared-context.md) and [coordinate threads](docs/thread-queue-and-project-coordination.md)
+- [Project memory](docs/project-memory-review.md), [reviewing a decision](docs/workflow-decision-review.md) and [integration checks](docs/intelligent-integration.md)
+- [GitLab merge order and CI](docs/merge-and-ci.md), [Jira planning](docs/jira-epic-tracking.md) and [connected tools](docs/tools-hub.md)
+- [Privacy and security](SECURITY.md)
+
+### Optional phone monitoring
+
+You can skip **Settings → Away access**. The experimental [read-only monitor](docs/away-access.md) requires a separate Nethos Remote installation, a private network and explicit approval on the Mac. The desktop package does not install the companion or start a phone service.
+
+## License
+
+Created by **Rahul Sharma**.
+
+Copyright (c) 2026 Rahul Sharma and Nethos contributors
+
+Nethos source is available under the [MIT License](LICENSE). [Third-party notices](THIRD_PARTY_NOTICES.md) cover the guide fonts and dependencies.

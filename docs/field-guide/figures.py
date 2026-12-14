@@ -1,0 +1,164 @@
+# Copyright (c) 2026 Rahul Sharma and Nethos contributors
+# SPDX-License-Identifier: MIT
+
+"""Small, inspectable diagrams for the guide's fictional examples."""
+from reportlab.lib.colors import HexColor
+
+from layout import (BOLD, DISPLAY, H, INK, LEFT, MONO, MUTED, PAPER, RIGHT, SANS,
+                    WIDTH, label, line, pdf, rect)
+
+GREEN = "#076858"
+BLUE = "#294eb1"
+RUST = "#a23e25"
+
+
+def dot(x, y, r, ink):
+    pdf.setFillColor(HexColor(ink))
+    pdf.circle(x, H-y, r, stroke=0, fill=1)
+
+
+def branch(x, a, end, b, ink):
+    span = (end-x) * .55
+    pdf.setLineWidth(1.6)
+    pdf.setStrokeColor(HexColor(ink))
+    pdf.bezier(x,H-a,x+span,H-a,end-span,H-b,end,H-b)
+    dot(x,a,3.2,ink)
+    dot(end,b,3.2,ink)
+
+
+def project(top):
+    """Three session sources resolve to one locally chosen checkout."""
+    y = top+33
+    for i, (tool,ink) in enumerate([("Claude", "#cb5936"), ("Codex", "#009474"), ("Cursor", "#5065df")]):
+        row = y+(i-1)*23
+        label(LEFT,row-7,tool,11.4,INK)
+        branch(LEFT+60,row,LEFT+154,y,ink)
+    dot(LEFT+154,y,5,INK)
+    dot(LEFT+154,y,2.3,PAPER)
+    label(LEFT+171,y-18,"PRIMARY CHECKOUT",8.5,MUTED,MONO)
+    label(LEFT+171,y-3,"/work/harbor/api",11.6,INK,MONO)
+    label(LEFT+331,y-12,"→",15,MUTED)
+    label(LEFT+382,y-18,"PROJECT",8.5,MUTED,MONO)
+    label(LEFT+382,y-5,"Harbor API",14.5,BLUE,DISPLAY)
+    return top+84
+
+
+def sequence(top, steps, color=BLUE):
+    """Show how to tell the stages apart, including non-final receipts."""
+    for i,(title,body) in enumerate(steps):
+        x = LEFT + 178*i
+        if i < 2:
+            line(x+6,top+7,x+172,"#c4cdd6",1.2)
+        dot(x+5,top+7,5,color)
+        dot(x+5,top+7,2,PAPER)
+        label(x,top+18,title,12.5,INK,DISPLAY)
+        label(x,top+37,body,10.3,MUTED,SANS)
+    return top+66
+
+
+def epic(top):
+    """Parent and child tickets use the same IDs as the adjacent scope preview."""
+    y = top+47
+    label(LEFT,y-18,"WORK-100",9.4,GREEN,MONO)
+    label(LEFT,y-4,"Compatibility rollout",13.5,INK,DISPLAY)
+    for i,(code,name,status,points,ink) in enumerate([
+        ("101","Document legacy headers","Done","3 pts",GREEN),
+        ("102","Verify client compatibility","In progress","No estimate",RUST),
+        ("103","Ship compatibility toggle","Ready","5 pts",BLUE),
+    ]):
+        row = y-30+i*30
+        branch(LEFT+145,y,LEFT+198,row,ink)
+        label(LEFT+210,row-6.5,"WORK-"+code,9.3,ink,MONO)
+        label(LEFT+269,row-7,name,10.2,INK,SANS)
+        label(LEFT+408,row-7,status,9.6,ink,BOLD)
+        label(RIGHT,row-7,points,9.6,INK,SANS,right=True)
+    dot(LEFT+145,y,4.8,INK)
+    dot(LEFT+145,y,2.3,PAPER)
+    return top+105
+
+
+def progress(top):
+    # The two rows deliberately use different denominators.
+    for i,(name,done,left,total,unit) in enumerate([
+        ("Stories",2,1,3,""),("Story points",7.5,5,12.5," pts"),
+    ]):
+        y = top+27*i
+        label(LEFT,y+2,name,10.5,INK)
+        rect(LEFT+90,y,260,18,"#e0e7f6",3)
+        rect(LEFT+90,y,260*done/total,18,GREEN,3)
+        label(LEFT+98,y+2.5,f"{done}{unit} done",9.4,PAPER)
+        label(LEFT+342,y+2.5,f"{left}{unit} left",9.4,BLUE,right=True)
+        label(RIGHT,y+2,f"{done/total:.0%} complete",10.4,INK,MONO,right=True)
+    return top+60
+
+
+def ledger(top):
+    rect(LEFT,top,WIDTH,116,"#161b23",7)
+    label(LEFT+15,top+9,"PLAN.md",9.8,"#e4edf6",MONO)
+    label(RIGHT-15,top+10,"REPOSITORY CHECKLIST",8.2,"#9fafc1",MONO,right=True)
+    line(LEFT,top+29,RIGHT,"#35404d")
+    for i,(symbol,body,ink) in enumerate([
+        ("##","Client compatibility","#9ebaff"),
+        ("- [x]","Inventory legacy headers (3 SP)","#5be4b7"),
+        ("- [/]","Verify the import path (2 SP)","#ffb488"),
+        ("- [ ]","Land the adapter (5 SP)","#e4edf6"),
+    ]):
+        y = top+36+i*18
+        label(LEFT+16,y,str(i+1),10,"#95a5b6",MONO)
+        label(LEFT+45,y,symbol,10.6,ink,MONO)
+        label(LEFT+(64 if not i else 83),y,body,10.6,"#e4edf6",MONO)
+    return top+134
+
+
+def release(top):
+    label(LEFT,top+16,"SHARED GOAL",8.7,RUST,MONO)
+    label(LEFT,top+29,"Keep the legacy",13.5,INK,DISPLAY)
+    label(LEFT,top+45,"response format",13.5,INK,DISPLAY)
+    for i,(tool,task,state,ink) in enumerate([
+        ("Codex","API migration","Needs an answer",GREEN),
+        ("Cursor","Client guide","Ready for review",BLUE),
+        ("Claude","Contract tests","Last seen working",RUST),
+    ]):
+        y = top+11+i*27
+        branch(LEFT+131,top+38,LEFT+201,y,ink)
+        label(LEFT+215,y-7,tool,10.6,ink)
+        label(LEFT+285,y-7,task,11,INK,SANS)
+        label(RIGHT,y-7,state,10.6,MUTED,SANS,right=True)
+    dot(LEFT+131,top+38,4.8,INK)
+    dot(LEFT+131,top+38,2.3,PAPER)
+    return top+92
+
+
+def status_table(top):
+    label(LEFT,top,"HARBOR   /   STATUS MAPPING",8.8,"#64449a",MONO)
+    y = top+18
+    rect(LEFT,y,WIDTH,24,"#edeaf6",4)
+    xs = [LEFT+11, LEFT+125, LEFT+239, LEFT+362]
+    for x, title in zip(xs,["Task ID","Project","Source status","Widget result"]):
+        label(x,y+5,title,10,INK)
+    y += 24
+    for key,project_name,status,result,ink in [
+        ("TASK-18","HARBOR","In progress","Open",BLUE),
+        ("TASK-21","HARBOR","Resolved","Finished",GREEN),
+        ("TASK-24","HARBOR","Deferred","Unmapped",RUST),
+        ("TASK-30","SPRUCE","Resolved","Outside scope",MUTED),
+    ]:
+        label(xs[0],y+5,key,9.7,INK,MONO)
+        label(xs[1],y+5,project_name,9.7,MUTED,MONO)
+        label(xs[2],y+4.5,status,10.5,INK,SANS)
+        dot(xs[3]+3,y+11.8,2.8,ink)
+        label(xs[3]+14,y+4.5,result,10.5,ink)
+        line(LEFT,y+23,RIGHT)
+        y += 23
+    return y+16
+
+
+def checks(top):
+    for i,(env,status) in enumerate([("Base","200"),("API alone","200"),
+                                     ("Client alone","200"),("Combined","401")]):
+        x = LEFT+133*i
+        ink = GREEN if i < 3 else RUST
+        line(x,top,x+121,ink,1.6)
+        label(x,top+7,env,10.8,INK)
+        label(x+121,top+6,status,12,ink,MONO,right=True)
+    return top+35

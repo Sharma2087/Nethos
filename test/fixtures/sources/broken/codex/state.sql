@@ -1,0 +1,3 @@
+-- The folder column was renamed: the reader's query no longer runs.
+create table threads (id text primary key, rollout_path text, created_at integer, updated_at integer, source text, workdir text, title text, tokens_used integer, archived integer, git_branch text, first_user_message text, agent_nickname text, model text, created_at_ms integer, updated_at_ms integer, thread_source text, name text, originator text, attached_thread_parent_id text);
+insert into threads values ('y1', '', @S-900@, @S-60@, 'vscode', '@ROOT@/work/alpha', 'Renamed column', 1, 0, null, 'x', null, null, @MS-900@, @MS-60@, null, null, null, null);

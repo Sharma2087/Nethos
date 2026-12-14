@@ -1,0 +1,2 @@
+{"type":"user","sessionId":"55555555-5555-4555-8555-555555555555","timestamp":"@ISO-900@","cwd":"@ROOT@/work/alpha","gitBranch":"main","entrypoint":"sdk-cli","version":"2.1.318","isSidechain":false,"message":{"role":"user","content":"Summarise the last commit."}}
+{"type":"assistant","sessionId":"55555555-5555-4555-8555-555555555555","timestamp":"@ISO-890@","cwd":"@ROOT@/work/alpha","gitBranch":"main","version":"2.1.318","isSidechain":false,"message":{"role":"assistant","model":"claude-test-1","content":[{"type":"text","text":"It renames a file."}]}}

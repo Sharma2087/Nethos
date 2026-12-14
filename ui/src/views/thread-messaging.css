@@ -1,0 +1,133 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+dialog.drawer.thread-drawer {
+  inset: 10px 10px 10px auto;
+  width: min(620px, calc(100vw - 20px));
+  height: calc(100dvh - 20px);
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  color: var(--ink);
+  border-radius: 16px;
+  animation: thread-enter 150ms ease-out both;
+}
+dialog.drawer.thread-drawer:not([open]) { display: none; }
+dialog.thread-drawer::backdrop { background: rgb(10 12 16 / .35); }
+
+.thread-drawer .thread-head { padding: 16px 20px 12px; }
+.thread-heading { display: flex; align-items: flex-start; gap: 12px; }
+.thread-heading .thread-title {
+  margin: 1px 0 0;
+  font-size: 18px;
+  line-height: 1.25;
+  letter-spacing: -.018em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.thread-drawer .thread-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  font-size: 19px;
+  line-height: 1;
+}
+.thread-meta, .thread-head-actions, .thread-response-update, .thread-composer-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.thread-meta { margin-top: 6px; font-size: 12px; }
+.thread-head-actions { margin-top: 10px; }
+.thread-head-actions .btn { min-height: 30px; }
+.thread-head-actions > .chat-actions { margin-inline-start: auto; }
+.thread-head-actions .chat-actions > div { inset-inline: auto 0; }
+
+.thread-drawer .thread-content { min-height: 0; padding: 16px 20px 20px; overscroll-behavior: contain; }
+.thread-section-head, .thread-section-head > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; }
+.thread-section-head { justify-content: space-between; margin-bottom: 8px; }
+.thread-section-head h3 { margin: 0; font-size: 13px; font-weight: 650; }
+.thread-current { scroll-margin-top: 8px; }
+.thread-current .thread-reply { max-height: none; overflow: visible; overflow-wrap: anywhere; }
+.thread-current .thread-reply .md > :first-child, .thread-question .md > :first-child { margin-top: 0; }
+.thread-current .thread-reply pre { max-width: 100%; overflow: auto; }
+.thread-question { padding-inline-start: 10px; border-inline-start: 2px solid var(--warn); margin-bottom: 8px; overflow-wrap: anywhere; }
+.thread-read-more { margin-top: 6px; }
+.thread-response-update, .thread-alert { margin-bottom: 12px; padding: 7px 10px; border-radius: 8px; font-size: 12px; }
+.thread-response-update { justify-content: space-between; background: var(--accent-soft); }
+.thread-alert { background: var(--risk-soft); color: var(--risk); }
+
+.thread-disclosures { border-top: 1px solid var(--line); margin-top: 14px; }
+.thread-disclosure { border-bottom: 1px solid var(--line); }
+.thread-disclosure summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 36px;
+  padding: 0 5px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.thread-disclosure summary::-webkit-details-marker { display: none; }
+.thread-disclosure summary::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border: solid var(--ink-3);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+  transition: transform 130ms ease-out;
+}
+.thread-disclosure[open] summary::before { transform: rotate(135deg); }
+.thread-disclosure summary:hover { color: var(--accent); }
+.thread-disclosure summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 5px; }
+.thread-disclosure summary > span:first-child { flex: 1; }
+.thread-disclosure summary .muted { font-weight: 400; }
+.thread-disclosure-body { padding: 0 4px 10px; }
+.thread-disclosure[open] > .thread-disclosure-body { animation: thread-disclosure-in 130ms ease-out; }
+.thread-disclosure-body p { margin: 6px 0; }
+.thread-meta-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; margin: 0; font-size: 12px; }
+.thread-meta-list dt { color: var(--ink-3); }
+.thread-meta-list dd { margin: 0; overflow-wrap: anywhere; }
+
+.thread-composer { flex: none; padding: 10px 20px 13px; border-top: 1px solid var(--line); background: var(--overlay); }
+.thread-composer .item-answer { display: block; width: 100%; box-sizing: border-box; margin: 0; max-height: 23dvh; resize: vertical; }
+.thread-composer-actions.item-actions { margin-top: 8px; }
+.thread-composer .item-draft { margin: 0 0 6px; }
+.thread-draft-why { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.thread-feedback { margin-bottom: 6px; font-size: 12px; overflow-wrap: anywhere; }
+.thread-composer-note { justify-content: space-between; margin-top: 5px; }
+.thread-composer-note kbd { font: inherit; color: var(--ink-3); }
+
+@keyframes thread-enter {
+  from { opacity: 0; transform: translateX(5px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes thread-disclosure-in { from { opacity: .55; } to { opacity: 1; } }
+
+@media (max-width: 520px) {
+  .thread-drawer .thread-head, .thread-drawer .thread-content, .thread-composer { padding-inline: 12px; }
+  .thread-head-actions .btn:last-child { margin-inline-start: 0; }
+  .thread-heading .thread-title { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog.drawer.thread-drawer, .thread-disclosure[open] > .thread-disclosure-body { animation: none; }
+  .thread-disclosure summary::before { transition: none; }
+}
+
+.thread-scope-notice { margin-block: 6px; padding: 7px 10px; border-inline-start: 2px solid var(--warn); background: color-mix(in srgb, var(--warn) 7%, var(--panel)); color: var(--ink); font-size: 12px; overflow-wrap: anywhere; }
+.thread-native-reply, .thread-queue-note { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; color: var(--ink-2); font-size: 13px; }
+.thread-queue-note { margin-top: 6px; font-size: 12px; }
+.thread-provenance { display: block; color: var(--ink-2); }

@@ -1,0 +1,41 @@
+// Copyright (c) 2026 Rahul Sharma and Nethos contributors
+// SPDX-License-Identifier: MIT
+
+// Produces release/Nethos-darwin-<arch>/Nethos.app. Everything is bundled into dist/, so node_modules is left out.
+import { packager } from '@electron/packager';
+import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { notices } from './notices.mjs';
+import pkg from '../package.json' with {type: 'json'};
+
+notices();
+
+const paths = await packager({
+  dir: '.',
+  // Staging lets a build be checked without replacing files beneath a running app.
+  out: process.env.NETHOS_PACKAGE_OUT || process.env.CROSSOVER_PACKAGE_OUT || 'release',
+  overwrite: true,
+  platform: 'darwin',
+  arch: process.arch,
+  name: 'Nethos',
+  appCopyright: pkg.copyright,
+  appBundleId: 'local.nethos.dashboard',
+  appCategoryType: 'public.app-category.developer-tools',
+  icon: existsSync('assets/icon.icns') ? 'assets/icon.icns' : undefined,
+  // Keep the CLI executable and PDF directly accessible to macOS.
+  asar: false,
+  prune: false,
+  // Bundle only the runtime, its public assets and the command-line launchers.
+  ignore: file => file !== '' && !/^\/(?:LICENSE|package\.json|bin(?:\/(?:nethos|crossover))?|dist(?:\/(?:main\.cjs|cli\.cjs|server\.cjs|THIRD_PARTY_NOTICES\.txt|ui(?:\/.*)?))?)$/.test(file),
+});
+const apps = paths.map(dir => path.join(dir, 'Nethos.app'));
+// Changing the Electron bundle name invalidates its inherited signature.
+// Use only a local ad hoc identity. Distribution signing is a separate release step.
+if (process.platform === 'darwin') {
+  for (const app of apps) {
+    execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', app], {stdio: 'inherit'});
+    execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', app], {stdio: 'inherit'});
+  }
+}
+console.log('Packaged:', apps.join(', '));

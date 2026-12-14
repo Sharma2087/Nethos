@@ -1,0 +1,50 @@
+name: Desktop checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: macOS · Node ${{ matrix.node }}
+    runs-on: macos-15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Type check, test, build and verify the guides
+        run: npm run check
+      - name: Verify the source archive
+        run: |
+          npm run package:source
+          cd release/source
+          shasum -a 256 -c *.zip.sha256
+          unzip -tq *.zip
+      - name: Check the packaged Mac app
+        if: matrix.node == '24'
+        run: |
+          node scripts/package.mjs
+          app="release/Nethos-darwin-$(node -p process.arch)/Nethos.app"
+          codesign --verify --deep --strict "$app"
+          node scripts/check-guides.mjs "$app/Contents/Resources/app/dist/ui"
+          "$app/Contents/Resources/app/bin/nethos" guide | cmp - ui/public/Nethos-Agent-Guide.md

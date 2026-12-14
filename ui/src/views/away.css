@@ -1,0 +1,40 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.modal.away { width:min(610px,94vw); line-height:1.45; font-size:13px; }
+.away .modal-body { padding:18px 22px; }
+.away-tag { color:var(--accent); background:var(--accent-soft); border-radius:999px; padding:3px 9px; font-size:12px; }
+.away h4 { margin:0; letter-spacing:-.025em; font-size:19px; font-weight:620; }
+.away p { margin:5px 0 12px; color:var(--ink-2); }
+.away code { font:12px var(--mono); overflow-wrap:anywhere; }
+.away-guide { border-bottom:1px solid var(--line); padding-bottom:12px; }
+.away-guide summary { cursor:pointer; font-weight:570; color:var(--accent); }
+.away-guide ol { margin:8px 0; color:var(--ink-2); padding-left:18px; }
+.away-guide li+li { margin-top:5px; }
+.away-fields,.away-projects { display:grid; grid-template-columns:3fr 2fr; gap:12px; margin:14px 0; }
+.away-fields label { display:grid; gap:6px; font-weight:560; }
+.away-fields input { font-family:var(--mono); }
+.away-caption { display:flex; align-items:center; justify-content:space-between; margin:14px 0 6px; }
+.away-caption span,.away small { color:var(--ink-3); font-size:12px; }
+.away-projects { gap:2px; padding:5px; border-radius:10px; border:1px solid var(--line); margin:5px 0 10px; max-height:120px; overflow:auto; grid-template-columns:1fr 1fr; }
+.away-projects label,.away-notice label,.away fieldset>label { display:flex; gap:8px; align-items:baseline; cursor:pointer; padding:5px 0; overflow-wrap:anywhere; }
+.away input[type=checkbox] { flex:none; margin:0; align-self:flex-start; margin-top:3px; }
+.away-projects label { padding:6px; border-radius:6px; }
+.away-projects label:hover { background:var(--hover); }
+.away-projects label:has(:checked),.away-info { background:var(--accent-soft); color:var(--accent); }
+.away-notice,.away-info { padding:12px 14px; margin-top:10px; border-radius:10px; overflow-wrap:anywhere; }
+.away-notice { background:var(--panel-2); }
+.away-notice p { margin-bottom:5px; }
+.away-notice label { font-weight:550; padding-bottom:0; }
+.away-progress output { font:600 28px var(--mono); display:block; padding:15px; text-align:center; letter-spacing:.12em; background:var(--accent-soft); color:var(--accent); border-radius:12px; margin:12px 0; }
+.away-error { color:var(--hot); padding:6px 22px; }
+.away .modal-foot { flex-wrap:wrap; }
+.away fieldset>label.away-duration { align-items:center; justify-content:space-between; margin-bottom:6px; font-weight:550; }
+.away .away-duration select { width:auto; min-width:140px; }
+.away-scan { display:flex; align-items:center; gap:20px; margin:16px 0; }
+.away-scan>div { flex:1; min-width:0; }
+.away-scan p { margin:0 0 8px; }
+.away-scan code { color:var(--ink); display:block; margin-bottom:12px; }
+.away-qr { flex:none; width:200px; height:200px; background:#fff; border-radius:12px; }
+.away .away-scan output { padding:10px; margin:0; font-size:25px; }
+@media (max-width:560px) { .away-scan { flex-direction:column; } }

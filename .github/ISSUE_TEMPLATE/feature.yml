@@ -1,0 +1,26 @@
+name: Suggest an improvement
+description: Tell us which engineering decision or step could be easier.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This request will be public.** Use fictional examples. For security concerns, follow SECURITY.md.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      placeholder: I want to tell which branch is holding up an API release.
+    validations:
+      required: true
+  - type: textarea
+    id: friction
+    attributes:
+      label: Where do you get stuck today?
+      description: Include the view or tools involved and any workaround.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What would a good outcome look like?
+      description: Mention what you would expect to review or approve.

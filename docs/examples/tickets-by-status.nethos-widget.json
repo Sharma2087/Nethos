@@ -1,0 +1,13 @@
+{
+  "format": "nethos.widget",
+  "version": 1,
+  "scope": "selected",
+  "title": "Tickets by status",
+  "kind": "query",
+  "view": "bars",
+  "query": {
+    "source": "tickets",
+    "measure": "count",
+    "groupBy": "status"
+  }
+}

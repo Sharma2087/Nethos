@@ -1,0 +1,240 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.ig {
+  container-type: inline-size;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ig summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.ig > summary,
+.ig > summary > span,
+.ig > summary small,
+.ig-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ig > summary,
+.ig-line {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.ig > summary {
+  padding: 13px 16px;
+  font-size: 14px;
+}
+.ig > summary::-webkit-details-marker {
+  display: none;
+}
+.ig > summary > span .icon {
+  color: var(--info);
+}
+.ig[open] > summary small .icon {
+  transform: rotate(90deg);
+}
+.ig .ig-content,
+.ig .ig-run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.ig .ig-content {
+  padding: 16px;
+  border-top: 1px solid var(--line);
+}
+.ig .ig-run {
+  padding: 14px;
+  background: var(--bg);
+  border-radius: 9px;
+  border-inline-start: 3px solid var(--info);
+}
+.ig .ig-run[data-stage='verified'] {
+  border-color: var(--ready);
+}
+.ig .ig-run:is([data-stage='decision'], [data-stage='failed'], [data-stage='stale']) {
+  border-color: var(--warn);
+}
+.ig .ig-run[data-stage='stopped'] {
+  border-color: var(--ink-3);
+}
+.ig .ig-run + .ig-run {
+  margin-top: 12px;
+}
+.ig .ig-steps {
+  display: flex;
+  padding: 0;
+  list-style: none;
+  gap: 5px;
+  margin: 0;
+}
+.ig .ig-steps li {
+  flex: 1;
+  border-top: 3px solid var(--line);
+  padding-top: 5px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.ig .ig-steps .done {
+  border-color: var(--ready);
+}
+.ig .ig-steps [aria-current] {
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+.ig .ig-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.ig .ig-pair > div {
+  border-inline-start: 2px solid var(--info);
+  padding-inline-start: 10px;
+}
+.ig .ig-pair > div + div {
+  border-color: var(--merged);
+}
+.ig .ig-pair label + label {
+  margin-top: 8px;
+}
+.ig .ig-hold {
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+.ig .ig-hold b {
+  color: var(--warn);
+}
+.ig .ig-modes {
+  display: flex;
+  gap: 3px;
+  background: var(--bg);
+  padding: 4px;
+  border-radius: 9px;
+  flex-wrap: wrap;
+}
+.ig .ig-modes button {
+  flex: auto;
+  padding: 7px 10px;
+  color: var(--ink-2);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.ig .ig-modes [aria-pressed='true'] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent) 18%, var(--panel));
+}
+.ig .ig-modes button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.ig .ig-modes button:enabled:hover {
+  color: var(--ink);
+}
+.ig .ig-content p,
+.ig .ig-content small {
+  margin: 0;
+  color: var(--ink-2);
+}
+.ig .ig-content small {
+  display: block;
+  font-size: 12px;
+}
+.ig .ig-content p[role='alert'],
+.ig .ig-results [data-pass='false'] {
+  color: var(--risk);
+}
+.ig .ig-results [data-pass='true'] {
+  color: var(--ready);
+}
+.ig .ig-results {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.ig .ig-results li {
+  display: grid;
+  grid-template-columns: 100px 1fr 1fr;
+  gap: 8px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.ig .ig-content label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-weight: 500;
+}
+.ig .ig-content label.ig-confirm {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+}
+.ig label.ig-confirm input {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+.ig .ig-content .field {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  font: inherit;
+  font-weight: 400;
+}
+.ig .ig-content textarea.field {
+  resize: vertical;
+  height: auto;
+}
+.ig .ig-content pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 180px;
+  overflow: auto;
+  font-size: 12px;
+}
+.ig .ig-content details[open] > * + * {
+  margin-top: 7px;
+}
+.ig .ig-content code {
+  font-size: 12px;
+}
+@container (max-width:540px) {
+  .ig .ig-pair,
+  .ig .ig-results li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ig .ig-steps {
+    flex-wrap: wrap;
+  }
+}
+.ig .ig-file {
+  font: inherit;
+  cursor: pointer;
+  background: none;
+  border: none;
+  color: var(--info);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  padding: 3px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.ig .ig-run[data-stage='verified'] .ig-line:first-child strong {
+  color: var(--ready);
+}
+.ig .ig-content .ig-pair small {
+  margin-top: 3px;
+}

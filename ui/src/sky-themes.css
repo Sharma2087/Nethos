@@ -1,0 +1,122 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+/* Original CSS backdrops also paint the Settings swatches. Keep the color at
+   the edges so the central reading surface stays quiet in both schemes. */
+:root[data-sky='sunrise'], .sky-swatch[data-scene='sunrise'] {
+  --sky-art: linear-gradient(150deg, #8798bb, #e8a295 32%, #ffcf9f 48%, #ffead1 53%, #bc8692 78%, #605e78);
+  --sky-paper: #fbf2ec;
+  --sky-night: #1e191c;
+  --sky-light-strength: .73;
+  --sky-dark-strength: .33;
+}
+:root[data-sky='daylight'], .sky-swatch[data-scene='daylight'] {
+  --sky-art: linear-gradient(160deg, #599cd0, #a4d8ef 36%, #eaf5f9 54%, #badce6 65%, #6298b3);
+  --sky-paper: #eff5fa;
+  --sky-night: #131c29;
+  --sky-light-strength: .67;
+  --sky-dark-strength: .32;
+}
+:root[data-sky='evening'], .sky-swatch[data-scene='evening'] {
+  --sky-art: linear-gradient(155deg, #121733, #3e467a 35%, #8c6894 55%, #f5a685 65%, #3f395b 82%, #1c2036);
+  --sky-paper: #f1eff8;
+  --sky-night: #151524;
+  --sky-light-strength: .33;
+  --sky-dark-strength: .83;
+}
+:root[data-sky='aurora'], .sky-swatch[data-scene='aurora'] {
+  --sky-art: linear-gradient(136deg, #10172d 7%, #10455e 26%, #128076 37%, #4bd7a0 41%, #115561 47%, #142746 65%, #383967);
+  --sky-paper: #edf4f3;
+  --sky-night: #0b1522;
+  --sky-light-strength: .32;
+  --sky-dark-strength: .78;
+}
+:root[data-sky] .app {
+  --sky-side: 264px;
+  isolation: isolate;
+  background-color: var(--sky-paper);
+}
+:root[data-sky][data-scheme='dark'] .app { background-color: var(--sky-night); }
+:root[data-sky] .app.side-collapsed { --sky-side: 56px; }
+:root.is-electron[data-sky] .app.side-collapsed { --sky-side: 72px; }
+:root[data-sky] .app::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--sky-art) left center / cover no-repeat;
+  /* Keep shadows light enough for dark labels even when the image is cropped. */
+  background-color: #92a2b5;
+  background-blend-mode: lighten;
+  opacity: var(--sky-light-strength);
+  mask-image:
+    linear-gradient(to right, black, black calc(var(--sky-side) * .65), transparent calc(var(--sky-side) + 120px)),
+    linear-gradient(to bottom, black, rgba(0,0,0,.72) 55px, transparent 190px);
+}
+:root[data-sky][data-scheme='dark'] .app::before {
+  opacity: var(--sky-dark-strength);
+  /* Limit bright stars and clouds where a viewport might place text over them. */
+  background-color: #737c8e;
+  background-blend-mode: darken;
+}
+:root[data-sky] .sidebar {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-inline-end: 0;
+  box-shadow: none;
+}
+:root[data-sky] :is(.sidebar-foot, .rail-foot) { border-top: 0; }
+:root[data-sky] :is(.sidebar, .header, .project-tabs, .filters) {
+  --ink-2: #182337;
+  --ink-3: #233048;
+  --sel-bg: rgba(255,255,255,.72);
+  --sel-edge: inset 0 0 0 1px rgba(33,45,67,.13);
+}
+:root[data-sky][data-scheme='dark'] :is(.sidebar, .header, .project-tabs, .filters) {
+  --ink-2: #f1f5fa;
+  --ink-3: #e6ecf5;
+  --sel-bg: rgba(22,30,44,.78);
+  --sel-edge: inset 0 0 0 1px rgba(227,235,255,.24);
+}
+
+.sky-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 7px;
+}
+#sky-label { align-self: start; padding-top: 8px; }
+.sky-choice {
+  position: relative;
+  cursor: pointer;
+  overflow: hidden;
+  min-width: 0;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  border-radius: 9px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: 40px auto;
+}
+.sky-choice input {
+  grid-row: 2;
+  grid-column: 2;
+  align-self: center;
+  margin: 0 9px 0 0;
+  accent-color: var(--accent);
+}
+.sky-choice:has(:checked) { border-color: var(--accent); }
+.sky-choice:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sky-swatch {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  background: var(--sky-art) left 63% / cover no-repeat;
+}
+.sky-swatch[data-scene='off'] { background: linear-gradient(130deg, var(--panel-2) 22%, var(--line)); }
+.sky-swatch[data-scene='auto'] { background: linear-gradient(110deg, #f8c39e, #a3d6f5 36%, #7b82b8 65%, #133f53); }
+.sky-caption { grid-row: 2; grid-column: 1; padding: 6px 5px 6px 9px; font-size: 12px; font-weight: 550; }
+@media (forced-colors: active) {
+  :root[data-sky] .app::before { display: none; }
+  .sky-choice:has(:checked) { border-color: Highlight; }
+}

@@ -1,0 +1,115 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.coord-view-tabs { flex-wrap: wrap; }
+
+.workstreams {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 14px;
+}
+
+.workstreams-heading,
+.workstream-card-head,
+.workstream-branch-head,
+.workstream-branch-meta,
+.workstream-thread-meta,
+.workstream-tmux-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.workstreams-heading,
+.workstream-card-head,
+.workstream-tmux-heading {
+  justify-content: space-between;
+}
+
+.workstreams-heading h2,
+.workstreams-heading p {
+  margin: 0;
+}
+
+.workstreams-heading h2 { font-size: 18px; }
+.workstreams-heading p { font-size: 13px; }
+
+.workstreams-filters {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) auto auto;
+  gap: 8px;
+}
+
+.workstreams-filters :is(input, select) { min-width: 0; }
+
+.workstreams .workstream-card {
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+}
+
+.workstream-card-head {
+  padding: 12px 14px;
+  background: var(--panel-2);
+}
+
+.workstream-card-head > div { min-width: 0; }
+.workstream-card-head h3 { margin: 0 0 3px; font-size: 14px; }
+.workstream-card-head .muted { font-size: 12px; }
+.workstream-card-head .link-title { white-space: normal; }
+.workstream-lane { text-transform: capitalize; }
+.workstream-key { margin-right: 7px; color: var(--ink-2); font-size: 12px; }
+
+.workstream-branch,
+.workstream-unassigned {
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+}
+
+.workstream-branch-name { max-width: 100%; font-size: 13px; }
+.workstream-branch-meta { margin-left: auto; font-size: 12px; }
+.workstream-branch-detail { margin: 3px 0; font-size: 12px; overflow-wrap: anywhere; }
+
+.workstream-thread-list { margin-top: 5px; }
+.workstream-unassigned h4 { margin: 0 0 4px; font-size: 12px; }
+.workstream-thread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.workstream-thread:hover { background: var(--hover); }
+.workstream-thread:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.workstream-thread-label { display: grid; flex: 1 1 130px; min-width: 0; gap: 2px; }
+.workstream-thread-label strong { font-size: 13px; font-weight: 600; }
+.workstream-thread-label .muted { font-size: 11px; }
+.workstream-thread-label > * { overflow-wrap: anywhere; }
+.workstream-thread-meta { gap: 4px 8px; font-size: 12px; }
+
+.workstream-empty { margin: 0; padding: 10px 14px; }
+.workstreams-hint { margin: 0; font-size: 12px; }
+.workstreams-more { justify-self: start; }
+
+.workstreams .workstream-tmux { padding: 12px 14px; margin: 0; font-size: 12px; }
+.workstream-tmux p { margin: 6px 0; }
+.workstream-tmux ul { display: grid; gap: 4px; padding: 0; margin: 6px 0 0; list-style: none; }
+.workstream-tmux li { display: flex; flex-wrap: wrap; gap: 4px 10px; overflow-wrap: anywhere; }
+.workstream-tmux code { font-size: inherit; font-weight: 400; }
+
+@media (max-width: 740px) {
+  .workstreams-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workstreams-filters input { grid-column: 1 / -1; }
+  .workstream-branch-meta { margin-left: 0; }
+}
+
+.stream-point {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:10px 16px;color:var(--muted);border-bottom:1px solid var(--line);}

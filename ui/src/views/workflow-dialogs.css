@@ -1,0 +1,31 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.workflow-dialog {
+  box-sizing: border-box;
+  width: min(535px, calc(100% - 32px));
+  max-height: 88vh;
+  padding: 21px 24px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: var(--ink);
+  background: var(--surface, var(--panel));
+  box-shadow: 0 18px 65px #0004;
+}
+.workflow-dialog::backdrop { background: #10182860; }
+.workflow-dialog h2 { margin: 0 0 15px; font-size: 19px; letter-spacing: -.02em; }
+.workflow-dialog fieldset { padding: 0; border: 0; margin: 0; min-width: 0; }
+.workflow-dialog label:not(.workflow-check) { display: grid; gap: 6px; margin: 0 0 12px; font-weight: 600; }
+.workflow-dialog :is(input, textarea).field { width: 100%; box-sizing: border-box; font-weight: 400; }
+.workflow-dialog textarea.field { resize: vertical; line-height: 1.5; }
+.workflow-dialog p { margin: 10px 0; line-height: 1.45; }
+.workflow-check { display: flex; align-items: center; gap: 6px; margin: 11px 0; }
+.workflow-dialog-actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-top: 16px; }
+.workflow-draft-note { display: flex; align-items: center; gap: 8px; margin-block: 6px; }
+.workflow-draft-note span { flex: 1; overflow-wrap: anywhere; }
+.workflow-run-details > summary { color: var(--ink-2); cursor: pointer; padding: 7px 0; }
+.workflow-run-details[open] > summary { margin-bottom: 8px; }
+.note-conflict { display: grid; gap: 5px; padding: 12px; margin: 12px 0; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.note-conflict small { color: var(--ink-2); }
+.note-conflict p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9rem; overflow: auto; }
+.note-conflict button { justify-self: start; }

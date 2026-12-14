@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Rahul Sharma and Nethos contributors -->
+<!-- SPDX-License-Identifier: MIT -->
+
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Nethos</title>
+    <!-- Match the native window while the application bundle loads. -->
+    <style>
+      html[data-scheme="dark"] { color-scheme: dark; background-color: var(--bg, #101113); }
+      html[data-scheme="light"] { color-scheme: light; background-color: var(--bg, #f6f3ec); }
+    </style>
+    <script>
+      (() => {
+        let theme;
+        try { theme = JSON.parse(localStorage.getItem('nethos-appearance'))?.theme; }
+        catch { /* Fall back to the OS if preferences are unavailable. */ }
+        document.documentElement.dataset.scheme = theme === 'dark' || theme === 'light'
+          ? theme : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      })();
+    </script>
+    <link rel="icon" href="/src/assets/threads.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

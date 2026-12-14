@@ -1,0 +1,3 @@
+{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Monday, Nov 2, 2026, 9:05 AM (UTC-8)</timestamp>\n<user_query>Add a footer to every page.</user_query>"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"Done. The footer is on every page."}]}}
+{"type":"turn_ended"}

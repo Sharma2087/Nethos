@@ -1,0 +1,314 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.tools-hub {
+  container-type: inline-size;
+  padding: 20px 22px 14px;
+  margin-bottom: 24px;
+  border-radius: 16px;
+  border: 1px solid var(--line-strong);
+  background:
+    linear-gradient(124deg, color-mix(in srgb, var(--info) 8%, transparent), transparent 48%), var(--panel);
+  color: var(--ink);
+  box-shadow: var(--card-shadow);
+  overflow-wrap: anywhere;
+}
+.tools-hub p,
+.tools-hub small,
+.th-note,
+.th-account {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  margin: 0;
+}
+.tools-hub small,
+.th-note,
+.th-account {
+  display: block;
+  font-size: 12px;
+}
+.th-line,
+.th-actions,
+.th-status,
+.th-access,
+.th-grants,
+.th-provider,
+.th-confirm,
+.th-grants label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+.th-line {
+  justify-content: space-between;
+  gap: 16px;
+}
+.th-head p {
+  margin-top: 5px;
+}
+.th-actions .field {
+  width: auto;
+  max-width: 220px;
+  min-height: 34px;
+}
+.th-head .btn,
+.th-row .btn {
+  white-space: nowrap;
+}
+.th-setup,
+.th-row {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 16px;
+}
+.th-setup h3 {
+  font-size: 16px;
+}
+.th-setup fieldset,
+.th-grants {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-inline-size: 0;
+}
+.th-form {
+  display: grid;
+  gap: 14px;
+  margin-top: 12px !important;
+}
+.th-options {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.th-options button {
+  background: var(--panel);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  text-align: left;
+  padding: 13px 10px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  cursor: pointer;
+  transition:
+    background 0.14s,
+    border-color 0.14s;
+}
+.th-options button:hover {
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+.th-options button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  box-shadow: inset 0 0 0 0.5px var(--accent);
+}
+.th-options small {
+  margin-top: 3px;
+}
+.th-provider {
+  flex-wrap: nowrap;
+  gap: 12px;
+  align-items: flex-start;
+}
+.th-provider > div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+.th-badge {
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 11%, var(--panel));
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 10px;
+}
+.th-gmail {
+  --tone: var(--hot);
+}
+.th-linear {
+  --tone: var(--merged);
+}
+.th-claude {
+  --tone: var(--warn);
+}
+.th-codex {
+  --tone: var(--live);
+}
+.th-mcp {
+  --tone: var(--info);
+}
+.th-account {
+  color: var(--live);
+}
+.th-account svg {
+  vertical-align: -2px;
+  margin-right: 5px;
+}
+.th-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(268px, 100%), 1fr));
+  gap: 14px;
+}
+.th-inputs:empty {
+  display: none;
+}
+.th-inputs label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 550;
+}
+.th-inputs .field {
+  width: 100%;
+  min-width: 0;
+  font-weight: 400;
+}
+.th-inputs .help {
+  font-weight: 400;
+}
+.th-grants {
+  gap: 10px 18px;
+}
+.th-grants legend {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+  padding: 0;
+}
+.th-grants label,
+.th-confirm {
+  font-size: 13px;
+  gap: 7px;
+  cursor: pointer;
+}
+.th-grants label:has(:disabled) {
+  color: var(--ink-3);
+  cursor: default;
+}
+.th-grants input,
+.th-confirm input {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+}
+.th-grants p {
+  flex-basis: 100%;
+  font-size: 12px;
+}
+.th-access {
+  margin: 10px 0 0 46px;
+  gap: 6px;
+}
+.th-access span {
+  font-size: 12px;
+  padding: 3px 8px;
+  color: var(--info);
+  background: color-mix(in srgb, var(--info) 9%, var(--panel));
+  border-radius: 6px;
+}
+.th-access small {
+  margin-left: 4px;
+}
+.th-status,
+.tools-hub .th-foot {
+  margin-top: 14px;
+}
+.tools-hub .th-foot {
+  font-size: 12px;
+  color: var(--ink-3);
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.th-row .th-result {
+  background: var(--bg);
+  border-radius: 10px;
+  padding: 14px 16px;
+  font-size: 13px;
+  line-height: 1.5;
+  margin-top: 14px;
+}
+.th-result > * + * {
+  margin-top: 10px;
+}
+.th-result pre {
+  white-space: pre-wrap;
+  max-height: 10em;
+  overflow: auto;
+}
+.th-result summary {
+  cursor: pointer;
+}
+.tools-hub .th-error,
+.tools-hub .th-remove {
+  color: var(--hot);
+}
+@container (max-width:895px) {
+  .th-options button {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+@container (max-width:600px) {
+  .th-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .th-options button {
+    flex-direction: row;
+    align-items: center;
+  }
+  .th-head .th-actions,
+  .th-actions .field {
+    width: 100%;
+    max-width: 100%;
+  }
+  .th-access {
+    margin-left: 0;
+  }
+}
+@container (max-width:345px) {
+  .th-options {
+    grid-template-columns: 1fr;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .th-options button {
+    transition: none;
+  }
+}
+.th-import {
+  position: relative;
+  display: inline-flex;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  padding: 6px 11px;
+  font-size: 13px;
+  font-weight: 550;
+  overflow: hidden;
+}
+.th-import input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+}
+.th-import:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.th-import:hover {
+  background: var(--hover);
+}

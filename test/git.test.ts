@@ -1,0 +1,74 @@
+// Copyright (c) 2026 Rahul Sharma and Nethos contributors
+// SPDX-License-Identifier: MIT
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { aheadBehind } from '../src/core/git';
+
+test('aheadBehind: work that reached base as rebased or cherry-picked copies has nothing left to merge', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'nethos-git-'));
+  const g = (...args: string[]) =>
+    execFileSync('git', ['-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8' }).trim();
+  const commit = (file: string, text: string, msg: string, date?: string) => {
+    writeFileSync(path.join(dir, file), text);
+    g('add', file);
+    g('commit', '-q', '-m', msg, ...(date ? ['--date', date] : []));
+  };
+  const ahead = async () => (await aheadBehind(dir, g('rev-parse', 'base'), g('rev-parse', 'feat')))?.ahead;
+  try {
+    g('init', '-q', '-b', 'base');
+    commit('a.txt', 'a\n', 'start');
+    g('checkout', '-q', '-b', 'feat');
+    commit('b.txt', 'b\n', 'add b');
+    commit('c.txt', 'c\n', 'add c');
+    g('checkout', '-q', 'base');
+    commit('x.txt', 'x\n', 'other work');
+    assert.equal(await ahead(), 2);
+
+    // One copy has the same patch; the other was reworked while keeping its author and time, as a rebase does.
+    g('cherry-pick', 'feat~1');
+    g('cherry-pick', 'feat');
+    writeFileSync(path.join(dir, 'c.txt'), 'c, reworked\n');
+    g('commit', '-q', '-a', '--amend', '--no-edit');
+    assert.equal(await ahead(), 0);
+
+    // A new commit is still to merge, even when base has an older one with the same subject.
+    g('checkout', '-q', 'feat');
+    commit('d.txt', 'd\n', 'add d');
+    g('checkout', '-q', 'base');
+    commit('e.txt', 'e\n', 'add d', '2020-01-01T00:00:00');
+    assert.equal(await ahead(), 1);
+
+    // A branch that is only a merge keeps it: its conflict resolution may be what base lacks.
+    g('checkout', '-q', '-b', 'side', 'base~1');
+    commit('s.txt', 's\n', 'side work');
+    g('checkout', '-q', 'base');
+    g('merge', '-q', '--no-edit', 'side');
+    g('checkout', '-q', '-B', 'feat', 'base~1');
+    g('merge', '-q', '--no-edit', 'side');
+    assert.equal(await ahead(), 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a write-ahead database whose app has quit is still read', async () => {
+  const { sqliteJson } = await import('../src/core/util');
+  const { execFileSync, spawnSync } = await import('node:child_process');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'nethos-wal-'));
+  const db = path.join(dir, 'state.sqlite');
+  execFileSync('sqlite3', [db, 'pragma journal_mode=wal; create table t(x); insert into t values (7); pragma wal_checkpoint(truncate);']);
+  // What an app leaves when it quits cleanly: the database alone, still marked write-ahead.
+  rmSync(`${db}-wal`, { force: true });
+  rmSync(`${db}-shm`, { force: true });
+  const plain = spawnSync('sqlite3', ['-readonly', `file:${db}?mode=ro`, 'select x from t'], { encoding: 'utf8' });
+  assert.match(plain.stderr, /unable to open database file/, 'a plain read-only open fails here, which is the case being handled');
+  assert.deepEqual(await sqliteJson<{ x: number }>(db, 'select x from t'), [{ x: 7 }]);
+});

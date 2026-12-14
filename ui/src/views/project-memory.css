@@ -1,0 +1,49 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+dialog.project-memory {
+  margin: 0;
+  padding: 0;
+  right: auto;
+  bottom: auto;
+  width: min(800px,94vw);
+  color: var(--ink);
+  overflow: hidden;
+}
+.project-memory:not([open]) { display: none; }
+.project-memory::backdrop { background: rgba(8, 10, 16, .38); }
+.project-memory .modal-head h3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.project-memory .modal-head h3 span { font-weight: 450; }
+.project-memory .modal-body { min-height: 0; padding: 0 20px 18px; }
+.memory-nav, .memory-actions, .memory-review li, .memory-fact strong, .memory-issue {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.memory-nav { justify-content: space-between; flex-wrap: wrap; padding: 16px 20px; }
+.memory-nav .seg button:disabled { opacity: .75; }
+.memory-review p { margin: 0; overflow-wrap: anywhere; }
+.memory-review ul { list-style: none; padding: 0; margin: 0; }
+.memory-review li {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  padding: 14px 16px;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.memory-review p + ul li, .memory-review li + li, .memory-issue + ul li { margin-top: 12px; }
+.memory-fact { flex: 1 1 290px; min-width: 0; }
+.memory-fact strong { margin-bottom: 4px; overflow-wrap: anywhere; }
+.memory-fact svg { color: var(--accent); flex-shrink: 0; }
+.memory-fact p { color: var(--ink-2); }
+.memory-checkin { background: var(--accent-soft); color: var(--accent); border-radius: 6px; padding: 4px 9px; font-size: 12px; font-weight: 550; }
+.memory-comparison { flex-basis: 100%; border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.memory-comparison blockquote { border-inline-start: 2px solid var(--line); margin: 4px 0 0; padding-inline-start: 10px; }
+.memory-comparison label, .memory-editor { display: grid; gap: 8px; }
+.project-memory textarea.field { width: 100%; font: inherit; line-height: 1.55; resize: vertical; }
+.memory-editor textarea { height: clamp(160px, 37vh, 460px); }
+.memory-issue { justify-content: space-between; flex-wrap: wrap; color: var(--ink); border-inline-start: 3px solid var(--accent); padding: 6px 10px; margin-bottom: 12px; overflow-wrap: anywhere; }
+.project-memory .modal-foot { align-items: center; flex-wrap: wrap; }
+.project-memory .modal-foot > :first-child { margin-right: auto; overflow-wrap: anywhere; }
+.project-memory .modal-foot [role="status"] { flex: 1 1 230px; }

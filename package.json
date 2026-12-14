@@ -1,0 +1,55 @@
+{
+  "name": "nethos",
+  "productName": "Nethos",
+  "version": "0.1.0",
+  "description": "One dashboard for the work Claude, Codex and Cursor are doing across your git branches and worktrees.",
+  "author": "Rahul Sharma",
+  "copyright": "Copyright (c) 2026 Rahul Sharma and Nethos contributors",
+  "private": true,
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build:node": "node scripts/build.mjs",
+    "build:ui": "vite build && node scripts/check-guides.mjs",
+    "build": "npm run build:node && npm run build:ui",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "serve": "npm run build && node dist/server.cjs",
+    "dev": "node scripts/dev.mjs",
+    "app": "npm run build && electron .",
+    "demo": "npm run build && node scripts/demo.mjs",
+    "package": "npm run build && node scripts/package.mjs",
+    "package:away": "node scripts/package-away.mjs",
+    "scan": "npm run build:node && node dist/server.cjs --scan",
+    "test": "node scripts/test.mjs",
+    "check": "npm run typecheck && npm test && npm run build",
+    "package:source": "node scripts/package-source.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.3.0",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@xmldom/xmldom": "0.9.12",
+    "html-to-image": "1.11.13",
+    "mermaid": "^12.4.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "vega": "^6.4.0",
+    "vega-interpreter": "^2.3.2",
+    "vega-lite": "^6.4.3"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "@types/node": "^20.17.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.7.0",
+    "electron": "^45.2.1",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.1"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

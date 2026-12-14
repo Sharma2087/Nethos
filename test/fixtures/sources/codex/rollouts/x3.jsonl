@@ -1,0 +1,4 @@
+{"timestamp":"@ISO-5600@","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"@ISO-5599@","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Pick a database for the job queue."}]}}
+{"timestamp":"@ISO-5500@","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<send_user_message_question_reply>[{\"question\":\"Which database should the queue use?\",\"answer\":\"Postgres\"}]</send_user_message_question_reply>"}]}}
+{"timestamp":"@ISO-5400@","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Done. The queue now uses Postgres and the migration is written."}}

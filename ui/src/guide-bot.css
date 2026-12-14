@@ -1,0 +1,136 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.guide-orb {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 32px;
+  aspect-ratio: 1;
+  isolation: isolate;
+  vertical-align: middle;
+  pointer-events: none;
+}
+.guide-orb::after {
+  content: '';
+  position: absolute;
+  inset: 87% 16% 2%;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, #18243e70, transparent 72%);
+}
+.orb-seeds { display: none; }
+.orb-surface {
+  position: absolute;
+  inset: 4% 3% 7%;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 49% 51% 47% 48% / 55% 55% 45% 45%;
+  background: #8492ce;
+  box-shadow: 0 1px 2px #121e384d;
+  transform-origin: center 88%;
+}
+/* A single turning band catches the light above and below the fixed glass visor. */
+.orb-surface::before {
+  content: '';
+  position: absolute;
+  inset: -25%;
+  background: conic-gradient(from -44deg, #ef977b, #f1b299 9%, #969eea 26%,
+    #748af8 42%, #5ad6cc 60%, #249e90 73%, #b694b9 89%, #ef977b);
+}
+.orb-surface::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(ellipse at 32% 14%, #fffb, transparent 24%),
+    radial-gradient(ellipse at 43% 36%, transparent 48%, #1b28474d 94%);
+  box-shadow: inset 0 1px 1px #fff8, inset 0 -2px 2px #1724454d;
+}
+.orb-visor {
+  position: absolute;
+  z-index: 1;
+  inset: 28% 10% 25%;
+  border-radius: 48% 48% 43% 43% / 54% 54% 46% 46%;
+  background: linear-gradient(155deg, #526077, #1c293e 43%, #162637 75%, #30495b);
+  box-shadow: inset 0 1px 1px #12213470, 0 1px 0 #e4fbffa3;
+}
+.orb-gaze {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20%;
+}
+.orb-gaze i {
+  width: 14%;
+  height: 49%;
+  border-radius: 60%;
+  background: #eafffb;
+}
+.orb-working { width: 30px; }
+.orb-working .orb-surface { inset: 2% 11% 25%; }
+.orb-working .orb-gaze { transform: translateY(5%); }
+.orb-laptop {
+  position: absolute;
+  z-index: 2;
+  inset: 63% 14% 5%;
+  transform: rotate(-3deg);
+}
+.orb-laptop::before {
+  content: '';
+  position: absolute;
+  inset: 0 3% 8%;
+  border: 1px solid #70819a;
+  border-radius: 2px;
+  background: linear-gradient(155deg, #5a6b82, #2f3c51 72%);
+  transform: perspective(32px) rotateX(-13deg);
+}
+.orb-laptop::after {
+  content: '';
+  position: absolute;
+  inset: auto -6% 0;
+  height: 18%;
+  min-height: 1px;
+  border-radius: 1px 1px 4px 4px;
+  background: linear-gradient(#c7d6e5, #889bb2);
+}
+.orb-laptop i {
+  position: absolute;
+  inset: 35% 41% 43%;
+  border-radius: 3px;
+  background: #bccfe3;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .orb-surface { animation: orb-float 3.2s ease-in-out infinite; }
+  .orb-surface::before { animation: orb-colors 12s linear infinite; }
+  .orb-gaze { animation: orb-look 6.8s ease-in-out infinite; }
+  .orb-gaze i { animation: orb-blink 4.7s linear infinite; }
+  .orb-working .orb-surface { animation: orb-nod 2.8s ease-in-out infinite; }
+  .orb-working .orb-surface::before { animation-duration: 6s; }
+  .orb-working .orb-gaze { animation-name: orb-read; animation-duration: 3.2s; }
+  @keyframes orb-colors { to { transform: rotate(1turn); } }
+  @keyframes orb-float {
+    0%, 100% { transform: translateY(0) rotate(-2deg); }
+    50% { transform: translateY(-6%) rotate(3deg); }
+  }
+  @keyframes orb-look {
+    0%, 13%, 53%, 100% { transform: none; }
+    22%, 37% { transform: translate(8%, -7%); }
+    67%, 82% { transform: translate(-7%, 3%); }
+  }
+  @keyframes orb-blink {
+    0%, 63%, 68%, 100% { transform: scaleY(1); }
+    65.5% { transform: scaleY(.12); }
+  }
+  @keyframes orb-nod {
+    0%, 45%, 100% { transform: translateY(-2%) rotate(-2deg); }
+    66%, 82% { transform: translateY(3%) rotate(2deg); }
+  }
+  @keyframes orb-read {
+    0%, 100% { transform: translate(-5%, 6%); }
+    42%, 62% { transform: translate(7%, 8%); }
+    77% { transform: translate(3%, -4%); }
+  }
+}

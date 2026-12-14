@@ -1,0 +1,584 @@
+// Copyright (c) 2026 Rahul Sharma and Nethos contributors
+// SPDX-License-Identifier: MIT
+
+import { productEnv } from '../product-env';
+import { countUnknown } from './unknown-records';
+import type { ThreadMessage } from '../coord/types';
+import { promises as fsp, existsSync } from 'node:fs';
+import path from 'node:path';
+import { claudeThreadContext } from './threadContext';
+import type { Session, SessionKind, Turn, TurnQuestion } from '../types';
+import type { ScanReport, SessionSource, SourceContext } from './types';
+import { HOME, clip, clipEnds, clipText, parseJsonLines, pidAlive, readHeadTail, run } from '../util';
+import { claudeBinary } from '../agent/cli';
+import { allTrails, updateTrails } from './claudeTrail';
+
+/** Tests point this at a folder of hand-written fixtures; everything below hangs off it. */
+const OVERRIDE = productEnv('CLAUDE_HOME');
+const ROOT = OVERRIDE || path.join(HOME, '.claude');
+const PROJECTS = path.join(ROOT, 'projects');
+const LIVE = path.join(ROOT, 'sessions');
+
+/**
+ * The Claude desktop app keeps a small record per thread it started: the model and effort the
+ * thread is set to, and how many turns it has finished. Keyed by the CLI session id.
+ */
+const DESKTOP = OVERRIDE ? path.join(OVERRIDE, 'desktop-sessions') : path.join(HOME, 'Library', 'Application Support', 'Claude', 'claude-code-sessions');
+interface DesktopRecord {
+  model?: string;
+  effort?: string;
+  turns?: number;
+}
+const desktopFiles = new Map<string, { mtimeMs: number; id?: string; rec: DesktopRecord }>();
+
+async function desktopRecords(): Promise<Map<string, DesktopRecord>> {
+  const out = new Map<string, DesktopRecord>();
+  const files: string[] = [];
+  try {
+    for (const acct of await fsp.readdir(DESKTOP)) {
+      for (const org of await fsp.readdir(path.join(DESKTOP, acct)).catch(() => [] as string[])) {
+        for (const n of await fsp.readdir(path.join(DESKTOP, acct, org)).catch(() => [] as string[])) {
+          if (n.startsWith('local_') && n.endsWith('.json')) files.push(path.join(DESKTOP, acct, org, n));
+        }
+      }
+    }
+  } catch {
+    return out;
+  }
+  await Promise.all(
+    files.map(async (f) => {
+      try {
+        const st = await fsp.stat(f);
+        let hit = desktopFiles.get(f);
+        if (!hit || hit.mtimeMs !== st.mtimeMs) {
+          // Only these four fields are kept; the rest of the file never leaves this function.
+          const d = JSON.parse(await fsp.readFile(f, 'utf8')) as { cliSessionId?: unknown; model?: unknown; effort?: unknown; completedTurns?: unknown };
+          hit = {
+            mtimeMs: st.mtimeMs,
+            id: typeof d.cliSessionId === 'string' ? d.cliSessionId : undefined,
+            rec: {
+              model: typeof d.model === 'string' && /^[\w.:[\]-]{1,80}$/.test(d.model) ? d.model : undefined,
+              effort: typeof d.effort === 'string' && /^[a-z]{2,12}$/.test(d.effort) ? d.effort : undefined,
+              turns: typeof d.completedTurns === 'number' && d.completedTurns >= 0 ? d.completedTurns : undefined,
+            },
+          };
+          desktopFiles.set(f, hit);
+        }
+        if (hit.id) out.set(hit.id, hit.rec);
+      } catch {
+        /* unreadable or mid-write: next scan */
+      }
+    }),
+  );
+  return out;
+}
+
+/** Parsed transcripts keyed by path; reused while size and mtime are unchanged. */
+const cache = new Map<string, { size: number; mtimeMs: number; session: Session }>();
+
+interface LiveEntry {
+  pid: number;
+  sessionId: string;
+  cwd?: string;
+  name?: string;
+  /** busy, idle, or waiting (on you: see waitingFor). */
+  status?: string;
+  waitingFor?: string;
+  entrypoint?: string;
+}
+
+/** Whether the folder of live-session files could be listed on the last scan. */
+let liveReadable = true;
+let lastReport: ScanReport | undefined;
+
+async function readLive(): Promise<Map<string, LiveEntry & { alive: boolean }>> {
+  const out = new Map<string, LiveEntry & { alive: boolean }>();
+  let names: string[] = [];
+  try {
+    names = await fsp.readdir(LIVE);
+    liveReadable = true;
+  } catch {
+    liveReadable = false;
+    return out;
+  }
+  for (const n of names) {
+    if (!n.endsWith('.json')) continue;
+    try {
+      const e = JSON.parse(await fsp.readFile(path.join(LIVE, n), 'utf8')) as LiveEntry;
+      if (!e.sessionId) continue;
+      const alive = pidAlive(e.pid);
+      const prev = out.get(e.sessionId);
+      if (!prev || (alive && !prev.alive)) out.set(e.sessionId, { ...e, alive });
+    } catch {
+      liveReadable = false; // A partially written file cannot establish that its thread went idle.
+    }
+  }
+  return out;
+}
+
+type Live = Map<string, LiveEntry & { alive: boolean }>;
+
+/** One row of `claude agents --json`, as seen on 2026-11-15 (Claude Code 2.1.325): pid, cwd, kind, startedAt, sessionId, name, status. */
+interface ListedAgent {
+  sessionId: string;
+  status: string;
+  pid?: number;
+  name?: string;
+  cwd?: string;
+}
+
+/**
+ * Take in Claude Code's own list of running sessions. Where it and the session files disagree about
+ * a session it lists, its word wins: it is the surface Anthropic documents, the files are internal.
+ * A session the files call alive that the list leaves out is counted as a difference and left as
+ * the files have it, because it is not known that the list covers every kind of session.
+ */
+export function applyListed(live: Live, rows: unknown): { checked: number; differed: number } {
+  const list = (Array.isArray(rows) ? rows : []).filter((r): r is ListedAgent => !!r && typeof r.sessionId === 'string' && ['idle', 'busy', 'waiting'].includes(r.status));
+  let differed = 0;
+  const seen = new Set<string>();
+  for (const r of list) {
+    seen.add(r.sessionId);
+    const e = live.get(r.sessionId);
+    if (e?.alive && e.status === r.status) continue;
+    differed++;
+    live.set(r.sessionId, { ...e, pid: e?.pid ?? r.pid ?? 0, sessionId: r.sessionId, cwd: e?.cwd ?? r.cwd, name: e?.name ?? r.name, status: r.status, waitingFor: r.status === 'waiting' ? e?.waitingFor : undefined, alive: true });
+  }
+  for (const [id, e] of live) if (e.alive && !seen.has(id)) differed++;
+  return { checked: list.length, differed };
+}
+
+let listedAt = 0;
+let listedRows: unknown;
+
+/** `claude agents --json`, at most every 30 seconds, in a bare environment. Nothing it prints but the JSON is kept. */
+async function listedAgents(): Promise<unknown> {
+  if (Date.now() - listedAt < 30_000) return listedRows;
+  listedAt = Date.now();
+  listedRows = undefined;
+  const bin = claudeBinary();
+  if (!bin) return undefined;
+  const res = await run(bin, ['agents', '--json'], { cwd: HOME, timeoutMs: 10_000, env: { HOME, USER: process.env.USER ?? '', PATH: `${path.dirname(bin)}:/usr/bin:/bin:/usr/sbin:/sbin` } });
+  try {
+    listedRows = res.code === 0 ? JSON.parse(res.stdout) : undefined;
+  } catch {
+    listedRows = undefined;
+  }
+  return listedRows;
+}
+
+/** Claude's own words for what it is holding for, as a phrase: "a permission prompt". */
+function waitingPhrase(w?: string): string {
+  const known: Record<string, string> = {
+    'input needed': 'your input',
+    'dialog open': 'a dialog',
+    'sandbox request': 'a sandbox request',
+    'worker request': 'a worker request',
+    'goal proposal': 'you to accept a goal',
+  };
+  if (!w) return 'your input';
+  return known[w] ?? (/^(a|an|the|your)\b/.test(w) ? w : `a ${w}`);
+}
+
+/** Strip harness wrappers so the prompt reads like what the person typed. */
+export function cleanPrompt(text: string): string {
+  return text
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
+    .replace(/<(command-[a-z-]+|local-command-[a-z-]+|ide_[a-z_]+|pasted_content[^>]*)>[\s\S]*?<\/\1[^>]*>/g, '')
+    // A message another session sent in is not something you typed.
+    .replace(/(?:Another (?:Claude )?session sent a message:\s*)?<cross-session-message\b[^>]*>[\s\S]*?(?:<\/cross-session-message>|$)/g, '')
+    .replace(/<\/?[a-z][a-z0-9_-]*(?:\s[^<>]*)?>/g, '')
+    .trim();
+}
+
+function userText(rec: Record<string, unknown>): string | undefined {
+  const msg = rec.message as { content?: unknown } | undefined;
+  if (!msg) return;
+  const c = msg.content;
+  let text = '';
+  if (typeof c === 'string') text = c;
+  else if (Array.isArray(c)) {
+    // Tool results also arrive as user records; only keep typed text.
+    if (c.some((b) => (b as { type?: string }).type === 'tool_result')) return;
+    text = c
+      .filter((b) => (b as { type?: string }).type === 'text')
+      .map((b) => (b as { text?: string }).text ?? '')
+      .join('\n');
+  }
+  const cleaned = cleanPrompt(text);
+  return cleaned || undefined;
+}
+
+function assistantText(rec: Record<string, unknown>): string | undefined {
+  const c = (rec.message as { content?: unknown } | undefined)?.content;
+  if (!Array.isArray(c)) return;
+  const t = c
+    .filter((b) => (b as { type?: string }).type === 'text')
+    .map((b) => (b as { text?: string }).text ?? '')
+    .join('\n')
+    .trim();
+  return t || undefined;
+}
+
+async function parseTranscript(file: string, size: number, mtimeMs: number): Promise<Session | undefined> {
+  const { head, tail } = await readHeadTail(file, 96 * 1024, 768 * 1024);
+  const headRecs = parseJsonLines(head);
+  const tailRecs = tail ? parseJsonLines(tail) : [];
+  const all = [...headRecs, ...tailRecs];
+
+  // A side chat (Claude desktop) is its own file that starts with a copy of its parent's records,
+  // parent's session id included: the file name is its id, and its own records carry that id.
+  const fileId = path.basename(file, '.jsonl');
+  let ownFirst: number | undefined;
+  let sideMark = false;
+  let sessionId = '';
+  let cwd = '';
+  let branch: string | undefined;
+  let entrypoint: string | undefined;
+  let createdAt: number | undefined;
+  let title: string | undefined;
+  let agentName: string | undefined;
+  let summary: string | undefined;
+  let lastPromptRec: string | undefined;
+  let firstPrompt: string | undefined;
+  let lastUser: string | undefined;
+  let model: string | undefined;
+  let version: string | undefined;
+  let lastTs = 0;
+
+  for (const r of all) {
+    if (typeof r.sessionId === 'string' && !sessionId) sessionId = r.sessionId;
+    // The Claude Code version that wrote the record: the newest one is what the format belongs to.
+    if (typeof r.version === 'string' && /^[\w.+-]{1,40}$/.test(r.version)) version = r.version;
+    if (r.sessionId === fileId && r.type === 'custom-title' && r.customTitle === 'Side chat') sideMark = true;
+    if (typeof r.timestamp === 'string') {
+      const t = Date.parse(r.timestamp);
+      if (!Number.isNaN(t)) {
+        if (createdAt === undefined || t < createdAt) createdAt = t;
+        if (t > lastTs) lastTs = t;
+        if (r.sessionId === fileId && (ownFirst === undefined || t < ownFirst)) ownFirst = t;
+      }
+    }
+    if (r.isSidechain === true) continue;
+    if (typeof r.cwd === 'string') cwd = r.cwd;
+    if (typeof r.gitBranch === 'string' && r.gitBranch && r.gitBranch !== 'HEAD') branch = r.gitBranch;
+    // How the thread started decides its kind: a reply sent with `claude -p --resume` must not make it scripted.
+    if (typeof r.entrypoint === 'string' && !entrypoint) entrypoint = r.entrypoint;
+    switch (r.type) {
+      case 'custom-title':
+        if (typeof r.customTitle === 'string') title = r.customTitle;
+        break;
+      case 'agent-name':
+        if (typeof r.agentName === 'string') agentName = r.agentName;
+        break;
+      case 'summary':
+        if (typeof r.summary === 'string') summary = r.summary;
+        break;
+      case 'last-prompt':
+        if (typeof r.lastPrompt === 'string') lastPromptRec = r.lastPrompt;
+        break;
+      case 'user': {
+        const t = userText(r);
+        if (t) {
+          if (!firstPrompt) firstPrompt = t;
+          lastUser = t;
+        }
+        break;
+      }
+      case 'assistant': {
+        const m = (r.message as { model?: string } | undefined)?.model;
+        if (m && m !== '<synthetic>') model = m;
+        break;
+      }
+    }
+  }
+  if (!cwd) return;
+  const forkOf = sessionId && sessionId !== fileId && UUID.test(fileId) ? sessionId : undefined;
+  if (!sessionId || forkOf) sessionId = fileId;
+  const sideChat = !!forkOf && (sideMark || title === 'Side chat' || /^btw:/i.test(title ?? ''));
+
+  const kind: SessionKind = sideChat ? 'side' : entrypoint && /sdk|print/.test(entrypoint) ? 'automation' : 'main';
+  return {
+    id: `claude:${sessionId}`,
+    readerUnknown: countUnknown('claude', all),
+    tool: 'claude',
+    nativeId: sessionId,
+    kind,
+    ...(forkOf ? { parentId: `claude:${forkOf}` } : {}),
+    title: clip(title || agentName || summary || firstPrompt || 'Untitled session', 140)!,
+    cwd,
+    reportedBranch: branch,
+    // A fork's copied records are its parent's; it began with its own first record.
+    createdAt: forkOf ? (ownFirst ?? lastTs) || createdAt : createdAt,
+    updatedAt: Math.max(lastTs, 0) || mtimeMs,
+    firstPrompt: clip(firstPrompt, 400),
+    lastPrompt: clip(lastPromptRec || lastUser, 400),
+    model,
+    transcriptPath: file,
+    meta: { entrypoint, bytes: size, ...(version ? { version } : {}), ...(forkOf ? { forkOf } : {}) },
+  };
+}
+
+/**
+ * One conversation can have a transcript in two project folders: Claude Code starts writing it
+ * under the new folder when the thread moves to another checkout. Keep the newest, with the
+ * branches from both.
+ */
+function dedupe(sessions: Session[]): Session[] {
+  const by = new Map<string, Session>();
+  for (const s of sessions) {
+    const o = by.get(s.id);
+    if (!o) {
+      by.set(s.id, s);
+      continue;
+    }
+    const [older, newer] = o.updatedAt <= s.updatedAt ? [o, s] : [s, o];
+    const seq = [...new Set([...(older.branches ?? []), ...(newer.branches ?? [])])];
+    by.set(s.id, {
+      ...newer,
+      live: newer.live || older.live,
+      busy: newer.busy || older.busy,
+      waiting: newer.waiting ?? older.waiting,
+      createdAt: older.createdAt !== undefined && newer.createdAt !== undefined ? Math.min(older.createdAt, newer.createdAt) : (newer.createdAt ?? older.createdAt),
+      ...(seq.length > 1 ? { branches: seq, branchFrom: { ...older.branchFrom, ...newer.branchFrom } } : {}),
+    });
+  }
+  return [...by.values()];
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function readMessages(session: Session): Promise<ThreadMessage[]> {
+  if (!session.transcriptPath) return [];
+  const { tail } = await readHeadTail(session.transcriptPath, 0, 1024 * 1024);
+  const messages: ThreadMessage[] = [];
+  for (const r of parseJsonLines(tail)) {
+    if (r.isSidechain === true) continue;
+    if (r.type === 'user') {
+      const t = userText(r);
+      if (t) messages.push({ who: 'you', text: t });
+    } else if (r.type === 'assistant') {
+      const t = assistantText(r);
+      if (t) messages.push({ who: 'thread', text: t });
+    }
+  }
+  return messages;
+}
+
+export const claudeSource: SessionSource = {
+  id: 'claude',
+  label: 'Claude',
+  color: '#d97757',
+
+  async detect() {
+    return existsSync(PROJECTS)
+      ? { ok: true, detail: '~/.claude/projects' }
+      : { ok: false, detail: 'No ~/.claude/projects folder' };
+  },
+
+  async collect(ctx: SourceContext) {
+    const live = await readLive();
+    // The optional second signal: Claude Code's own list of what is running.
+    const listed = ctx.settings.sources.claudeAgents ? await listedAgents().catch(() => undefined) : undefined;
+    const second = listed !== undefined ? applyListed(live, listed) : undefined;
+    let dirs: string[] = [];
+    try {
+      dirs = await fsp.readdir(PROJECTS);
+    } catch {
+      lastReport = undefined;
+      return [];
+    }
+    const files: { file: string; size: number; mtimeMs: number }[] = [];
+    for (const d of dirs) {
+      const dir = path.join(PROJECTS, d);
+      let names: string[];
+      try {
+        names = await fsp.readdir(dir);
+      } catch {
+        continue;
+      }
+      for (const n of names) {
+        if (!n.endsWith('.jsonl')) continue;
+        const file = path.join(dir, n);
+        try {
+          const st = await fsp.stat(file);
+          const isLive = live.get(n.slice(0, -6))?.alive;
+          if (st.mtimeMs < ctx.since && !isLive) continue;
+          files.push({ file, size: st.size, mtimeMs: st.mtimeMs });
+        } catch {
+          /* vanished */
+        }
+      }
+    }
+
+    // The branches each thread has made: read incrementally, kept between launches.
+    await updateTrails(files).catch(() => undefined);
+    const trails = allTrails();
+    const desktop = await desktopRecords();
+
+    const sessions: Session[] = [];
+    await Promise.all(
+      files.map(async ({ file, size, mtimeMs }) => {
+        const hit = cache.get(file);
+        let s = hit && hit.size === size && hit.mtimeMs === mtimeMs ? hit.session : undefined;
+        if (!s) {
+          try {
+            s = await parseTranscript(file, size, mtimeMs);
+          } catch {
+            s = undefined;
+          }
+          if (s) cache.set(file, { size, mtimeMs, session: s });
+        }
+        if (!s) return;
+        const l = live.get(s.nativeId);
+        const t = trails.get(file);
+        const dr = desktop.get(s.nativeId);
+        // The side-chat mark can sit past what parseTranscript reads; the full read finds it.
+        const side = s.meta?.forkOf && t?.sideChat && s.kind === 'main' ? { kind: 'side' as const } : {};
+        sessions.push({
+          ...s,
+          ...side,
+          ...(t && t.seq.length > 1 ? { branches: t.seq, branchFrom: t.from } : {}),
+          // The desktop app's own record is what the thread is set to now; the transcript says what it last ran on.
+          ...(dr?.model ? { model: dr.model } : {}),
+          ...(dr ? { meta: { ...s.meta, desktopRecord: true, ...(dr.model && dr.model !== s.model ? { observedModel: s.model ?? '' } : {}) } } : {}),
+          ...(dr?.effort ? { effort: dr.effort } : {}),
+          ...((dr?.turns ?? t?.turns) ? { stats: { ...s.stats, turns: dr?.turns ?? t?.turns } } : {}),
+          live: !!l?.alive,
+          busy: !!l?.alive && l.status === 'busy',
+          waiting: l?.alive && l.status === 'waiting' ? waitingPhrase(l.waitingFor) : undefined,
+          title: l?.alive && l.name ? clip(l.name, 140)! : s.title,
+        });
+      }),
+    );
+    const degraded: string[] = [];
+    if (!liveReadable) degraded.push('live state');
+    if (sessions.length >= 5 && !sessions.some((s) => s.reportedBranch)) degraded.push('branch');
+    const newest = sessions.reduce<Session | undefined>((a, s) => (s.meta?.version && (!a || s.updatedAt > a.updatedAt) ? s : a), undefined);
+    if (ctx.settings.sources.claudeAgents && !second) degraded.push('Claude Code’s own session list');
+    lastReport = { found: files.length, parsed: sessions.length, degraded, seenVersion: newest?.meta?.version as string | undefined, ...(second ? { second } : {}) };
+    return dedupe(sessions);
+  },
+
+  report: () => lastReport,
+
+  context: (session) => claudeThreadContext(session),
+
+  async turn(session) {
+    if (!session.transcriptPath) return;
+    const { head, tail } = await readHeadTail(session.transcriptPath, 0, 512 * 1024);
+    return claudeTurn(parseJsonLines(tail || head));
+  },
+
+  messages: readMessages,
+  async excerpt(session, maxChars) {
+    const messages = await readMessages(session);
+    return takeLast(messages.map(message => `${message.who === 'you' ? 'USER' : 'CLAUDE'}: ${clip(message.text, 600)}`), maxChars);
+  },
+};
+
+/** The Claude desktop app's end-of-turn tool: its `ask` is the one decision the agent left you. */
+const WRAP_UP = 'mcp__ccd_turn__wrap_up';
+
+/** User-role records the harness writes (finished background commands, messages from other sessions). */
+const NOTICE = /^\s*<(task-notification|bash-notification|cross-session|local-command-stdout|command-stdout)/;
+
+type Block = { type?: string; id?: string; name?: string; text?: string; tool_use_id?: string; input?: Record<string, unknown> };
+
+function wrapUpQuestion(input: Record<string, unknown> | undefined): TurnQuestion | undefined {
+  const ask = typeof input?.ask === 'string' ? input.ask.trim() : '';
+  if (!ask) return;
+  const actions = Array.isArray(input?.actions) ? (input.actions as { label?: string; action?: string }[]) : [];
+  return { text: ask, options: actions.map((a) => a.label || a.action || '').filter(Boolean) };
+}
+
+function askedQuestion(input: Record<string, unknown> | undefined): TurnQuestion | undefined {
+  const qs = Array.isArray(input?.questions) ? (input.questions as { question?: string; options?: { label?: string }[] }[]) : [];
+  const text = qs.map((q) => q.question ?? '').filter(Boolean).join('\n');
+  if (!text) return;
+  return { text, options: (qs[0]?.options ?? []).map((o) => o.label ?? '').filter(Boolean) };
+}
+
+/**
+ * Where a Claude conversation stands. A turn ends on an assistant message with
+ * no tool call (or a stop record); a typed message starts the next one.
+ */
+export function claudeTurn(recs: Record<string, unknown>[]): Turn {
+  const turn: Turn = { open: false };
+  const unknown = countUnknown('claude', recs);
+  if (unknown) turn.unknown = unknown;
+  if (!recs.length || unknown?.total === recs.length) turn.unreadable = true;
+  const background = new Set<string>();
+  const pending = new Map<string, { tool: string; since?: number; input?: Record<string, unknown> }>();
+  let reply: string | undefined;
+  let question: TurnQuestion | undefined;
+  let replyAt: number | undefined;
+  let open = false;
+  for (const r of recs) {
+    if (r.isSidechain === true) continue;
+    const at = typeof r.timestamp === 'string' ? Date.parse(r.timestamp) || undefined : undefined;
+    const content = (r.message as { content?: unknown } | undefined)?.content;
+    const blocks = (Array.isArray(content) ? content : []) as Block[];
+    if (r.type === 'user') {
+      for (const b of blocks) if (b.type === 'tool_result' && b.tool_use_id) pending.delete(b.tool_use_id);
+      const raw = typeof content === 'string' ? content : blocks.map((b) => b.text ?? '').join('\n');
+      const task = (r.toolUseResult as {backgroundTaskId?:unknown}|undefined)?.backgroundTaskId;
+      if (typeof task==='string' && task.trim() && blocks.some(b=>b.type==='tool_result')) background.add(task);
+      if (/^\s*<(task|bash)-notification>/.test(raw) && /<status>(completed|failed|killed|cancelled)<\/status>/.test(raw)) {
+        const id=raw.match(/<task-id>([^<]+)<\/task-id>/)?.[1];
+        if (id) background.delete(id);
+      }
+      const text = r.isMeta === true || r.isCompactSummary === true || NOTICE.test(raw) ? undefined : userText(r);
+      if (!text) continue;
+      if (reply) turn.prior = { reply, question, at: replyAt };
+      turn.lastAsk = clipText(text, 3000);
+      turn.lastAskAt = at;
+      reply = question = replyAt = undefined;
+      pending.clear();
+      open = true;
+    } else if (r.type === 'assistant') {
+      let text = '';
+      let calls = false;
+      for (const b of blocks) {
+        if (b.type === 'text' && b.text) text += (text ? '\n' : '') + b.text;
+        if (b.type === 'tool_use' && b.id) {
+          calls = true;
+          pending.set(b.id, { tool: b.name ?? 'tool', since: at, input: b.input });
+          if (b.name === WRAP_UP) question = wrapUpQuestion(b.input) ?? question;
+        }
+      }
+      if (text.trim()) {
+        reply = text.trim();
+        replyAt = at;
+      }
+      // Text alone hands the turn back; a tool call or bare thinking means more is coming.
+      open = calls || !text.trim();
+    } else if (r.type === 'system' && (r.subtype === 'stop_hook_summary' || r.subtype === 'turn_duration')) {
+      open = false;
+    }
+  }
+  if (background.size) turn.backgroundPending=background.size;
+  turn.open = open;
+  turn.reply = clipEnds(reply, 8000);
+  turn.question = question;
+  if (!open) turn.endedAt = replyAt;
+  const last = [...pending.values()].pop();
+  if (open && last) {
+    turn.pending = { tool: last.tool, since: last.since };
+    if (last.tool === 'AskUserQuestion') turn.pending.question = askedQuestion(last.input);
+    if (last.tool === 'ExitPlanMode') turn.pending.plan = true;
+  }
+  return turn;
+}
+
+/** Keep the newest lines that fit in `maxChars`, in original order. */
+export function takeLast(lines: string[], maxChars: number): string {
+  const out: string[] = [];
+  let n = 0;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (n + lines[i].length > maxChars && out.length) break;
+    out.unshift(lines[i]);
+    n += lines[i].length + 1;
+  }
+  return out.join('\n');
+}

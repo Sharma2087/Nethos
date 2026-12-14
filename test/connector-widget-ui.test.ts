@@ -1,0 +1,127 @@
+// Copyright (c) 2026 Rahul Sharma and Nethos contributors
+// SPDX-License-Identifier: MIT
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { WidgetSourceTool } from '../src/core/widget-sources/providers';
+import type { WidgetSpec } from '../src/core/widgets/types';
+import { argumentFields, asksForTool, readArguments, requestedHost, scalarArguments, snapshotLimit, snapshotValue, sourceFilter, statusLines, suggestedPath, suggestedStatuses, suggestedTool, toolRef, withSavedFields } from '../ui/src/views/widgetSourceForm';
+
+const tool: WidgetSourceTool = { provider: 'codex', server: 'apps', tool: 'bugx_list_tasks', fingerprint: 'a'.repeat(64), callable: true, description: '', inputSchema: {} };
+const other = { ...tool, tool: 'gmail_list_messages', fingerprint: 'b'.repeat(64) };
+const place = { id: 'harbor', name: 'Harbor' };
+const spec: WidgetSpec = { id: 'widget-harbor-bugx', kind: 'connector', title: 'Harbor tasks', ask: 'Track finished tasks from BugX', place: place.id,
+  projects: [place.id], createdAt: 1, refreshMin: 0, connector: { tool: toolRef(tool), args: { project: 'HBR' }, rowsPath: 'items', idPath: 'id',
+    statusPath: 'state', openValues: ['open'], doneValues: ['closed'], scopeArgPath: 'project', scopeValue: 'HBR' } };
+
+test('request routing and suggestions respect named connections, runnable tools and previous identities', () => {
+  assert.equal(asksForTool('Show finished tasks from RocketDesk'), true);
+  assert.equal(asksForTool('Track open tasks from my connected tool'), true);
+  assert.equal(asksForTool('Chart open tickets by feature'), false);
+  assert.equal(asksForTool('Show open tickets from Jira'), false);
+  assert.equal(asksForTool('Count tasks from yesterday'), false);
+  assert.equal(requestedHost('Track tasks through Claude Code'), 'claude');
+  assert.equal(requestedHost('Use the Cursor MCP tool'), 'cursor');
+  assert.equal(sourceFilter([tool, other], 'Track Gmail tasks'), 'Gmail');
+  assert.deepEqual(suggestedTool([tool, other], 'Track BugX tasks'), tool);
+  assert.equal(suggestedTool([tool, { ...tool, tool: 'bugx_search_tasks' }], 'Track BugX tasks'), undefined);
+  assert.equal(suggestedTool([tool], 'Track tasks'), undefined);
+  assert.equal(suggestedTool([{ ...tool, callable: false }], 'Track BugX tasks'), undefined);
+  assert.equal(suggestedTool([tool], 'Track BugX tasks', { ...tool, fingerprint: 'old' }), undefined);
+});
+
+test('tool form preserves typed inputs and exposes eligible scoping fields', () => {
+  const fields = argumentFields({ required: ['project'], properties: { project: { type: 'string' }, limit: { type: 'integer' }, includeClosed: { type: 'boolean' }, filter: { type: 'object' } } });
+  assert.deepEqual({ ...readArguments(fields, { project: 'HBR', includeClosed: 'false', limit: '0', filter: '{"teamId":15}' }) }, {
+    project: 'HBR', includeClosed: false, limit: 0, filter: { teamId: 15 },
+  });
+  assert.throws(() => readArguments(fields, { limit: '3' }), /project/);
+  assert.throws(() => readArguments(fields, { project: 'HBR', limit: '3.7' }), /integer/);
+  const gmail = argumentFields({ properties: { labelIds: { type: 'array', items: {type:'string'} }, q: {anyOf:[{type:'string'}, {type:'null'}]} } });
+  assert.deepEqual({ ...readArguments(gmail, {labelIds:'HARBOR\nTEAM',q:'label:harbor'}) }, {labelIds:['HARBOR','TEAM'],q:'label:harbor'});
+  assert.deepEqual(scalarArguments({ page: 1, project: 0, filter: { teamId: 15 }, labelIds: ['Label_Harbor'] }), [
+    { path: 'project', value: '0' }, { path: 'filter.teamId', value: '15' }, { path: 'labelIds', value: 'Label_Harbor' },
+  ]);
+  assert.equal(suggestedPath([{ path: 'id', kind: 'text', suggested: 'id' }, { path: 'key', kind: 'text', suggested: 'id' }], 'id'), '');
+  assert.deepEqual(suggestedStatuses({ path: 'labels', kind: 'labels', values: ['unread', 'inbox', 'read'] }), { open: '', done: '' });
+  assert.deepEqual(suggestedStatuses({ path: 'task.is_closed', kind: 'boolean' }), { open: 'false', done: 'true' });
+  assert.deepEqual(suggestedStatuses({ path: 'status', kind: 'text', values: ['done', 'open', 'in progress'] }), { open: 'open\nin progress', done: 'done' });
+  assert.deepEqual(statusLines('  In progress \n\n Open\nOpen'), ['In progress', 'Open']);
+});
+
+test('project connector widgets retain last success on read failure and make provider and destination visible', async t => {
+  Object.defineProperty(globalThis, 'location', { value: new URL('http://localhost/'), configurable: true });
+  t.after(() => { Reflect.deleteProperty(globalThis, 'location'); });
+  const { WidgetMaker } = await import('../ui/src/views/WidgetMaker');
+  const { WidgetBody } = await import('../ui/src/views/Widget');
+  const data = { kind: 'series' as const, chart: 'bars' as const, axis: 'category' as const, x: ['Open', 'Finished'], series: [{ key: 'tasks', label: 'Tasks', slot: 0, values: [0, 0] }], total: 0, unit: 'tasks' };
+  const result = {spec, data, at: 10000, attemptedAt: 99999};
+  const html = renderToStaticMarkup(createElement(WidgetBody, { r: { ...result, error: 'Reconnect BugX.' }, nav: { project() {}, thread() {} } }));
+  assert.match(html, /last successful read/);
+  assert.match(html, /Reconnect BugX/);
+  assert.match(html, /Finished: 0 tasks/);
+  assert.doesNotMatch(html, /Nothing in this window/);
+  const props = { library: [], libraryChanged() {}, metrics: [], projects: [place], refresh: [0,5,15,60], close() {}, saved() {}, notify() {} };
+  assert.match(renderToStaticMarkup(createElement(WidgetMaker, { ...props, place })), /Use a connected tool/);
+  assert.doesNotMatch(renderToStaticMarkup(createElement(WidgetMaker, props)), /Use a connected tool/);
+  const form = renderToStaticMarkup(createElement(WidgetMaker, { ...props, place, start: {result} }));
+  assert.match(form, /Edit task mapping/);
+  assert.match(form, /bugx_list_tasks/);
+  assert.match(form, /HBR/);
+  assert.doesNotMatch(form, /every 5 min|Refine this widget/);
+  assert.doesNotMatch(form, /disabled="">Save changes/);
+});
+
+test('source requests send only the intended binding, placement and proof of review', async t => {
+  Object.defineProperty(globalThis, 'location', { value: new URL('http://localhost/'), configurable: true });
+  t.after(() => { Reflect.deleteProperty(globalThis, 'location'); });
+  const { api } = await import('../ui/src/api');
+  const requests: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
+    requests.push([path, init.method, JSON.parse(String(init.body))]);
+    return new Response('{}', {status: 200});
+  });
+  await api.widgetTools(place.id, 'codex');
+  await api.widgetSample(place.id, toolRef(tool), { project: 'HBR' });
+  await api.widgetSave(spec, undefined, null, 'reviewed');
+  await api.widgetSnapshotSample(place.id, [{id:1}]);
+  await api.widgetSnapshotPreview(spec, [{id:1}]);
+  assert.deepEqual(requests, [
+    ['/api/widgets/tools', 'POST', { place: place.id, provider: 'codex' }],
+    ['/api/widgets/sample', 'POST', { place: place.id, tool: toolRef(tool), args: { project: 'HBR' } }],
+    ['/api/widgets/save', 'POST', { spec, expected: null, receipt: 'reviewed' }],
+    ['/api/widgets/snapshot-fields', 'POST', { place: place.id, payload: [{id:1}] }],
+    ['/api/widgets/snapshot-preview', 'POST', { spec, payload: [{id:1}] }],
+  ]);
+});
+
+test('manual imports validate the local file and open the same-project import editor on update', async t => {
+  assert.throws(() => snapshotValue('invalid'), /valid JSON/);
+  assert.throws(() => snapshotValue('"text"'), /records/);
+  assert.throws(() => snapshotValue('é'.repeat(snapshotLimit / 2 + 1)), /256 KiB/);
+  assert.deepEqual(snapshotValue('{"items":[]}'), { items: [] });
+  const empty = { collections: [{path:'items', fields:[]}, {path:'other', fields:[]}] };
+  assert.equal(withSavedFields(empty), empty);
+  assert.deepEqual(withSavedFields(empty, spec.connector).collections.map(c => c.fields.map(f => f.path)), [['id','state'],[]]);
+  Object.defineProperty(globalThis, 'location', { value: new URL('http://localhost/'), configurable: true });
+  t.after(() => { Reflect.deleteProperty(globalThis, 'location'); });
+  const { WidgetMaker } = await import('../ui/src/views/WidgetMaker');
+  const { WidgetHead } = await import('../ui/src/views/Widget');
+  const snap = { ...spec, connector: { ...spec.connector!, mode: 'snapshot' as const, tool: { ...toolRef(tool), provider: 'claude' as const, fingerprint: 'user-import' }, args: {}, scopePath: 'project', scopeArgPath: undefined } };
+  const r = { spec: snap, at: 123, data: { kind: 'stat' as const, label: 'Tasks', value: '4' } };
+  const head = renderToStaticMarkup(createElement(WidgetHead, { r, toggleTable() {}, refresh() {}, edit() {}, notify() {} }));
+  assert.match(head, /Import update/);
+  assert.doesNotMatch(head, />Refresh</);
+  const props = { library: [], libraryChanged() {}, metrics: [], projects: [place], place, refresh: [0,15,60], close() {}, saved() {}, notify() {} };
+  const edit = renderToStaticMarkup(createElement(WidgetMaker, { ...props, start: {result:r} }));
+  assert.match(edit, /Manual snapshot/);
+  assert.doesNotMatch(edit, /every hour/);
+  const update = renderToStaticMarkup(createElement(WidgetMaker, { ...props, start: {result:r, importUpdate:true} }));
+  assert.match(update, /Import a task snapshot/);
+  assert.match(update, /bugx_list_tasks/);
+  assert.match(update, /Paste JSON instead/);
+  assert.match(update, /disabled="">Save changes/);
+  assert.doesNotMatch(update, /Find tools/);
+});

@@ -1,0 +1,17 @@
+{
+  "format": "nethos.widget",
+  "version": 2,
+  "kind": "query",
+  "title": "Waiting vs running agents",
+  "scope": "portfolio",
+  "view": "table",
+  "query": { "source": "threads", "measure": "count", "groupBy": "statusClass" },
+  "chart": {
+    "version": 1,
+    "dimensions": ["statusClass"],
+    "measures": ["count"],
+    "categories": ["waiting", "running"],
+    "colors": ["#d99434", "#33ae83"],
+    "layers": [{ "mark": "arc", "angle": "count", "color": "statusClass" }]
+  }
+}

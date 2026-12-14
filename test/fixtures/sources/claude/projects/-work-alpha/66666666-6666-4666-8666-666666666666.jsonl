@@ -1,0 +1,4 @@
+{"type":"user","sessionId":"44444444-4444-4444-8444-444444444444","timestamp":"@ISO-7200@","cwd":"@ROOT@/work/alpha","gitBranch":"fix/typos","entrypoint":"cli","version":"2.1.317","isSidechain":false,"message":{"role":"user","content":"Fix the typos in the README."}}
+{"type":"custom-title","customTitle":"Side chat","sessionId":"66666666-6666-4666-8666-666666666666"}
+{"type":"user","sessionId":"66666666-6666-4666-8666-666666666666","timestamp":"@ISO-1200@","cwd":"@ROOT@/work/alpha","gitBranch":"fix/typos","version":"2.1.318","isSidechain":false,"message":{"role":"user","content":"By the way, what is a typo?"}}
+{"type":"assistant","sessionId":"66666666-6666-4666-8666-666666666666","timestamp":"@ISO-1190@","cwd":"@ROOT@/work/alpha","gitBranch":"fix/typos","version":"2.1.318","isSidechain":false,"message":{"role":"assistant","model":"claude-test-1","content":[{"type":"text","text":"A spelling mistake."}]}}

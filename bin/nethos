@@ -1,0 +1,35 @@
+#!/bin/sh
+# Copyright (c) 2026 Rahul Sharma and Nethos contributors
+# SPDX-License-Identifier: MIT
+
+# nethos: the command, and the tool server agents call (`nethos mcp`).
+#
+# Inside the packaged app this runs the app's own binary as plain Node, so nothing else needs
+# installing. From the source folder it uses `node`, or the packaged app beside it when there is
+# no node on PATH (agents started from a desktop app often have a bare PATH).
+SELF="$0"
+while [ -L "$SELF" ]; do
+  LINK=$(readlink "$SELF")
+  case "$LINK" in /*) SELF="$LINK" ;; *) SELF="$(dirname "$SELF")/$LINK" ;; esac
+done
+ROOT=$(cd "$(dirname "$SELF")/.." && pwd)
+CLI="$ROOT/dist/cli.cjs"
+if [ ! -f "$CLI" ]; then
+  echo "nethos: $CLI is missing. Run 'npm run build' in the Nethos folder." >&2
+  exit 1
+fi
+# <app>/Contents/Resources/app/bin/nethos -> <app>/Contents/MacOS/Nethos
+APP="$ROOT/../../MacOS/Nethos"
+if [ -x "$APP" ]; then
+  ELECTRON_RUN_AS_NODE=1 exec "$APP" "$CLI" "$@"
+fi
+if command -v node >/dev/null 2>&1; then
+  exec node "$CLI" "$@"
+fi
+for APP in "$ROOT"/release/Nethos-darwin-*/Nethos.app/Contents/MacOS/Nethos; do
+  if [ -x "$APP" ]; then
+    ELECTRON_RUN_AS_NODE=1 exec "$APP" "$CLI" "$@"
+  fi
+done
+echo "nethos: no node on PATH and no packaged Nethos app found." >&2
+exit 1

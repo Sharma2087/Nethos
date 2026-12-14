@@ -1,0 +1,35 @@
+name: Report a bug
+description: Describe an unexpected result in the desktop app.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report will be public.** For a security concern, follow SECURITY.md and report privately.
+        Use the Harbor sample or fictional data. Leave out raw logs, chats, private paths, account details, codes and keys.
+  - type: input
+    id: environment
+    attributes:
+      label: Which version and platform?
+      placeholder: Nethos version or commit, macOS version, chip and Node version
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Start with the screen you opened. Include the smallest example that shows the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include a short, redacted error message if helpful.
+    validations:
+      required: true

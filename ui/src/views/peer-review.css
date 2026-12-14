@@ -1,0 +1,8 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.workflow-dialog .peer-review-source { color: var(--ink-2); margin: -8px 0 18px; overflow-wrap: anywhere; }
+.peer-review-brief { margin: 12px 0 16px; }
+.peer-review-brief summary { cursor: pointer; width: fit-content; }
+.peer-review-brief pre, .peer-review-findings pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow: auto; font: inherit; padding: 10px 12px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; }
+.peer-review-findings h3 { margin: 12px 0 0; }

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d2230"/>
+      <stop offset="1" stop-color="#0e1117"/>
+    </linearGradient>
+  </defs>
+  <rect id="tile" x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <g id="coral" fill="#e9ebee">
+    <path d="M300 330 C 470 330, 554 694, 724 694" fill="none" stroke="#d97757" stroke-width="64" stroke-linecap="round"/>
+    <circle cx="300" cy="330" r="44"/><circle cx="724" cy="694" r="44"/>
+  </g>
+  <g id="blue" fill="#e9ebee">
+    <path d="M300 694 C 470 694, 554 330, 724 330" fill="none" stroke="#6b8afd" stroke-width="64" stroke-linecap="round"/>
+    <circle cx="300" cy="694" r="44"/><circle cx="724" cy="330" r="44"/>
+  </g>
+  <g id="jade" fill="#e9ebee">
+    <path d="M300 512 L 724 512" fill="none" stroke="#10a37f" stroke-width="64" stroke-linecap="round"/>
+    <circle cx="300" cy="512" r="44"/><circle cx="724" cy="512" r="44"/>
+  </g>
+</svg>

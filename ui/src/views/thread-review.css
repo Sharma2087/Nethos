@@ -1,0 +1,25 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.thread-review-controls,
+.thread-review-undo,
+.thread-review-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.thread-review-controls label { display: flex; align-items: center; gap: 8px; }
+.thread-review-controls select { width: auto; }
+.thread-review-group { margin-top: 24px; }
+.thread-review-row { padding: 14px; margin-top: 10px; }
+.thread-review-title { margin-bottom: 7px; }
+.thread-review-title strong { overflow-wrap: anywhere; }
+.thread-review-reason { margin-top: 7px; }
+.thread-review-row .item-actions { margin-top: 12px; }
+.thread-review-reminder { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
+@media (max-width: 700px) {
+  .thread-review-controls,
+  .thread-review-controls label { align-items: flex-start; }
+  .thread-review-title { gap: 7px; }
+}

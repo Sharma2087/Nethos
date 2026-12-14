@@ -1,0 +1,185 @@
+// Copyright (c) 2026 Rahul Sharma and Nethos contributors
+// SPDX-License-Identifier: MIT
+
+import { app, BrowserWindow, dialog, Menu, nativeTheme, Notification, powerMonitor, powerSaveBlocker, shell } from 'electron';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import pkg from '../../package.json';
+import { PROFILE } from '../core/profile';
+import { loadAppearance, type Appearance } from '../core/appearance';
+import { startServer, type ServerHandle } from '../server';
+import {phoneLauncher} from './phone-launcher';
+declare const NETHOS_ADDON_DIGEST: string;
+
+let handle: ServerHandle | undefined;
+let startingServer: Promise<ServerHandle> | undefined;
+
+// The operating system only receives fixed text. The destination stays in this process.
+let nativeNotice: { notice: Notification; ids: string[] } | undefined;
+async function revealNotice(ids: string[]) {
+  let win = BrowserWindow.getAllWindows()[0];
+  if (!win) win = await openWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  const target = ids.length === 1 ? ids[0] : 'center';
+  if (target !== 'center' && !/^[0-9a-f-]{36}$/i.test(target)) return;
+  if (!handle || new URL(win.webContents.getURL()).origin !== new URL(handle.url).origin) return;
+  await win.webContents.executeJavaScript(`sessionStorage.setItem('nethos-notice-target',${JSON.stringify(target)}); window.dispatchEvent(new Event('nethos-open-notices')); void 0`);
+}
+function nativeAlerts() {
+  if (process.platform !== 'darwin' || !Notification.isSupported()) return;
+  return {
+    show(ids: string[]) {
+      if (BrowserWindow.getFocusedWindow()) return;
+      const all = [...new Set([...(nativeNotice?.ids ?? []),...ids])];
+      nativeNotice?.notice.close();
+      const notice = new Notification({ title:'Nethos', body:'New activity is ready to review.', silent:true });
+      nativeNotice = {notice,ids:all};
+      notice.once('click', () => { void revealNotice(all).catch(() => {}); });
+      const forget = () => { if (nativeNotice?.notice === notice) nativeNotice = undefined; };
+      notice.once('close',forget);
+      notice.once('failed',forget);
+      try { notice.show(); } catch { forget(); }
+    },
+    reconcile(unread: Set<string>) {
+      if (nativeNotice && nativeNotice.ids.every(id => !unread.has(id))) {
+        nativeNotice.notice.close();
+        nativeNotice = undefined;
+      }
+    },
+  };
+}
+
+/** The page's own background, shown while it loads. */
+const solid = () => (nativeTheme.shouldUseDarkColors ? '#101113' : '#f6f3ec');
+
+/**
+ * The theme goes to nativeTheme, which also sets the page's prefers-color-scheme. Glass is drawn
+ * by the page over its own backdrop. The window is never transparent: Chromium doesn't clear a
+ * transparent window between frames, so the old layout stays painted under the new one
+ * (2026-11-05, macOS vibrancy behind a transparent page).
+ */
+function applyAppearance(win: BrowserWindow, a: Appearance): void {
+  nativeTheme.themeSource = a.theme;
+  win.setBackgroundColor(solid());
+}
+
+async function openWindow(): Promise<BrowserWindow> {
+  startingServer ??= startServer({
+    uiDir: path.join(__dirname, 'ui'),
+    // A staged desktop preview can use a separate loopback origin, just like the standalone server.
+    ...(process.argv.includes('--port=0') ? { port: 0 } : { preferPort: 4319 }),
+    desktopAlerts: nativeAlerts(),
+    phoneLauncher: app.isPackaged && process.platform==='darwin' ? phoneLauncher(NETHOS_ADDON_DIGEST) : undefined,
+    idleSleepBlocker: powerSaveBlocker,
+    onAppearance: (a) => BrowserWindow.getAllWindows().forEach((w) => applyAppearance(w, a)),
+  }).catch(error => { startingServer = undefined; throw error; });
+  handle = await startingServer;
+  nativeTheme.themeSource = loadAppearance().theme;
+  const win = new BrowserWindow({
+    width: 1480,
+    height: 940,
+    minWidth: 1040,
+    minHeight: 640,
+    title: 'Nethos',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 10, y: 19 },
+    backgroundColor: solid(),
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, disableHtmlFullscreenWindowResize: process.platform === 'darwin' },
+  });
+  // HTML fullscreen can exit before macOS finishes animating into a new Space.
+  // A simple fullscreen window stays on this display and restores its previous size synchronously.
+  if (process.platform === 'darwin') {
+    let expandedHere = false;
+    win.webContents.on('enter-html-full-screen', () => {
+      if (win.isFullScreen() || win.isSimpleFullScreen()) return;
+      win.setSimpleFullScreen(true);
+      expandedHere = true;
+    });
+    const restore = () => {
+      if (expandedHere && !win.isDestroyed()) win.setSimpleFullScreen(false);
+      expandedHere = false;
+    };
+    win.webContents.on('leave-html-full-screen',restore);
+    win.webContents.on('render-process-gone',restore);
+  }
+  // Links open in the default browser; the window itself never leaves the local UI.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith(`http://127.0.0.1:${handle!.port}/`)) e.preventDefault();
+  });
+  await win.loadURL(handle.url);
+  return win;
+}
+
+/** The dock shows how many things wait on you, so you see it without opening the window. */
+function badge(): void {
+  const tick = () =>
+    handle
+      ?.waiting()
+      .then((n) => app.dock?.setBadge(n ? String(n) : ''))
+      .catch(() => {});
+  setTimeout(tick, 15_000);
+  setInterval(tick, 60_000);
+}
+
+async function openFieldGuide(): Promise<void> {
+  try {
+    const error = await shell.openPath(path.join(__dirname, 'ui', 'Nethos-Field-Guide.pdf'));
+    if (error) dialog.showErrorBox('Couldn’t open the Nethos Field Guide', error);
+  } catch (error) {
+    dialog.showErrorBox('Couldn’t open the Nethos Field Guide', error instanceof Error ? error.message : String(error));
+  }
+}
+
+function openHelpView(event: 'nethos-welcome' | 'nethos-handbook') {
+  const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+  void window?.webContents.executeJavaScript(`window.dispatchEvent(new Event('${event}')); void 0`).catch(() => {});
+}
+
+app.setName('Nethos');
+// Preserve the local preferences of upgrades without overriding a caller's isolated profile.
+if (PROFILE.reuseDesktop && !app.commandLine.hasSwitch('user-data-dir')) {
+  app.setPath('userData', PROFILE.support);
+}
+app.whenReady().then(() => {
+  app.setAboutPanelOptions({
+    applicationName: pkg.productName,
+    applicationVersion: pkg.version,
+    copyright: pkg.copyright,
+    credits: `Created by ${pkg.author}\n${pkg.license} License`,
+  });
+  powerMonitor.on('resume', () => handle?.resume());
+  // Packaged builds get their icon from the bundle; `npm run app` borrows the source asset.
+  const devIcon = path.join(__dirname, '..', 'assets', 'icon.png');
+  if (existsSync(devIcon)) app.dock?.setIcon(devIcon);
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      { role: 'appMenu' },
+      { role: 'editMenu' },
+      {
+        label: 'View',
+        submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }],
+      },
+      { role: 'windowMenu' },
+      { role: 'help', submenu: [
+        { label: 'Nethos handbook', click: () => openHelpView('nethos-handbook') },
+        { label: 'Welcome tour', click: () => openHelpView('nethos-welcome') },
+        { label: 'Nethos Field Guide', click: openFieldGuide },
+      ] },
+    ]),
+  );
+  badge();
+  return openWindow();
+});
+app.on('activate', () => {
+  if (BrowserWindow.getAllWindows().length === 0) openWindow();
+});
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+app.on('quit', () => handle?.close());
