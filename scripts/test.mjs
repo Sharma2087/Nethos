@@ -13,7 +13,8 @@ const files = readdirSync('test').filter(f => f.endsWith('.test.ts')).sort();
 if (!files.length) throw new Error('No desktop tests found');
 mkdirSync('dist', {recursive: true});
 const outdir = mkdtempSync(resolve('dist/test-'));
-const home = mkdtempSync(join(tmpdir(), 'nethos-fixture-'));
+// Leave room for the private socket filename on macOS, including in nested CI temp roots.
+const home = mkdtempSync(join(tmpdir(), 'nt-'));
 try {
   await build({
     entryPoints: files.map(f => join('test', f)), platform: 'node', format: 'cjs',

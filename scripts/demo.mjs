@@ -7,7 +7,7 @@ import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import electron from 'electron';
+import { desktop } from './launch.mjs';
 
 const home = mkdtempSync(join(tmpdir(), 'nethos-demo-'));
 const data = join(home,'profile');
@@ -20,7 +20,8 @@ try {
   }));
   writeFileSync(join(data,'desktop-guide.json'), JSON.stringify({seen:true,enabled:true}));
   console.log('Temporary workspace. On Home, choose Explore sample workspace. Quit Nethos to discard the profile.');
-  const result = spawnSync(electron, ['.', '--port=0', '--user-data-dir='+join(home,'desktop')], {
+  const {binary,args} = desktop();
+  const result = spawnSync(binary, [...args, '--port=0', '--user-data-dir='+join(home,'desktop')], {
     stdio:'inherit', env:{
       HOME:home, TMPDIR:home, PATH:'/usr/bin:/bin:/usr/sbin:/sbin', LANG:'en_US.UTF-8',
       NETHOS_DATA:data, NETHOS_NO_SECRETS:'1',

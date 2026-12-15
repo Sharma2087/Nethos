@@ -88,6 +88,7 @@ scripts/check-guides.mjs
 scripts/demo.mjs
 scripts/dev.mjs
 scripts/guide-assets.mjs
+scripts/launch.mjs
 scripts/notices.mjs
 scripts/package-away.mjs
 scripts/package-source.mjs

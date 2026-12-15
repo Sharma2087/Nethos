@@ -32,7 +32,7 @@ if (listed.size !== files.length || !['LICENSE','package.json','package-lock.jso
     'README.md','ui/public/Nethos-Agent-Guide.md','ui/public/Nethos-Field-Guide.pdf','ui/public/Nethos-Manual.md'].every(f=>listed.has(f))) {
   throw Error('Incomplete or duplicate source list');
 }
-const out = 'release/source';
+const out = process.env.NETHOS_SOURCE_OUT || 'release/source';
 mkdirSync(out,{recursive:true});
 const stage = mkdtempSync(join(out,'.source-'));
 const built = new Set();
