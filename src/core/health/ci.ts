@@ -43,11 +43,24 @@ export interface CiProvider {
   failedTests?(t: CiTarget, run: CiRun, token?: string): Promise<string[]>;
 }
 
-function parseRemote(url: string): { host: string; path: string } | undefined {
-  const ssh = url.match(/^(?:ssh:\/\/)?git@([^:/]+)[:/](.+?)(?:\.git)?\/?$/);
-  if (ssh) return { host: ssh[1], path: ssh[2] };
-  const http = url.match(/^https?:\/\/(?:[^@/]+@)?([^/]+)\/(.+?)(?:\.git)?\/?$/);
-  if (http) return { host: http[1], path: http[2] };
+export function parseRemote(url: string): { host: string; path: string } | undefined {
+  // Ports on SSH URLs belong to SSH. In scp syntax everything after ":" is a path.
+  let host = '', path = '';
+  try {
+    if (/^(ssh|https?):\/\//i.test(url)) {
+      const remote = new URL(url);
+      host = remote.protocol === 'ssh:' ? remote.hostname : remote.host;
+      path = decodeURIComponent(remote.pathname.slice(1));
+    } else {
+      const parts = /^(?:[\w.-]+@)?([\w.-]+):(.+)$/.exec(url);
+      if (!parts) return;
+      [, host, path] = parts;
+    }
+  } catch { return; }
+  path = path.replace(/\/$/, '').replace(/\.git$/, '');
+  if (!/^[\w.-]+(?::\d+)?$/.test(host) || !path.includes('/') ||
+    path.split('/').some(part => !/^[\w.-]+$/.test(part) || part === '.' || part === '..')) return;
+  return { host:host.toLowerCase(), path };
 }
 
 class HttpError extends Error {
@@ -59,7 +72,7 @@ class HttpError extends Error {
 async function getJson<T>(url: string, headers: Record<string, string>): Promise<T> {
   // A redirect would carry the token to another address, so it is reported, never followed.
   const res = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'Nethos', ...headers }, signal: AbortSignal.timeout(12_000), redirect: 'manual' });
-  if (res.status >= 300 && res.status < 400) throw new HttpError(res.status, `redirected to ${res.headers.get('location') ?? 'another address'}`);
+  if (res.status >= 300 && res.status < 400) throw new HttpError(res.status, 'The server redirected the request. Check the repository web address.');
   if (!res.ok) throw new HttpError(res.status, `${res.status} ${res.statusText}`);
   return (await res.json()) as T;
 }
@@ -177,14 +190,38 @@ export async function readCiToken(t: CiTarget): Promise<{ token?: string; source
   return value ? { token: value, source } : {};
 }
 
+export async function verifyCiProject(t: CiTarget, token: string) {
+  const gitlab = t.provider === 'gitlab';
+  const url = gitlab ? `https://${t.host}/api/v4/projects/${encodeURIComponent(t.project)}` :
+    `${githubApi(t.host)}/repos/${t.project}`;
+  const result = await getJson<{path_with_namespace?:string; full_name?:string}>(url,
+    gitlab ? {'PRIVATE-TOKEN':token} : {authorization:`Bearer ${token}`});
+  if ((gitlab ? result.path_with_namespace : result.full_name)?.toLowerCase() !== t.project.toLowerCase())
+    throw new Error('The returned project does not match the selected repository.');
+}
+
 export const saveCiToken = (host: string, token: string): Promise<boolean> => saveSecret(account(host), token);
 
 export function explainCiError(e: unknown, hasToken: boolean): string {
   if (e instanceof HttpError) {
-    if (e.status === 401) return hasToken ? 'The saved token was rejected. Save a new one.' : 'Needs a token to read pipelines.';
+    if (e.status === 401) return hasToken ? 'This token was rejected. Check the account and its expiration.' : 'Needs a token to read pipelines.';
     if (e.status === 403) return hasToken ? 'The token can’t read pipelines for this project.' : 'Needs a token to read pipelines.';
-    if (e.status === 404) return hasToken ? 'Project not found with this token.' : 'Private project: needs a token to read pipelines.';
+    if (e.status === 404) return 'Couldn’t verify this project. Check the host, repository path and account access.';
     return `CI API error: ${e.message}`;
   }
   return `Couldn’t reach the CI API: ${(e as Error).message}`;
+}
+
+/** One commit's runs to a verdict: GitHub runs one per workflow, GitLab one pipeline (the newest). */
+export function judgeCommit(provider: string, runs: CiRun[]): { verdict: 'passing' | 'failing' | 'running' | 'none' | 'unknown'; decisive: CiRun[] } {
+  if (!runs.length) return { verdict: 'none', decisive: [] };
+  let latest: CiRun[];
+  if (provider === 'github') {
+    const seen = new Set<string>();
+    latest = runs.filter((r) => !seen.has(r.name ?? '') && seen.add(r.name ?? ''));
+  } else latest = [runs[0]];
+  if (latest.some((r) => r.status === 'failed')) return { verdict: 'failing', decisive: latest.filter((r) => r.status === 'failed') };
+  if (latest.some((r) => r.status === 'running' || r.status === 'pending')) return { verdict: 'running', decisive: latest };
+  if (latest.some(r=>r.status==='success') && latest.every((r) => r.status === 'success' || r.status === 'skipped')) return { verdict: 'passing', decisive: latest };
+  return { verdict: 'unknown', decisive: latest };
 }

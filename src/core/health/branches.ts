@@ -3,7 +3,7 @@
 
 import type { Project } from '../types';
 import { git, pool } from '../util';
-import { CI_PROVIDERS, explainCiError, readCiToken, type CiRun, type CiTarget, type RunStatus } from './ci';
+import { CI_PROVIDERS, judgeCommit, explainCiError, readCiToken, type CiRun, type CiTarget, type RunStatus } from './ci';
 import { baseHealth } from './index';
 
 /**
@@ -35,19 +35,7 @@ export interface BranchCi {
 
 const FINAL = new Set<RunStatus>(['success', 'failed']);
 
-/** One commit's runs to a verdict: GitHub runs one per workflow, GitLab one pipeline (the newest). */
-export function judgeCommit(provider: string, runs: CiRun[]): { verdict: BranchCi['verdict']; decisive: CiRun[] } {
-  if (!runs.length) return { verdict: 'none', decisive: [] };
-  let latest: CiRun[];
-  if (provider === 'github') {
-    const seen = new Set<string>();
-    latest = runs.filter((r) => !seen.has(r.name ?? '') && seen.add(r.name ?? ''));
-  } else latest = [runs[0]];
-  if (latest.some((r) => r.status === 'failed')) return { verdict: 'failing', decisive: latest.filter((r) => r.status === 'failed') };
-  if (latest.some((r) => r.status === 'running' || r.status === 'pending')) return { verdict: 'running', decisive: latest };
-  if (latest.some(r=>r.status==='success') && latest.every((r) => r.status === 'success' || r.status === 'skipped')) return { verdict: 'passing', decisive: latest };
-  return { verdict: 'unknown', decisive: latest };
-}
+export { judgeCommit } from './ci';
 
 /** Splits a branch's failures into the ones base shares and the new ones. */
 export function compareFailures(failing: string[], base: string[]): { sameAsBase: string[]; newHere: string[] } {

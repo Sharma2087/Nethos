@@ -274,7 +274,7 @@ export const api = {
   landing: (project:string, action?:import('../../src/core/landing/store').LandingAction) =>
     call<import('../../src/core/landing/store').LandingView>(`/api/landing?project=${encodeURIComponent(project)}`,action ? {method:'POST',body:JSON.stringify(action)} : undefined),
   branchCi: (project: string) => call<BranchCi[]>(`/api/branch-ci?project=${encodeURIComponent(project)}`),
-  saveCiToken: (host: string, token: string) => call<{ ok: boolean }>('/api/citoken', { method: 'POST', body: JSON.stringify({ host, token }) }),
+  saveCiToken: (projectId:string, host: string, repo:string, provider:string, token: string) => call<{ ok: boolean }>('/api/citoken', { method: 'POST', body: JSON.stringify({ projectId, host, repo, provider, token }) }),
   track: (project: string, change: { sessions?: string[]; branches?: string[]; closed: boolean }) =>
     call<{ ok: boolean }>('/api/track', { method: 'POST', body: JSON.stringify({ project, ...change }) }),
   open: (path: string, app: 'finder' | 'reveal' | 'cursor' | 'terminal') =>

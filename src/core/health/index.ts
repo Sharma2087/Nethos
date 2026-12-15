@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { Project } from '../types';
 import { aheadBehind } from '../git';
 import { git } from '../util';
-import { CI_PROVIDERS, explainCiError, readCiToken, type CiRun, type CiTarget } from './ci';
+import { CI_PROVIDERS, judgeCommit, explainCiError, readCiToken, type CiRun, type CiTarget } from './ci';
 
 /** Is the base branch healthy? CI first; git tells the rest. */
 
@@ -18,7 +18,7 @@ export interface CiStatus {
   tokenSource?: 'env' | 'keychain';
   error?: string;
   runs: CiRun[];
-  /** The finished run that decides health (GitLab), or the latest per workflow (GitHub). */
+  /** Decisive runs for the exact local base revision. */
   current: CiRun[];
   verdict: 'healthy' | 'failing' | 'running' | 'unknown';
   lastGreenAt?: number;
@@ -51,25 +51,10 @@ export interface BaseHealth {
   checkedAt: number;
 }
 
-const FINAL = new Set(['success', 'failed']);
-
-function judgeRuns(provider: string, runs: CiRun[]): Pick<CiStatus, 'current' | 'verdict' | 'lastGreenAt' | 'failingSince'> {
+export function judgeRuns(provider: string, runs: CiRun[]): Pick<CiStatus, 'current' | 'verdict' | 'lastGreenAt' | 'failingSince'> {
   const lastGreenAt = runs.find((r) => r.status === 'success')?.at;
-  let current: CiRun[];
-  if (provider === 'github') {
-    const seen = new Set<string>();
-    current = [];
-    for (const r of runs) {
-      if (!FINAL.has(r.status) || seen.has(r.name ?? '')) continue;
-      seen.add(r.name ?? '');
-      current.push(r);
-    }
-  } else {
-    const f = runs.find((r) => FINAL.has(r.status));
-    current = f ? [f] : [];
-  }
-  const running = runs[0] && (runs[0].status === 'running' || runs[0].status === 'pending');
-  const failing = current.some((r) => r.status === 'failed');
+  const {verdict:status,decisive:current} = judgeCommit(provider,runs);
+  const failing = status === 'failing';
   let failingSince: number | undefined;
   if (failing) {
     // Oldest failure in the unbroken run of failures up to now.
@@ -78,7 +63,7 @@ function judgeRuns(provider: string, runs: CiRun[]): Pick<CiStatus, 'current' | 
       if (r.status === 'failed') failingSince = r.at;
     }
   }
-  const verdict = failing ? 'failing' : current.length ? 'healthy' : running ? 'running' : 'unknown';
+  const verdict = status==='passing' ? 'healthy' : status==='none' ? 'unknown' : status;
   return { current, verdict, lastGreenAt, failingSince };
 }
 
@@ -181,7 +166,7 @@ async function collectHealth(project: Project): Promise<BaseHealth> {
       try {
         s.runs = await p.runs(t, base, token);
         s.connected = true;
-        Object.assign(s, judgeRuns(t.provider, s.runs));
+        Object.assign(s, judgeRuns(t.provider, s.runs.filter(r => !!baseSha && r.sha === baseSha)));
         const failed = s.current.filter((r) => r.status === 'failed');
         if (failed.length) s.failedJobs = (await Promise.all(failed.map((r) => p.failedJobs(t, r, token).catch(() => [] as string[])))).flat();
       } catch (e) {
@@ -191,25 +176,26 @@ async function collectHealth(project: Project): Promise<BaseHealth> {
     }),
   );
 
-  const live = ci.filter((c) => c.connected && c.runs.length);
+  const live = ci.filter((c) => c.connected && c.verdict !== 'unknown');
   const verdict: BaseHealth['verdict'] = live.some((c) => c.verdict === 'failing')
     ? 'failing'
-    : live.some((c) => c.verdict === 'healthy')
-      ? 'healthy'
-      : live.some((c) => c.verdict === 'running')
-        ? 'running'
+    : live.some((c) => c.verdict === 'running')
+      ? 'running'
+      : live.some((c) => c.verdict === 'healthy')
+        ? 'healthy'
         : 'unknown';
   const red = live.find((c) => c.verdict === 'failing');
   const summary =
     verdict === 'failing'
       ? `${red!.label} is failing on ${base}${red!.failedJobs.length ? `: ${red!.failedJobs.slice(0, 3).join(', ')}` : ''}`
       : verdict === 'healthy'
-        ? `${live.map((c) => c.label).join(' and ')} green on ${base}`
+        ? `${live.filter(c=>c.verdict==='healthy').map(c => c.label).join(' and ')} green on ${base}`
         : verdict === 'running'
-          ? `First pipeline on ${base} is still running`
-          : ci.length
-            ? `Connect ${ci.map((c) => c.label).join(' or ')} to see pipeline results`
-            : `No CI found for ${base}'s remotes`;
+          ? `Pipeline on ${base} is still running`
+          : ci.some(c=>c.connected)
+            ? `No conclusive pipeline for this revision of ${base}`
+            : ci.length ? 'Remote checks are optional. Local history is available.'
+             : `No CI found for ${base}'s remotes`;
 
   return {
     branch: base,

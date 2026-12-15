@@ -151,16 +151,16 @@ export async function listRemotes(root: string): Promise<{ name: string; url: st
 }
 
 /**
- * Guess the integration branch: the main checkout's branch, else origin/HEAD,
+ * Guess the integration branch: the remote default when available locally, then the main checkout,
  * else main/master. Projects can override this in settings.
  */
 export async function detectBaseBranch(root: string, mainBranch: string | undefined, branches: BranchRef[]): Promise<string> {
   const names = new Set(branches.map((b) => b.name));
   if (!names.size) return '';
-  if (mainBranch && names.has(mainBranch)) return mainBranch;
   const res = await git(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']);
   const remoteHead = res.stdout.trim().replace(/^refs\/remotes\/origin\//, '');
   if (remoteHead && names.has(remoteHead)) return remoteHead;
+  if (mainBranch && names.has(mainBranch)) return mainBranch;
   for (const n of ['main', 'master', 'develop', 'trunk']) if (names.has(n)) return n;
   return branches[0].name;
 }

@@ -58,7 +58,7 @@ import { noteRevision, notesPath, readProjectNotes, writeProjectNotes } from '..
 import { SOURCES, sourceById } from '../core/sources';
 import type { ThreadContextView } from '../core/sources/threadContext';
 import { readCalls } from '../core/record/store';
-import { saveCiToken } from '../core/health/ci';
+import { saveCiToken, verifyCiProject, explainCiError, CI_PROVIDERS } from '../core/health/ci';
 import { DAY, HOME, run } from '../core/util';
 import { RULES, lastTidy, memoryUsage, tidy } from '../core/hygiene';
 import { usageReader } from '../core/account-usage';
@@ -1182,7 +1182,16 @@ export async function startServer(opts: {
       const b = await readBody(req);
       const host = String(b.host ?? '');
       if (!/^[a-z0-9.-]+(:\d+)?$/i.test(host)) return json(res, 400, { error: 'Bad host' });
-      return json(res, 200, { ok: await saveCiToken(host, String(b.token ?? '').trim()) });
+      if (req.headers['x-nethos-token'] !== token) return json(res,401,{error:'Open Health in Nethos.'});
+      const project = (await engine.current()).projects.find(x=>x.id === b.projectId);
+      const target = project?.remotes.flatMap(r=>CI_PROVIDERS.map(provider=>provider.target(r.name,r.url)))
+        .find(t=>t && t.host===host && t.project===b.repo && t.provider===b.provider);
+      const value=String(b.token ?? '').trim();
+      if (!target || !value || /[\r\n]/.test(value)) return json(res,400,{error:'Review this project and enter a token for its host.'});
+      try {
+        await verifyCiProject(target,value);
+        return json(res,200,{ok:await saveCiToken(host,value)});
+      } catch(error) { return json(res,400,{error:explainCiError(error,true)}); }
     }
 
     if (p === '/api/track' && req.method === 'POST') {

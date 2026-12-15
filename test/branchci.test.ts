@@ -90,3 +90,35 @@ test('branch CI: reads each tip commit, compares failures with base, notices unp
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('SSH transport ports and scp paths are distinct from the project web address', async () => {
+  const {parseRemote}=await import('../src/core/health/ci');
+  assert.deepEqual(parseRemote('ssh://git@gitlab.example.org:2222/team/sub/app.git'),{host:'gitlab.example.org',path:'team/sub/app'});
+  assert.deepEqual(parseRemote('git@gitlab.example.org:2222/team/app.git'),{host:'gitlab.example.org',path:'2222/team/app'});
+  assert.deepEqual(parseRemote('https://gitlab.example.org:8443/team/app.git'),{host:'gitlab.example.org:8443',path:'team/app'});
+});
+
+test('base CI shares the branch verdict when a workflow reruns or another workflow is pending',async()=>{
+  const {judgeRuns}=await import('../src/core/health');
+  assert.equal(judgeRuns('github',[run('4','success','docs'),run('3','running','tests'),run('2','success','tests')]).verdict,'running');
+  assert.equal(judgeRuns('gitlab',[run('4','canceled'),run('3','success')]).verdict,'unknown');
+  assert.equal(judgeRuns('gitlab',[run('4','running'),run('3','failed')]).verdict,'running');
+  assert.equal(judgeRuns('github',[]).verdict,'unknown');
+});
+
+test('pipeline setup verifies the web project before saving and reports inaccessible projects',async t=>{
+  const {gitlab,verifyCiProject,explainCiError}=await import('../src/core/health/ci');
+  const target=gitlab.target('origin','ssh://git@gitlab.example.org:12501/group/sub/app.git')!;
+  let status=200;
+  let name='group/sub/app';
+  t.mock.method(globalThis,'fetch',async (url:string,options:RequestInit)=>{
+    assert.equal(url,'https://gitlab.example.org/api/v4/projects/group%2Fsub%2Fapp');
+    assert.equal(options.redirect,'manual');
+    return Response.json({path_with_namespace:name},{status});
+  });
+  await verifyCiProject(target,'fixture');
+  name='group/different';
+  await assert.rejects(verifyCiProject(target,'fixture'),/does not match/);
+  status=404;
+  await assert.rejects(verifyCiProject(target,'fixture'),error=>/repository path and account access/.test(explainCiError(error,true)));
+});

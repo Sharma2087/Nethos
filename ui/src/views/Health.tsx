@@ -6,14 +6,14 @@ import { useEffect, useState } from 'react';
 import { api, type BaseHealth, type BranchCi, type CiStatus, type Project } from '../api';
 import type { ViewModel } from '../model';
 import { Spinner } from '../bits';
-import { ago } from '../format';
+import { ago, since } from '../format';
 import { SignalsView } from './Signals';
 
 const VERDICT: Record<BaseHealth['verdict'], { label: string; icon: string }> = {
   healthy: { label: 'Healthy', icon: '✓' },
   failing: { label: 'Failing', icon: '✕' },
   running: { label: 'Running', icon: '…' },
-  unknown: { label: 'Unknown', icon: '?' },
+  unknown: { label: 'No CI verdict', icon: '–' },
 };
 
 const RUN_ICON: Record<string, string> = { success: '✓', failed: '✕', running: '…', pending: '…', canceled: '–', skipped: '–', other: '·' };
@@ -27,28 +27,34 @@ export function VerdictPill({ v }: { v: BaseHealth['verdict'] }) {
   );
 }
 
-function CiCard({ c, onSaved, notify }: { c: CiStatus; onSaved: () => void; notify: (m: string) => void }) {
+function CiCard({ projectId, c, onSaved, notify }: { projectId:string; c: CiStatus; onSaved: () => void; notify: (m: string) => void }) {
   const [token, setToken] = useState('');
   const [saving, setSaving] = useState(false);
+  const [problem,setProblem]=useState('');
   const save = async () => {
+    setProblem('');
     setSaving(true);
     try {
-      await api.saveCiToken(c.target.host, token);
+      const saved=await api.saveCiToken(projectId,c.target.host,c.target.project,c.target.provider,token);
+      if (!saved.ok) throw new Error('Access verified, but the Keychain could not save it. Try saving again.');
       setToken('');
       notify(`Token for ${c.target.host} saved in your Keychain`);
       onSaved();
+    } catch (e) {
+      setProblem((e as Error).message);
     } finally {
+      setToken('');
       setSaving(false);
     }
   };
   return (
     <div className="card">
       <div className="card-title" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-        {c.label} <span className="muted mono">{c.target.project}</span>
+        {c.label} <span className="muted mono">{c.target.host}/{c.target.project}</span>
         <span className="spacer" />
         {c.connected && <VerdictPill v={c.verdict} />}
       </div>
-      {c.connected ? (
+      {c.connected && !c.runs.length ? <p role="status">Connected · No pipeline found on this branch.</p> : c.connected ? (
         <>
           <div className="runs">
             {c.runs.slice(0, 20).map((r) => (
@@ -58,7 +64,7 @@ function CiCard({ c, onSaved, notify }: { c: CiStatus; onSaved: () => void; noti
             ))}
           </div>
           <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
-            Newest on the left. {c.lastGreenAt ? `Last green ${ago(c.lastGreenAt)} ago.` : 'No green run in this window.'}
+            Newest on the left. {c.lastGreenAt ? `Last green for this revision ${ago(c.lastGreenAt)} ago.` : 'No green run for this revision in this window.'}
             {c.failingSince ? ` Red since ${ago(c.failingSince)} ago.` : ''}
           </div>
           {c.failedJobs.length > 0 && (
@@ -74,16 +80,21 @@ function CiCard({ c, onSaved, notify }: { c: CiStatus; onSaved: () => void; noti
         </>
       ) : (
         <>
-          <div className="ink2">{c.error}</div>
+          <div className="ink2">{c.tokenSource ? c.error : 'Local Git works independently. No verified pipeline for this revision.'}</div>
+          <details><summary>Connect directly for pipeline checks</summary>
+          {!c.tokenSource && c.error && <p>{c.error}</p>}
           <div className="help">
+            Health uses the forge API for commit checks. A chat connector alone cannot verify a pipeline.
             {c.tokenHelp} It is stored in your macOS Keychain and only sent to {c.target.host}; Nethos never puts it in anything it sends to a model.
           </div>
-          <div className="fc-input">
+          {c.tokenSource==='env' ? <p role="status">An environment token takes precedence. Update it outside Nethos, then restart.</p> : <div className="fc-input">
             <input className="field" type="password" placeholder={`Token for ${c.target.host}`} value={token} onChange={(e) => setToken(e.target.value)} style={{ flex: 1 }} />
             <button className="btn small primary" disabled={!token.trim() || saving} onClick={save}>
-              {saving ? <Spinner /> : 'Connect'}
+              {saving ? 'Checking access…' : 'Verify and save'}
             </button>
-          </div>
+          </div>}
+          {problem && <p className="warn-text" role="alert">{problem}</p>}
+          </details>
         </>
       )}
     </div>
@@ -195,7 +206,7 @@ export function HealthView({
           </div>
           {h.head && (
             <div className="muted" style={{ fontSize: 12 }}>
-              Head {h.head.sha.slice(0, 9)} · {h.head.subject} · {ago(h.head.at)} ago
+              Head {h.head.sha.slice(0, 9)} · {h.head.subject} · {since(h.head.at)}
             </div>
           )}
         </div>
@@ -207,10 +218,10 @@ export function HealthView({
 
       <div className="health-grid">
         <div>
-          <div className="section-title">Pipelines</div>
+          <div className="section-title">Pipelines · Optional</div>
           {h.ci.length === 0 && <div className="card muted">No GitLab or GitHub remote found for this repository.</div>}
           {h.ci.map((c) => (
-            <CiCard key={`${c.target.host}/${c.target.project}`} c={c} onSaved={() => reload(true)} notify={notify} />
+            <CiCard projectId={project.id} key={`${c.target.host}/${c.target.project}`} c={c} onSaved={() => reload(true)} notify={notify} />
           ))}
           {h.ci.some((c) => c.connected) && (
             <>
@@ -220,14 +231,14 @@ export function HealthView({
           )}
         </div>
         <div>
-          <div className="section-title">Local copy of {h.branch}</div>
+          <div className="section-title">Local Git ·  {h.branch}</div>
           <div className="card">
             {h.sync.map((s) => (
               <div key={s.remote} className="kvrow">
                 <span>vs {s.remote}</span>
                 <span className="spacer" />
                 {s.ahead === 0 && s.behind === 0 ? (
-                  <span className="tag">in sync</span>
+                  <span className="tag">matches last fetch</span>
                 ) : (
                   <>
                     {s.ahead > 0 && <span className={`tag ${s.ahead > 50 ? 'warn' : ''}`}>{s.ahead.toLocaleString()} not pushed</span>}
@@ -239,7 +250,7 @@ export function HealthView({
             <div className="kvrow">
               <span>Last fetch</span>
               <span className="spacer" />
-              <span className={`tag ${h.fetchedAt && Date.now() - h.fetchedAt > 86_400_000 ? 'warn' : ''}`}>{h.fetchedAt ? `${ago(h.fetchedAt)} ago` : 'never'}</span>
+              <span className={`tag ${h.fetchedAt && Date.now() - h.fetchedAt > 86_400_000 ? 'warn' : ''}`}>{h.fetchedAt ? since(h.fetchedAt) : 'never'}</span>
             </div>
             {h.checkout && (
               <div className="kvrow">
