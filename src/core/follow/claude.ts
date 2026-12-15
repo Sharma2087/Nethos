@@ -143,8 +143,7 @@ async function claude(cwd: string, prompt: string, schema: object, tools: string
   try {
     return JSON.parse(String(out.result ?? ''));
   } catch {
-    const said = String(out.result ?? '').replace(/\s+/g, ' ').trim();
-    throw new Error(said ? `Claude Code answered without the list: “${said.slice(0, 220)}${said.length > 220 ? '…' : ''}”` : 'Claude Code didn’t return the list.');
+    throw new Error('Claude Code did not return a structured list. Check the selected read tools and try again.');
   }
 }
 
@@ -159,7 +158,8 @@ const FIND_PROMPT =
 export async function findTools(cwd: string, bin?: string, signal?: AbortSignal): Promise<FoundTool[]> {
   const ask = (model?: string) => claude(cwd, FIND_PROMPT, TOOLS_SCHEMA, [], [], bin, 2 * 60_000, model, signal) as Promise<{ tools?: { name: string; readOnly: boolean }[] }>;
   const r = await ask(loadSettings().agent.quickModel || 'haiku').catch(() => { signal?.throwIfAborted(); return ask(); });
-  return (r.tools ?? [])
+  if (!Array.isArray(r?.tools)) throw new Error('Claude Code did not return a tool catalog. Check the connection and retry.');
+  return r.tools
     .filter((t) => t.name.startsWith('mcp__'))
     .map((t) => ({ name: t.name, server: t.name.split('__')[1] ?? '', readOnly: t.readOnly && looksReadOnly(t.name) }))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -176,10 +176,13 @@ export async function checkWithClaude(cwd: string, project: string, src: FollowS
     'Using only the tools you have, find the conversations, threads or tickets that need a reply or action from me: someone asked me something, mentioned me, or wrote after my last reply (kind "ask"); or a new thread on this topic nobody has answered (kind "new").',
     'Leave out anything where I wrote last, newsletters, notifications and automated mail.',
     'Read only. Never send, reply, post, react, label, move, archive or change anything.',
+    'If a tool returns an original HTTPS message link, include it unchanged in url. Prefer the Outlook webLink or Gmail display_url for mail. Never guess a link.',
     'Return every match; an empty list when there are none.',
   ].join('\n');
   const r = (await claude(cwd, prompt, ITEMS_SCHEMA, tools, deny, bin, undefined, model || undefined, signal)) as { items?: (Omit<FollowItem, 'id' | 'sourceId' | 'at'> & { id: string; at: string })[] };
-  return (r.items ?? []).map((i) => ({
+  if (!Array.isArray(r?.items) || r.items.some(i=>!i || typeof i.id!=='string' || !i.id.trim() || typeof i.title!=='string' || !i.title.trim()))
+    throw new Error('Claude Code did not return a usable list of items. Check the selected tools and try again.');
+  return r.items.map((i) => ({
     // Ids as the source gives them, without the stray spaces or case a model may add.
     id: `${src.id}:${String(i.id).trim().toLowerCase()}`,
     sourceId: src.id,

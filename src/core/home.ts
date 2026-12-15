@@ -79,6 +79,8 @@ export interface HomeEvent {
   project: string;
   tool?: string;
   branch?: string;
+  /** Saved Inbox item to open, even when several messages have the same subject. */
+  messageId?: string;
   /** Messages: where it lives, who wrote last, the link, and whether someone is waiting on you. */
   where?: string;
   from?: string;
@@ -332,7 +334,7 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
   }
   for (const x of needs) {
     if (x.type !== 'message' || x.also || x.at < weekAgo) continue;
-    timeline.push({ at: x.at, kind: 'message', text: x.title, projectId: x.projectId, project: x.project, where: x.where, from: x.from, url: x.url, ask: x.ask });
+    timeline.push({ at: x.at, kind: 'message', messageId: x.id, text: x.title, projectId: x.projectId, project: x.project, where: x.where, from: x.from, url: x.url, ask: x.ask });
   }
   timeline.sort((a, b) => b.at - a.at);
 

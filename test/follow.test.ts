@@ -131,6 +131,8 @@ test('Claude Code checks: no built-in tools, dontAsk, writers denied, and the pr
   assert.equal(items[1].kind, 'new');
   assert.equal(items[1].at, 0, 'no date: the follower keeps the earlier time or uses now');
 
+  writeFileSync(bin, `#!/bin/sh\necho '{"structured_output":{"status":"unavailable"}}'\n`);
+  await assert.rejects(checkWithClaude(dir, 'Harbor', src, 0, found, bin), /usable list/, 'an incomplete reply cannot replace saved results with a successful empty read');
   await assert.rejects(checkWithClaude(dir, 'Harbor', { ...src, tools: ['mcp__claude_ai_Gmail__send_message'] }, 0, [], bin), /read-only tool/);
 });
 

@@ -11,7 +11,12 @@ import { DATA_DIR } from '../settings';
 import { readSecret, saveSecret } from '../keychain';
 import { DAY, HOME, MINUTE } from '../util';
 import { claudeBinary } from '../agent/cli';
-import { checkSlack, testSlack } from './slack';
+import { sharedBrief } from '../shared-context';
+import { ReadingRoom, lookupItem, suggestionProvider } from './reader';
+import type { InboxRequest, ItemRef } from './types';
+import { connectedDetail, limitParts, readCatalog, lookupChannels, lookupWorkspaces, checkConnected, cleanScope } from './connected';
+import type { ReadPreview } from './types';
+import { directConversation, checkSlack, testSlack } from './slack';
 import { checkWithClaude, findTools, looksReadOnly } from './claude';
 import { addServer, removeServer, signIn, testServer, trusted } from './mcp';
 import { projectTerms, relevance } from './relevance';
@@ -56,14 +61,18 @@ function write(p: Project, f: FollowFile): void {
   for (const [id, at] of Object.entries(f.done)) if (at < Date.now() - 30 * DAY) delete f.done[id];
   // Whole or not at all: a crash mid-write leaves the previous file.
   const tmp = `${file(p)}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(f, null, 2));
+  writeFileSync(tmp, JSON.stringify(f, null, 2), { mode: 0o600 });
   renameSync(tmp, file(p));
 }
 
 /** Open: not marked done, or something new happened after you did. */
-const open = (f: FollowFile) => f.items.filter((i) => !(f.done[i.id] >= i.at)).sort((a, b) => b.at - a.at);
+const visible = (f: FollowFile, i: FollowItem) => !f.muted?.includes(i.id) && !(f.done[i.id] >= i.at);
+const isSlack = (s:FollowSource) => s.kind==='slack' || s.binding?.scope.service==='slack' || !!s.tools?.some(t=>/slack/i.test(t));
+const open = (f: FollowFile) => f.items.filter(i => visible(f,i)).sort((a, b) => b.at - a.at);
 
 export class Follower extends EventEmitter {
+  private reader = new ReadingRoom();
+  private previews = new Map<string, { project: string; root: string; before?: string; source: FollowSource; items: FollowItem[]; at: number; coverage?: string }>();
   private timer?: NodeJS.Timeout;
   private running = new Set<string>();
   private signingIn = new Set<string>();
@@ -123,17 +132,9 @@ export class Follower extends EventEmitter {
     try {
       if (!src) return;
       const since = Date.now() - src.lookbackDays * DAY;
-      if (this.runtime.read) {
-        items = await this.runtime.read(p, src, since, (read(p).found ?? []).map((t) => t.name));
-      } else if (src.kind === 'slack') {
-        const { value } = await readSecret(SLACK.account, SLACK.env);
-        if (!value) throw new Error('Paste a Slack user token first.');
-        items = await checkSlack(src, value, since);
-      } else {
-        const deny = (read(p).found ?? []).map((t) => t.name);
-        items = await checkWithClaude(p.root, p.name, src, since, deny, undefined, this.engine.settings?.agent?.checkModel);
-      }
-      status = { checkedAt: Date.now(), found: items.length };
+      const result = await this.readSource(p,src,since);
+      items = result.items;
+      status = { checkedAt: Date.now(), found: items.length, coverage:result.coverage };
     } catch (e) {
       status = { checkedAt: Date.now(), error: (e as Error).message.slice(0, 300) };
     } finally {
@@ -154,6 +155,31 @@ export class Follower extends EventEmitter {
     this.emit('changed', p.id);
   }
 
+  async catalog(id: string, refresh: boolean) {
+    return readCatalog((await this.project(id)).root,refresh);
+  }
+
+  async workspaces(id:string) {
+    return lookupWorkspaces((await this.project(id)).root);
+  }
+
+  async channels(id: string, name: string, team:string) {
+    return lookupChannels((await this.project(id)).root,name,team);
+  }
+
+  private async readSource(p: Project, src: FollowSource, since: number, preview = false): Promise<{items:FollowItem[]; coverage?:string; identity?:string}> {
+    const deny = (read(p).found ?? []).map(t => t.name);
+    if (this.runtime.read) return { items:await this.runtime.read(p,src,since,deny) };
+    if (src.kind === 'codex') return checkConnected(p.root, preview ? src : structuredClone(src), since,preview);
+    if (src.kind === 'slack') {
+      const { value } = await readSecret(SLACK.account,SLACK.env);
+      if (!value) throw new Error('Direct Slack access is missing. Edit this source to choose a connection.');
+      return { items:await checkSlack(src,value,since) };
+    }
+    if (src.kind !== 'claude') throw new Error('Choose the source connection again.');
+    return { items:await checkWithClaude(p.root,p.name,src,since,deny,undefined,this.engine.settings?.agent?.checkModel) };
+  }
+
   /** What was read for everything and is about this project, by the project's own words. */
   private async related(p: Project, f: FollowFile): Promise<Pick<FollowView, 'related' | 'terms' | 'everywhere' | 'sharedSources' | 'matchRules'>> {
     if (p.id === EVERYWHERE) return { related: [], terms: [], everywhere: 0, sharedSources: [], matchRules: [] };
@@ -168,7 +194,7 @@ export class Follower extends EventEmitter {
     const terms = projectTerms(p, work?.features ?? [], f.keywords);
     const mine = new Set(f.items.map((i) => i.id));
     const related = open(all)
-      .filter((i) => !mine.has(i.id))
+      .filter((i) => !mine.has(i.id) && visible(f,i))
       .map((i) => ({ ...i, match: relevance(i, terms) ?? '' }))
       .filter((i) => i.match);
     const matchRules: NonNullable<FollowView['matchRules']> = [
@@ -193,6 +219,7 @@ export class Follower extends EventEmitter {
     const p = await this.project(projectId);
     const f = read(p);
     const items = open(f);
+    const provider = suggestionProvider(this.engine.settings?.agent);
     let metadata = await this.runtime.metadata?.();
     if (!metadata) {
       const slack = await readSecret(SLACK.account, SLACK.env);
@@ -204,19 +231,62 @@ export class Follower extends EventEmitter {
       items,
       ...(await this.related(p, f)),
       keywords: f.keywords ?? [],
-      done: f.items.length - items.length,
+      done: f.items.filter(i => f.done[i.id] >= i.at).length,
+      muted:f.muted ?? [],
+      pins:f.pins ?? [],
+      tracked:f.tracked ?? [],
+      defaultSlack:f.sources.find(s=>s.id===f.defaultSlack && isSlack(s))?.id ?? f.sources.find(isSlack)?.id,
+      suggestions:provider && {...provider,auto:f.autoDraftKey===provider.key,briefAvailable:p.id!==EVERYWHERE && !!sharedBrief(p)},
+      hidden:[...f.items,...(p.id === EVERYWHERE ? [] : open(read(EVERYWHERE_PROJECT)))].filter(i => !visible(f,i)).map(i => ({...i,muted:!!f.muted?.includes(i.id)})),
       ...metadata,
       servers: (f.servers ?? []).map((s) => (this.signingIn.has(`${p.id}:${s.name}`) ? { ...s, status: { state: 'signing-in', checkedAt: Date.now() } } : s)),
     };
   }
 
-  async saveSource(projectId: string, patch: Partial<FollowSource>): Promise<FollowView> {
+  async preview(projectId: string, patch: Partial<FollowSource>): Promise<ReadPreview> {
     const p = await this.project(projectId);
+    const file = read(p);
+    const previous = file.sources.find(s => s.id === patch.id);
+    if (patch.id && !previous) throw new Error('That source was removed. Open setup again.');
+    const source = this.source(patch,previous);
+    const at = Date.now();
+    const result = await this.readSource(p,source,at-source.lookbackDays*DAY,true);
+    const items = result.items.map(i => i.at ? i : {...i,at:file.items.find(old => old.id === i.id)?.at ?? at});
+    const key = crypto.randomUUID();
+    for (const [k,v] of this.previews) if (v.at < Date.now()-5*MINUTE) this.previews.delete(k);
+    if (this.previews.size >= 12) this.previews.delete(this.previews.keys().next().value!);
+    const ttl = at + 5 * MINUTE - Date.now();
+    if (ttl <= 0) throw new Error('The read took too long. Preview this source again.');
+    setTimeout(() => this.previews.delete(key), ttl).unref();
+    this.previews.set(key,{project:projectId,root:p.root,before:JSON.stringify(previous),source,items,at,coverage:result.coverage});
+    return { key, sourceId:source.id, examples:items.slice(0,3), count:items.length, summary:[source.label, result.identity, source.lookbackDays+' days'].filter(Boolean).join(' · '), coverage:result.coverage };
+  }
+
+  async apply(projectId: string, key: string) {
+    const p = await this.project(projectId);
+    const preview = this.previews.get(key);
+    if (!preview || preview.project !== projectId || preview.root !== p.root || preview.at < Date.now()-5*MINUTE) throw new Error('Preview this source again before saving.');
+    this.previews.delete(key);
+    const { source, items, at, coverage } = preview;
     const f = read(p);
-    const at = f.sources.findIndex((s) => s.id === patch.id);
-    const prev = at >= 0 ? f.sources[at] : undefined;
+    const idx = f.sources.findIndex(s => s.id === source.id);
+    if (JSON.stringify(f.sources[idx]) !== preview.before || this.running.has(p.id+':'+source.id) || (f.status[source.id]?.checkedAt ?? 0) > at)
+      throw new Error('The source changed during preview. Refresh and preview again.');
+    if (idx < 0) f.sources.push(source);
+    else f.sources[idx] = source;
+    if (isSlack(source) && !f.defaultSlack) f.defaultSlack=source.id;
+    if (!isSlack(source) && f.defaultSlack===source.id) delete f.defaultSlack;
+    f.items = [...f.items.filter(i => i.sourceId !== source.id),...items];
+    f.status[source.id] = { checkedAt:at,lastSuccessAt:at,found:items.length,coverage };
+    write(p,f);
+    this.emit('changed',p.id);
+    return this.view(p.id);
+  }
+
+  private source(patch: Partial<FollowSource>, prev?: FollowSource): FollowSource {
     const kind = patch.kind ?? prev?.kind;
-    if (kind !== 'slack' && kind !== 'claude') throw new Error('Pick Slack or Claude Code.');
+    if (kind !== 'slack' && kind !== 'claude' && kind !== 'codex') throw new Error('Choose a connection.');
+    if (![patch.everyMin,patch.lookbackDays].every(x => x === undefined || Number.isFinite(x))) throw new Error('Choose a valid update interval and date range.');
     const s: FollowSource = {
       id: prev?.id ?? crypto.randomBytes(5).toString('hex'),
       kind,
@@ -225,7 +295,15 @@ export class Follower extends EventEmitter {
       everyMin: Math.max(kind === 'claude' ? 5 : 2, Math.min(24 * 60, Math.round(Number(patch.everyMin ?? prev?.everyMin ?? (kind === 'claude' ? 30 : 10))))),
       lookbackDays: Math.max(1, Math.min(30, Math.round(Number(patch.lookbackDays ?? prev?.lookbackDays ?? 3)))),
     };
-    if (kind === 'slack' && (patch.slackMode ?? prev?.slackMode) === 'mentions') {
+    if (patch.manual === true) { s.manual = true; s.enabled = false; }
+    if (kind === 'codex') {
+      const scope = cleanScope(patch.binding?.scope);
+      s.binding = {scope, fingerprints:{}};
+      s.enabled = false;
+      s.manual = true;
+      if (scope.service === 'gmail') s.purpose = 'email';
+      if (!s.label) s.label = scope.service === 'slack' ? 'Slack · '+(scope.name ? '#'+scope.name : scope.channel) : scope.service === 'gmail' ? 'Gmail' : 'Jira · '+scope.key;
+    } else if (kind === 'slack' && (patch.slackMode ?? prev?.slackMode) === 'mentions') {
       // Anywhere in the workspace: threads that mention you, from Slack search.
       s.slackMode = 'mentions';
       if (!s.label) s.label = 'Slack mentions';
@@ -241,6 +319,17 @@ export class Follower extends EventEmitter {
       if (!s.tools.length) throw new Error('Pick at least one read-only tool.');
       if (!s.label) s.label = s.watch.slice(0, 40) || 'Claude Code';
     }
+    return s;
+  }
+
+  async saveSource(projectId: string, patch: Partial<FollowSource>): Promise<FollowView> {
+    const p = await this.project(projectId);
+    const f = read(p);
+    const at = f.sources.findIndex(s => s.id === patch.id);
+    const prev = at >= 0 ? f.sources[at] : undefined;
+    if (patch.id && !prev) throw new Error('This source was removed. Open setup again.');
+    if (patch.kind === 'codex' || prev?.kind === 'codex') throw new Error('Preview the Codex read before saving.');
+    const s = this.source(patch,prev);
     if (prev) f.sources[at] = s;
     else f.sources.push(s);
     // Settings changed: the next tick reads it again.
@@ -256,9 +345,72 @@ export class Follower extends EventEmitter {
     f.sources = f.sources.filter((s) => s.id !== sourceId);
     f.items = f.items.filter((i) => i.sourceId !== sourceId);
     delete f.status[sourceId];
+    f.pins = f.pins?.filter(id => id !== sourceId);
+    if (f.defaultSlack===sourceId) delete f.defaultSlack;
+    f.tracked=f.tracked?.filter(id=>!id.startsWith(sourceId+':'));
+    f.muted = f.muted?.filter(id => !id.startsWith(sourceId+':'));
+    for (const id of Object.keys(f.done)) if (id.startsWith(sourceId+':')) delete f.done[id];
     write(p, f);
     this.emit('changed', p.id);
     return this.view(projectId);
+  }
+
+  async preferences(projectId:string, action:'track'|'primary'|'drafts', id:string, on:boolean, at?:number) {
+    const p=await this.project(projectId);
+    if (action==='track' && on) lookupItem(await this.view(p.id),{id,at:at!});
+    const f=read(p);
+    if (action==='drafts') {
+      const key=suggestionProvider(this.engine.settings?.agent)?.key;
+      if (on && (!key || key!==id)) throw new Error('Check the selected answer provider first.');
+      f.autoDraftKey=on ? key : undefined;
+    } else if (action==='primary') {
+      if (!f.sources.some(s=>s.id===id && isSlack(s))) throw new Error('Select a Slack source in this project.');
+      f.defaultSlack=id;
+    } else {
+      const tracked=new Set(f.tracked);
+      if (on) tracked.add(id); else tracked.delete(id);
+      if (tracked.size>200) throw new Error('Untrack an older item to follow more messages.');
+      f.tracked=[...tracked];
+    }
+    write(p,f);
+    this.emit('changed',p.id);
+    return this.view(p.id);
+  }
+
+  async detail(projectId:string, ref:ItemRef, thread:boolean) {
+    const p=await this.project(projectId);
+    const {item,source,shared}=lookupItem(await this.view(p.id),ref);
+    if (source.status.refreshNeeded || source.status.error) throw new Error('Refresh this source to read the latest conversation.');
+    let detail;
+    if (source.kind==='codex' && source.binding) {
+      detail=await connectedDetail(shared ? EVERYWHERE_PROJECT.root : p.root,source,item,thread);
+    } else if (source.kind==='slack') {
+      const {value}=await readSecret(SLACK.account,SLACK.env);
+      if (!value) throw new Error('Direct Slack is unavailable.');
+      detail=limitParts(await directConversation(item,value));
+    } else throw new Error('Only the saved excerpt is available. Open the original for more.');
+    lookupItem(await this.view(p.id),ref);
+    return this.reader.remember(p.id,ref,detail);
+  }
+
+  async assist(projectId:string, request:InboxRequest,signal?:AbortSignal) {
+    const p=await this.project(projectId);
+    const view=await this.view(p.id);
+    return this.reader.suggest(p.id,view,this.engine.settings.agent,request,
+      p.id!==EVERYWHERE && request.includeBrief ? sharedBrief(p) : undefined,undefined,signal);
+  }
+
+  async pin(projectId:string, sourceId:string, on:boolean) {
+    const p = await this.project(projectId);
+    const f = read(p);
+    if (!f.sources.some(s => s.id===sourceId) && !read(EVERYWHERE_PROJECT).sources.some(s => s.id===sourceId))
+      throw new Error('This view is no longer available.');
+    const pins = new Set(f.pins);
+    if (on) pins.add(sourceId); else pins.delete(sourceId);
+    f.pins = [...pins];
+    write(p,f);
+    this.emit('changed',p.id);
+    return this.view(p.id);
   }
 
   async checkNow(projectId: string, sourceId: string): Promise<FollowView> {
@@ -269,29 +421,26 @@ export class Follower extends EventEmitter {
     return this.view(projectId);
   }
 
-  async markDone(projectId: string, itemIds: string[], done: boolean): Promise<FollowView> {
+  async markDone(projectId: string, itemIds: string[], done: boolean, mute = false): Promise<FollowView> {
     const p = await this.project(projectId);
     const f = read(p);
-    // An item shown here because it is about this project lives with the everywhere sources.
-    const own = new Set(f.items.map((i) => i.id));
-    const elsewhere = p.id === EVERYWHERE ? [] : itemIds.filter((id) => !own.has(id));
-    for (const id of itemIds) {
-      if (elsewhere.includes(id)) continue;
-      if (done) f.done[id] = Date.now();
-      else delete f.done[id];
+    // A project action on a shared thread belongs only to this project.
+    const shared = itemIds.some(id=>!f.items.some(i=>i.id===id)) ? (await this.related(p,f)).related : [];
+    // A source may have refreshed while we calculated the matching project terms.
+    const latest = read(p);
+    const known = new Map([...latest.items,...shared].map(i => [i.id,i]));
+    const muted = new Set(latest.muted);
+    for (const id of itemIds.slice(0,500)) {
+      const item = known.get(id);
+      if (!done) {
+        delete latest.done[id];
+        muted.delete(id);
+      } else if (item && mute) muted.add(id);
+      else if (item) latest.done[id] = item.at;
     }
-    write(p, f);
-    if (elsewhere.length) {
-      const all = read(EVERYWHERE_PROJECT);
-      const known = new Set(all.items.map((i) => i.id));
-      for (const id of elsewhere) {
-        if (!known.has(id)) continue;
-        if (done) all.done[id] = Date.now();
-        else delete all.done[id];
-      }
-      write(EVERYWHERE_PROJECT, all);
-      this.emit('changed', EVERYWHERE);
-    }
+    latest.muted = [...muted];
+    if (done) latest.tracked=latest.tracked?.filter(id=>!itemIds.includes(id));
+    write(p,latest);
     this.emit('changed', p.id);
     return this.view(projectId);
   }
@@ -387,7 +536,7 @@ export class Follower extends EventEmitter {
         return {
           projectId: p.id,
           items: open(f),
-          sources: f.sources.filter((s) => s.enabled).length,
+          sources: f.sources.filter((s) => s.enabled || s.manual).length,
           errors: Object.values(f.status).filter((s) => s.error).length,
           list: f.sources.map((s) => ({ ...s, status: { ...(f.status[s.id] ?? {}), running: this.running.has(`${p.id}:${s.id}`) || undefined } })),
         };

@@ -31,6 +31,9 @@ export interface ConnectedTool {
 
 const STATES: [string, ToolState][] = [
   ['✔ Connected', 'connected'],
+  ['✓ Connected', 'connected'],
+  ['Connected', 'connected'],
+  ['! Connected', 'connected'],
   ['! Needs authentication', 'needs-sign-in'],
   ['✘ Failed to connect', 'failed'],
   ['- Not configured', 'not-configured'],
@@ -81,7 +84,7 @@ async function list(cwd: string, fresh: boolean): Promise<Omit<ConnectedTool, 's
   if (!bin) throw new Error('Claude Code CLI not found. Set its path in Settings.');
   const res = await run(bin, ['mcp', 'list'], { cwd, env: childEnv(bin), timeoutMs: 90_000 });
   const tools = parseMcpList(res.stdout);
-  if (!tools.length && res.code !== 0) throw new Error((res.stderr || res.stdout).trim().slice(0, 200) || 'Claude Code didn’t list its tools.');
+  if (!tools.length && res.code !== 0) throw new Error('Claude Code didn’t list its tools. Check its CLI path and sign-in, then choose Check again.');
   listed.set(cwd, { at: Date.now(), tools });
   return tools;
 }

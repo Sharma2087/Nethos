@@ -23,6 +23,6 @@ export function sourceFreshness(source: Pick<FollowSource, 'enabled' | 'everyMin
   state: 'paused' | 'checking' | 'never' | 'error' | 'stale' | 'fresh'; lastSuccessAt?: number;
 } {
   const lastSuccessAt = lastSuccessfulRead(source.status);
-  const state = !source.enabled ? 'paused' : source.status.running ? 'checking' : source.status.error ? 'error' : !lastSuccessAt ? 'never' : source.status.refreshNeeded || now - lastSuccessAt > source.everyMin * 60_000 ? 'stale' : 'fresh';
+  const state = source.status.running ? 'checking' : source.status.error ? 'error' : !source.enabled ? 'paused' : !lastSuccessAt ? 'never' : source.status.refreshNeeded || now - lastSuccessAt > source.everyMin * 60_000 ? 'stale' : 'fresh';
   return { state, lastSuccessAt };
 }

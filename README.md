@@ -9,13 +9,14 @@ A macOS workspace for following Claude Code, Codex and Cursor across Git branche
 | I want to… | Where to start | What to look for |
 | --- | --- | --- |
 | Try it without a project | Run the demo below and open the [Harbor walkthrough](docs/harbor-walkthrough.md) | Simulate a message pickup without contacting a provider. |
-| Track a sprint, cycle or ticket list | **Plan → Trackers → Set up** | Choose Jira, Linear or a Markdown plan in your repo. Use **Preview scope** to check counts and points. New Jira and Linear connections default to **Track only**. |
+| [Follow a channel or mailbox](docs/inbox-and-home.md#the-inbox) | **Connected tools → Show for → Set up for Home** | Select a supported connection. Choose a channel or mail rule, then **Preview read → Save source**. Pin a project view from **Inbox**. |
+| Track a sprint, cycle or ticket list | **Plan → Trackers → Add source** | For Jira or Linear choose **Track work for forecasts**, or pick a Markdown plan in your repo. Use **Preview scope** to check counts and points. New Jira and Linear connections default to **Track only**. |
 | [Watch two branches while I work](docs/intelligent-integration.md#background-checks) | **Settings → Background checks → Check readiness** | Follow local commits for conflicts or allow a single untested branch from two finished, unchanged commits. No model calls or pushes. |
 | Learn the current section | **Info → Tutorial** beside the project tabs, or **Guide → Tutorials** | Follow a fictional Harbor example with **Play** or **Next**. [See the merge order tutorial](ui/public/handbook/harbor-merge-help.png). |
 | [Ask about a saved widget](ui/public/Nethos-Manual.md#chat-with-an-expanded-widget) | **Home or Overview → Expand widget → Chat** | Check an answer against cited rows. In **Edit view**, try a searchable directory, compare the preview and apply it. **Versions** lets you go back. |
 | Get directions | **Guide → Ask a question → Local handbook** | Ask “Why is my request still queued?” Open the matching illustrated reference. |
 | Give a coding assistant the product spec | [Read the agent guide](ui/public/Nethos-Agent-Guide.md) or choose **Guide → Agent guide → Copy agent guide** | The same standalone Markdown works in any chat. It contains no live workspace data. |
-| Let an agent see current work | **Connected tools → Set up an agent** | Check the project and branch returned by `my_context`. This optional connection can record claims, notes and reports. |
+| Let an agent see current work | **Connected tools → Advanced connections and agent permissions → Set up an agent** | Check the project and branch returned by `my_context`. This optional connection can record claims, notes and reports. |
 
 Nethos was previously called CrossOver. For a source checkout, ask your agent to read `ui/public/Nethos-Agent-Guide.md` and explain the next step using the actual control names. After building, `./bin/nethos guide` prints the same guide even when the app is closed.
 
@@ -36,7 +37,7 @@ The demo uses a temporary profile with local session readers disabled. On Home, 
 
 ## Use your own projects
 
-Run `npm run app` to open the regular desktop app. It looks for local coding sessions on launch and saves project state on your Mac. You can skip the demo and run this command immediately after `npm ci`.
+Run `npm run app` to open the regular desktop app. On macOS it builds and reuses a local `Nethos.app`. Quit that build before rebuilding. Developers can use `npm run app:dev` to launch unbundled Electron. It looks for local coding sessions on launch and saves project state on your Mac. You can skip the demo and run this command immediately after `npm ci`.
 
 1. Open **Projects → + New** and map a checkout. Confirm the base branch in the project header.
 2. Open **Coordinate → Threads** to review questions and match conversations to their branches.

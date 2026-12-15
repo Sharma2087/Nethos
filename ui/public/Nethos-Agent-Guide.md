@@ -27,13 +27,17 @@ This is a static product reference. It contains no live project data and grants 
 | What did we agree on? | **Coordinate → Decisions** | Read the question and answer. Agent notes are unverified. Share with project opens a separate review. Copy for AGENTS.md only fills the clipboard. |
 | How do I supervise a goal? | **Coordinate → Project loop → Set up with me** | Choose Code with review, state a completion check and select the threads. Save without starting. Check the preview and permission settings before enabling actions. |
 | Which change can land? | **Plan → Merge order** and **Health → Branch risks** | Check branch tips, migrations, open merge requests (MRs), approvals and CI for the correct revision. A clean Git result alone cannot prove behavior. |
-| Which work counts? | **Plan → Trackers → Set up** or **Edit scope**. Find Jira projects and epics or Linear teams and projects. Follow the current sprint or cycle, pin one, or include or exclude specific issues. For a local plan, choose **Docs in the repo → Browse Markdown files**. Check **Preview scope** against a known ticket, its points and one expected exclusion before **Apply to project**. **Track only** disables ticket creation in the tracker. Removing work from scope leaves the source intact. |
+| Which work counts? | **Plan → Trackers → Add source** or **Edit scope**. Choose **Track work for forecasts** for Jira or Linear. Find Jira projects and epics or Linear teams and projects. Follow the current sprint or cycle, pin one, or include or exclude specific issues. For a local plan, choose **Docs in the repo → Browse Markdown files**. Check **Preview scope** against a known ticket, its points and one expected exclusion before **Apply to project**. **Track only** disables ticket creation in the tracker. Removing work from scope leaves the source intact. |
 | Can I trust a date? | **Plan → Trackers**, then **Features** and **Forecast** | Verify ticket scope and dependencies. Explain assumptions and missing data. A forecast is an estimate. |
 | What changed on this branch? | **Work → select the branch** | Compare the checkout, commits and linked sessions. Uncommitted edits can be outside the review. |
 | How do I ask about current work? | **Project → Ask** | Check the provider and scope. Quick uses a digest. Deep can inspect additional sources. Inspect what will be shared first. |
 | Can I ask about a chart or redesign it? | **Saved widget → Expand widget → Chat** | In **Ask**, check the provider, outgoing rows and recent turns before sending. Check citations against the source. **Edit view → Preview → Compare saved → Show preview → Apply** saves the design. **Versions → Preview undo** uses current data. |
 | How do I keep a view? | **Home or project Overview → Ask for a widget** | Preview the scope and values. Save, expand, edit or refresh. Removed widgets can be restored. Delete permanently discards a widget. |
-| How do I read an external source? | **Connected tools → Tools hub** | Select the project, account and permitted read. Try Read now. Scheduled refresh requires separate permission. Review matched items in Inbox where applicable. |
+| How do I follow Slack or email? | **Connected tools → Show for → Set up for Home** or **Project → Inbox** | Check Read through. For Slack via Codex, find a joined channel or paste its ID. Only Direct Slack needs a token. Preview read, check coverage and Save source. |
+| Can I read a message and prepare a reply? | **Inbox → select message → Draft reply** | Track keeps an open item in Tracking. Explain when only an excerpt is available. Summarize uses up to 20 visible excerpts. Auto drafts start off. Full text and the project brief require separate choices for manual drafts. Copy draft leaves sending to the user. |
+| Why did a read fail? | **Inbox → select source** | Check the provider, account, scope and last success. Retry read uses the same route. Never presume empty results or switch providers without asking. |
+| Where can I reuse it? | **Inbox → select source → Pin to Overview** | Pinning reuses saved results. In Ask, review the draft and destination before sending anything. |
+| How do I read an external source? | **Connected tools → Advanced connections and agent permissions → Tools hub** | Select the project, account and permitted read. Try Read now. Scheduled refresh requires separate permission. Review matched items in Inbox where applicable. |
 
 ## One decision across two agents
 
@@ -50,7 +54,7 @@ A useful answer might be “Keep the old route for now. Git found no conflicts, 
 
 ## When a coding agent is connected
 
-Product guidance alone needs no connection. **Connected tools → Set up an agent** shows the command for Claude Code or Codex. Review it in the intended checkout. Cursor session reading is available, but its agent setup is unverified. A manager connection has broader scope and is unnecessary for a single project.
+Product guidance alone needs no connection. **Connected tools → Advanced connections and agent permissions → Set up an agent** shows the command for Claude Code or Codex. Review it in the intended checkout. Cursor session reading is available, but its agent setup is unverified. A manager connection has broader scope and is unnecessary for a single project.
 
 - The worker's `my_context` check-in can retrieve project information and pick up addressed messages. The thread identity comes from the host. Never guess another thread's identity. For shared requests the main thread must map unambiguously to one project.
 - Use `who_is_on`, `overlaps`, `decisions`, `what_landed` and `is_ready` for relevant facts when available. Check freshness and limits. A file claim records intent. Other agents can still change the file.

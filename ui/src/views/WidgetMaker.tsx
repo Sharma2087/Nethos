@@ -491,11 +491,11 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
           }}>Start over</button>}
           <span className="spacer" />
           {busy === 'draft' && <button className="btn" disabled={!job || job.id !== currentJob.current} onClick={() => void leave(true)}>Continue in background</button>}
-          <button className="btn" onClick={() => void leave(false)} disabled={locked || (busy === 'draft' && job?.id !== currentJob.current)}>Cancel</button>
-          {editing && (spec?.kind==='data' || spec?.kind==='query') && <button className="btn" title="Make an independent copy with manual refresh" disabled={!canSave} onClick={()=>void save(true)}>Save a copy</button>}
-          <button className="btn primary" disabled={!canSave} onClick={()=>void save()}>
+          <button className="btn" onClick={() => void leave(false)} disabled={locked || (busy === 'draft' && job?.id !== currentJob.current)}>{choosingSource && !editing ? 'Close' : 'Cancel'}</button>
+          {!choosingSource && editing && (spec?.kind==='data' || spec?.kind==='query') && <button className="btn" title="Make an independent copy with manual refresh" disabled={!canSave} onClick={()=>void save(true)}>Save a copy</button>}
+          {(!choosingSource || editing) && <button className="btn primary" disabled={!canSave} onClick={()=>void save()}>
             {busy === 'save' && <Spinner />}{editing ? 'Save changes' : place ? 'Add to Overview' : 'Add to Home'}
-          </button>
+          </button>}
         </div>}
       </dialog>
   );

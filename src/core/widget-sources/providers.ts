@@ -50,13 +50,19 @@ function sourceTool(server: Record<string, unknown>, tool: Record<string, unknow
   const id = { provider: 'codex' as const, server: String(server.name), tool: name };
   const identity = [id, server.pluginId, server.httpOrigin, object(server.serverInfo) ? server.serverInfo.name : null,
     schema, tool.outputSchema, annotations, tool.description];
-  const fingerprint = createHash('sha256').update(canonical(identity)).digest('hex');
   let reason: string | undefined;
   if (server.runtimeStatus !== 'connected' || server.authStatus === 'notLoggedIn' || server.toolsError) reason = 'Check this connection in Codex and retry.';
   else if (!looksReadOnly(name.replace(/\.|__+/g, '_')) || /credential|password|private[_-]?key|secret|access[_-]?token/i.test(name) ||
       annotations.readOnlyHint !== true || annotations.destructiveHint === true)
     reason = 'This tool does not declare a supported read-only operation.';
   else if (!supportedWidgetInput(schema)) reason = 'This tool uses inputs the widget cannot safely validate.';
+  // Never serialize a rejected tool's arbitrary schema. One unsupported description
+  // must not block the other services on the same host.
+  let fingerprint = '';
+  if (!reason) {
+    try { fingerprint = createHash('sha256').update(canonical(identity)).digest('hex'); }
+    catch { reason = 'This tool description exceeds the supported nesting limit.'; }
+  }
   return { ...id, fingerprint, description: typeof tool.description === 'string' ? tool.description.slice(0, 500) : '',
     inputSchema: reason ? {} : schema, callable: !reason, ...(reason ? { reason } : {}) };
 }
@@ -166,6 +172,47 @@ function toolPayload(result: Record<string, unknown>) {
   const bytes = Buffer.byteLength(canonical(payload));
   if (bytes > 1024 * 1024) throw new Error('The source returned too much data. Narrow the filters.');
   return payload;
+}
+
+/** Read a bounded group of named operations in the same project and host session.
+ * The caller provides the allowlist. No renderer-supplied method names or raw RPC. */
+export async function withInboxReads<T>(cwd: string, names: string[], pins: Record<string,string> | undefined,
+  visit: (read: (name: string, args: Record<string,unknown>) => Promise<unknown>, fingerprints: Record<string,string>) => Promise<T>, optional:string[] = []): Promise<T> {
+  const deadline = hostTimeout();
+  return withCodexTools(resolveHost('codex'), realpathSync(cwd), deadline, async (request, threadId) => {
+    const inventory = await codexInventory(request, threadId, deadline, 'codex_apps');
+    const fingerprints: Record<string,string> = {};
+    for (const name of names) {
+      const tool = inventory.tools.find(t => t.server === 'codex_apps' && t.tool === name && t.callable);
+      if (!tool) throw new Error('This read is unavailable in Codex. Check the connector in this project and retry.');
+      if (pins && pins[name] !== tool.fingerprint) throw new Error('The Codex connector changed. Edit the source and preview it again.');
+      fingerprints[name] = tool.fingerprint;
+    }
+    // Record optional detail tools during a preview, without calling them or
+    // requiring extra access to follow a channel or mailbox.
+    for (const name of optional) {
+      const tool = inventory.tools.find(t => t.server === 'codex_apps' && t.tool === name && t.callable);
+      if (tool) fingerprints[name] = tool.fingerprint;
+    }
+    return visit(async (name,args) => {
+      if (!names.includes(name)) throw new Error('Choose this read first.');
+      const tool = inventory.tools.find(t => t.server === 'codex_apps' && t.tool === name && t.callable)!;
+      // Without this option newer Slack hosts return a human-readable thread
+      // with no reliable per-reply identity. Older hosts can return rows directly.
+      if (name === 'slack.slack_read_thread' && object(tool.inputSchema.properties) &&
+          object(tool.inputSchema.properties.include_structured_content))
+        args = { ...args, include_structured_content: true };
+      validateWidgetArguments(args,tool.inputSchema);
+      const result = await request('mcpServer/tool/call', { threadId, server:tool.server, tool:name, arguments:args });
+      if (result.isError) {
+        if (name==='slack.slack_read_thread') throw new Error('Could not read replies. Check channel access or open this conversation in Slack.');
+        if (name==='slack.slack_read_channel') throw new Error('Codex could not read this channel. Check the selected workspace, channel membership and history permission.');
+        if (name.startsWith('gmail.')) throw new Error('Codex could not read Gmail. Check the mailbox connection and access for these filters.');
+        if (name.startsWith('atlassian.')) throw new Error('Codex could not read Jira. Check the site, project key and issue access.');
+      }
+      return toolPayload(result);
+    }, fingerprints);
+  });
 }
 
 type ReadPage = (args: Record<string, unknown>) => Promise<unknown>;

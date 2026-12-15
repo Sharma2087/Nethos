@@ -169,3 +169,21 @@ test('a task refresh reads every result page on one verified connection with onl
   await assert.rejects(readWidgetTaskCounts({...binding,tool:changed}, f.dir, undefined, f.bin), /filter/);
   assert.equal(f.log().slice(before).filter(f => f.method === 'mcpServer/tool/call').length,1);
 });
+
+test('unsupported Slack descriptors never block eligible tools, even on refresh', async t => {
+  const f = fixture(t);
+  let deep: object = {};
+  for (let n = 0; n < 32; n++) deep = { inner: deep };
+  const edit = { name:'slack.slack_edit_message', annotations:{readOnlyHint:false}, inputSchema:deep };
+  const read = { ...task, name:'slack.slack_read_channel' };
+  const invalid = { ...task, name:'slack.slack_read_list', outputSchema:deep };
+  const mail = { ...task, name:'gmail.list_messages' };
+  for (const order of [[edit, read, invalid, mail], [mail, invalid, read, edit]]) {
+    f.set({ servers:[server(Object.fromEntries(order.map(v => [v.name,v])))] });
+    const {tools} = await f.discover();
+    assert.deepEqual(tools.filter(x => x.callable).map(x => x.tool).sort(),[mail.name,read.name]);
+    assert.ok(tools.filter(x => !x.callable).every(x => !x.fingerprint));
+    await callWidgetTool(tools.find(x=>x.tool===read.name)!,{project:'Q'},f.dir,undefined,f.bin);
+  }
+  assert.ok(f.log().filter(x=>x.method==='mcpServer/tool/call').every(x=>x.params.tool===read.name));
+});

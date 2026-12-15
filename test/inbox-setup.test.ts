@@ -77,6 +77,15 @@ test('shared email is configured once, routed per project, persists across resta
   assert.deepEqual(a.keywords, ['Acme']); assert.equal(a.sharedSources?.length, 1);
   assert.equal(a.sharedSources?.[0].purpose, 'email', 'explicit email setup survives restart without relying on a vendor name');
   assert.equal(reads, 1, 'restart preserves shared setup and cached messages without a duplicate read');
+  const renewal = a.related.find(i => i.title==='Acme renewal')!;
+  b = await follower.saveKeywords('b',['Acme']);
+  assert.ok(b.related.some(i=>i.id===renewal.id));
+  a = await follower.markDone('a',[renewal.id],true);
+  assert.ok(!a.related.some(i=>i.id===renewal.id));
+  assert.ok((await follower.view('b')).related.some(i=>i.id===renewal.id));
+  assert.ok((await follower.view(EVERYWHERE)).items.some(i=>i.id===renewal.id));
+  await follower.markDone('a',[renewal.id],false);
+  await follower.saveKeywords('b',[]);
   failing = true;
   await check();
   a = await follower.view('a');
@@ -98,4 +107,108 @@ test('shared email is configured once, routed per project, persists across resta
   assert.equal(b.related.length, 0, 'a successful current read replaces only that source’s old cached results');
   await assert.rejects(follower.checkNow('a', source.id), /no longer followed/, 'a shared source cannot be refreshed as a project-local source');
   assert.equal(reads, 3, 'all reads used the injected fixture, never a live mailbox or CLI');
+});
+
+test('preview, approval, pin, restart, mute and remove retain project boundaries',async()=>{
+  const {Follower} = await import('../src/core/follow');
+  const projects=['red','blue'].map(id=>({id,slug:id,name:id,root:DATA}));
+  const engine={current:async()=>({projects}),work:async()=>({features:[]})};
+  let reads=0;
+  const runtime={metadata:async()=>({slack:{saved:false},claude:{available:false},trusted:false}),
+    read:async (_p:unknown,s:FollowSource):Promise<FollowItem[]>=>{
+      reads++;
+      return [{id:s.id+':one',sourceId:s.id,where:'#release',title:'Ship Friday',kind:'new',at:Date.now()}];
+    }};
+  let follower=new Follower(engine as never,runtime);
+  const draft:Partial<FollowSource>={kind:'codex',enabled:true,binding:{scope:{service:'slack',channel:'C1234567'},fingerprints:{}}};
+  const preview=await follower.preview('red',draft);
+  assert.equal((await follower.view('red')).sources.length,0);
+  await assert.rejects(follower.apply('blue',preview.key));
+  const v=await follower.apply('red',preview.key);
+  await assert.rejects(follower.apply('red',preview.key));
+  assert.equal(v.sources[0].enabled,false);
+  assert.equal(v.sources[0].manual,true);
+  assert.equal(reads,1);
+  await follower.pin('red',preview.sourceId,true);
+  const id=v.items[0].id;
+  await follower.markDone('red',[id],true,true);
+  follower=new Follower(engine as never,runtime);
+  const cached=await follower.view('red');
+  assert.deepEqual(cached.pins,[preview.sourceId]);
+  assert.equal(cached.items.length,0);
+  assert.equal(cached.hidden![0].muted,true);
+  assert.equal((await follower.markDone('red',[id],false)).items.length,1);
+  assert.equal(reads,1);
+  const pending=await follower.preview('red',{...draft,id:preview.sourceId});
+  const removed=await follower.removeSource('red',preview.sourceId);
+  assert.deepEqual(removed.pins,[]);
+  assert.equal(removed.items.length,0);
+  await assert.rejects(follower.apply('red',pending.key));
+  await assert.rejects(follower.saveSource('red',draft));
+});
+
+test('tracked messages, default Slack connection and opt-in drafts follow a project across restarts',async()=>{
+  const {Follower}=await import('../src/core/follow');
+  const projects=['lime','indigo'].map(id=>({id,slug:id,name:id,root:DATA}));
+  const engine={settings:{agent:{provider:'codex-cli',quickModel:'haiku'}},current:async()=>({projects}),work:async()=>({features:[]})};
+  const runtime={metadata:async()=>({slack:{saved:false},claude:{available:false},trusted:false}),
+    read:async (_p:unknown,s:FollowSource):Promise<FollowItem[]>=>[{id:s.id+':post',sourceId:s.id,where:'#release',title:'Friday',kind:'new',at:Date.now()}]};
+  let f=new Follower(engine as never,runtime);
+  const add=async(channel:string)=>{
+    const pending=await f.preview('lime',{kind:'codex',binding:{scope:{service:'slack',channel},fingerprints:{}}});
+    return f.apply('lime',pending.key);
+  };
+  const first=await add('C0011223');
+  const second=await add('C0099887');
+  assert.equal(second.defaultSlack,first.sources[0].id);
+  assert.equal(first.suggestions?.auto,false);
+  const item=first.items[0];
+  const key=first.suggestions!.key;
+  await f.preferences('lime','primary',second.sources[1].id,true);
+  await f.preferences('lime','track',item.id,true,item.at);
+  await f.preferences('lime','drafts',key,true);
+  f=new Follower(engine as never,runtime);
+  const after=await f.view('lime');
+  assert.equal(after.defaultSlack,second.sources[1].id);
+  assert.deepEqual(after.tracked,[item.id]);
+  assert.equal(after.suggestions?.auto,true);
+  assert.equal((await f.view('indigo')).suggestions?.auto,false);
+  await assert.rejects(f.preferences('indigo','track',item.id,true,item.at));
+  await assert.rejects(f.preferences('indigo','primary',first.sources[0].id,true));
+  await assert.rejects(f.preferences('lime','track',item.id,true,item.at+1));
+  engine.settings.agent.provider='claude-cli';
+  assert.equal((await f.view('lime')).suggestions?.auto,false);
+  await assert.rejects(f.preferences('lime','drafts',key,true));
+  assert.deepEqual((await f.markDone('lime',[item.id],true)).tracked,[]);
+  assert.equal((await f.removeSource('lime',second.sources[1].id)).defaultSlack,first.sources[0].id);
+});
+
+test('drafts and summaries send only selected evidence to a stub model and reject stale, unapproved and cross-project text',async()=>{
+  const {ReadingRoom,suggestionProvider}=await import('../src/core/follow/reader');
+  const room=new ReadingRoom();
+  const agent={provider:'codex-cli'} as never;
+  const config=suggestionProvider(agent)!;
+  const item={sourceId:'s',id:'s:message',title:'Check in',at:1234,where:'Gmail',kind:'ask' as const};
+  const view={items:[item,{...item,id:'other',title:'unrelated'}],related:[],sources:[{id:'s',purpose:'email',status:{}}],suggestions:{...config,auto:false}} as unknown as import('../src/core/follow/types').FollowView;
+  const detail=room.remember('lime',item,{parts:[{text:'Message body'}]});
+  const plain={action:'draft' as const,providerKey:config.key,items:[{id:item.id,at:item.at}]};
+  const modelCalls:string[]=[];
+  const stub=async(_a:unknown,_s:string,c:string)=>{modelCalls.push(c);return {output:'Review me',provider:'Fixture',model:undefined};};
+  const generate=(changes:Partial<import('../src/core/follow/types').InboxRequest>,project='lime')=>room.suggest(project,view,agent,{...plain,...changes},'project brief',stub);
+  await assert.rejects(generate({automatic:true}));
+  await assert.rejects(generate({items:[{id:item.id,at:1235}]}));
+  await assert.rejects(generate({evidence:detail.evidence},'other'));
+  await assert.rejects(generate({action:'summary',evidence:detail.evidence}));
+  assert.equal(modelCalls.length,0);
+  view.suggestions!.auto=true;
+  await assert.rejects(generate({automatic:true,includeBrief:true}));
+  await assert.rejects(generate({automatic:true,evidence:detail.evidence}));
+  await generate({automatic:true});
+  await generate({action:'summary'});
+  assert.doesNotMatch(modelCalls.join(' '),/Message body|project brief|unrelated/);
+  await generate({includeBrief:true,evidence:detail.evidence});
+  assert.match(modelCalls[2],/Message body/);
+  assert.match(modelCalls[2],/project brief/);
+  view.sources[0].status.error='read unavailable';
+  await assert.rejects(generate({}),/Refresh/);
 });

@@ -12,13 +12,14 @@ import { WidgetMaker } from './WidgetMaker';
 import { BranchName, Spinner, StateBadge, toolColor, toolLabel } from '../bits';
 import { ago, isReady, since } from '../format';
 import { ConnectPanel } from './Connect';
+import { SharedMessage, readMessage } from './InboxReader';
 import { NeedRow, SourceForm } from './Inbox';
 import { GuideBot } from '../GuideBot';
 import { Icon, type IconName } from '../icons';
 
 type Notify = (m: string) => void;
 /** Open a project at a tab, or one of its branches. */
-type Open = (projectId: string, tab?: string, branch?: string) => void;
+type Open = (projectId: string, tab?: string, branch?: string, message?:string) => void;
 type Only = 'all' | 'waiting' | 'unanswered';
 
 /** Sources that belong to no one project: Slack mentions, Jira, Drive. */
@@ -41,14 +42,14 @@ const newId = (type: string) => `${type}-${Math.random().toString(36).slice(2, 8
 /** What a source section was added as, and how to set it up. */
 const SOURCE_PRESETS: Record<string, { title: string; blurb: string; source: Partial<FollowSource>; only: 'all' | 'ask'; needs?: 'atlassian' | 'connector'; fits: (x: HomeSource) => boolean }> = {
   'slack-waiting': {
-    title: 'Slack: waiting on your reply',
+    title: 'Direct Slack · Waiting on your reply',
     blurb: 'Threads from the last month that mention you, where you haven’t answered or someone asked again after your reply.',
     source: { kind: 'slack', slackMode: 'mentions', label: 'Slack mentions', lookbackDays: 30, everyMin: 10 },
     only: 'ask',
     fits: (x) => x.kind === 'slack' && x.slackMode === 'mentions',
   },
   'slack-mentions': {
-    title: 'Slack: threads that mention you',
+    title: 'Direct Slack · Mentions',
     blurb: 'Every thread from the last month that mentions you and still has something you haven’t seen through.',
     source: { kind: 'slack', slackMode: 'mentions', label: 'Slack mentions', lookbackDays: 30, everyMin: 10 },
     only: 'all',
@@ -56,11 +57,11 @@ const SOURCE_PRESETS: Record<string, { title: string; blurb: string; source: Par
   },
   jira: {
     title: 'Jira',
-    blurb: 'Issues assigned to you, and issues or comments that mention you, where someone is waiting on you. Read through Atlassian’s MCP server in Claude Code.',
+    blurb: 'Follow recent issues through an Atlassian connector in Codex or Claude Code.',
     source: { kind: 'claude', label: 'Jira', watch: 'Jira: issues assigned to me, and issues or comments that mention me, updated recently, where someone is waiting on my reply', lookbackDays: 7, everyMin: 30 },
     only: 'all',
     needs: 'atlassian',
-    fits: (x) => x.kind === 'claude' && /jira/i.test(x.label),
+    fits: (x) => x.binding?.scope.service==='jira' || (x.kind === 'claude' && /jira/i.test(x.label)),
   },
   drive: {
     title: 'Google Drive',
@@ -72,11 +73,11 @@ const SOURCE_PRESETS: Record<string, { title: string; blurb: string; source: Par
   },
   gmail: {
     title: 'Gmail',
-    blurb: 'Email written to you that you haven’t answered. Read through the claude.ai Gmail connector.',
+    blurb: 'Filter recent messages through Codex or choose approved Gmail reads in Claude Code.',
     source: { kind: 'claude', label: 'Gmail', watch: 'Gmail: threads where someone wrote to me directly and is waiting on my reply; skip newsletters and automated mail', lookbackDays: 3, everyMin: 30 },
     only: 'all',
     needs: 'connector',
-    fits: (x) => x.kind === 'claude' && /gmail|email|mail/i.test(x.label),
+    fits: (x) => x.binding?.scope.service==='gmail' || (x.kind === 'claude' && /gmail/i.test(x.label+' '+x.tools?.join(' '))),
   },
   custom: {
     title: 'Another source',
@@ -89,7 +90,7 @@ const SOURCE_PRESETS: Record<string, { title: string; blurb: string; source: Par
 
 type Entry = { key: string; group: string; label: string; note: string; make: () => Omit<HomeSection, 'id'> };
 const CATALOG: Entry[] = [
-  { key: 'numbers', group: 'At a glance', label: 'Numbers', note: 'Waiting on you, unanswered, agents working, ready to merge, base CI.', make: () => ({ type: 'numbers', cols: 12 }) },
+  { key: 'numbers', group: 'At a glance', label: 'Numbers', note: 'Waiting on you, recent items, agents working, ready to merge, base CI.', make: () => ({ type: 'numbers', cols: 12 }) },
   { key: 'needs', group: 'At a glance', label: 'Needs you', note: 'Agent questions and messages waiting on you, in one list.', make: () => ({ type: 'needs', cols: 7 }) },
   { key: 'projects', group: 'At a glance', label: 'Projects', note: 'A card per project with its numbers.', make: () => ({ type: 'projects', cols: 5 }) },
   { key: 'timeline', group: 'At a glance', label: 'Timeline', note: 'The last week by day: agents’ questions and answers, merges, features done, and messages that came in.', make: () => ({ type: 'timeline', cols: 12, height: 440 }) },
@@ -215,9 +216,9 @@ function Numbers({ home, show, open, follow }: { home: HomeView; show?: (o: Only
       />
       <Tile
         icon="message"
-        label="Unanswered"
+        label="Recent"
         value={t.following ? unanswered : 'Set up'}
-        foot={t.following ? 'threads nobody has answered' : 'Slack, email or Jira'}
+        foot={t.following ? 'recent items to review' : 'Slack, email or Jira'}
         onClick={!t.following ? follow : unanswered && show ? () => show('unanswered') : undefined}
         hint={t.following ? 'Show only these' : 'Add a Slack, email or Jira section'}
       />
@@ -248,7 +249,18 @@ function openWaiting(x: HomeItem, open: Open, openThread: (id: string) => void) 
   else open(x.projectId, 'coord');
 }
 
+function SharedNeed({x,done}:{x:HomeItem;done:(projectId:string,itemId:string)=>void}) {
+  const [reading,read]=useState(false);
+  return <>
+    {reading && <SharedMessage project={x.projectId} message={x.id} close={()=>read(false)}/>}
+    <NeedRow title={x.title} where={x.where} from={x.from} snippet={x.snippet} at={x.at}
+      ask={x.ask} why={x.why} url={x.url} project={x.project} actionLabel="Read"
+      onGo={()=>read(true)} onDone={()=>done(x.projectId,x.id)}/>
+  </>;
+}
+
 export function Need({ x, open, openThread, done }: { x: HomeItem; open: Open; openThread: (id: string) => void; done: (projectId: string, itemId: string) => void }) {
+  if(x.type==='message' && x.projectId===EVERYWHERE) return <SharedNeed x={x} done={done}/>;
   const location = [toolLabel(x.where)];
   if (x.reportedBranch && x.reportedBranch !== x.checkoutBranch) location.push('reported ' + x.reportedBranch);
   if (x.checkoutBranch) location.push(x.checkoutBranch === x.reportedBranch ? x.checkoutBranch : 'checkout ' + x.checkoutBranch);
@@ -264,7 +276,8 @@ export function Need({ x, open, openThread, done }: { x: HomeItem; open: Open; o
       why={x.why}
       url={x.url}
       project={x.project}
-      onGo={x.type === 'agent' ? () => openWaiting(x, open, openThread) : undefined}
+      actionLabel={x.type==='message'?'Read':undefined}
+      onGo={x.type === 'agent' ? () => openWaiting(x, open, openThread) : ()=>readMessage(x.projectId,x.url,()=>open(x.projectId,'inbox',undefined,x.id))}
       onDone={x.type === 'message' ? () => done(x.projectId, x.id) : undefined}
     />
   );
@@ -308,7 +321,7 @@ function NeedsFilter({ home, only, setOnly }: { home: HomeView; only: Only; setO
         [
           ['all', 'All', home.needs.length],
           ['waiting', 'Waiting on you', waiting],
-          ['unanswered', 'Unanswered', home.needs.length - waiting],
+          ['unanswered', 'Recent', home.needs.length - waiting],
         ] as const
       ).map(([k, label, c]) => (
         <button key={k} className={only === k ? 'sel' : ''} aria-pressed={only === k} onClick={() => setOnly(k)}>
@@ -367,7 +380,7 @@ function ProjectCard({ p, needs, open, openThread }: { p: HomeProject; needs: Ho
       </div>
       <div className="pc-stats">
         {stat(p.waiting + p.asks, 'waiting on you', p.waiting ? 'coord' : 'inbox', 'accent')}
-        {stat(p.replies - p.asks, 'unanswered', 'inbox')}
+        {stat(p.replies - p.asks, 'recent', 'inbox')}
         {stat(currentWorking(p, Date.now()), 'working')}
         {stat(p.counts.open, 'open')}
         {!p.waiting && stat(p.counts.needsYou, 'need you', 'coord')}
@@ -377,7 +390,7 @@ function ProjectCard({ p, needs, open, openThread }: { p: HomeProject; needs: Ho
       {expanded && (
         <div className="pc-needs" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
           {needs.slice(0, 4).map((x) => {
-            const go = () => (x.type === 'agent' ? openWaiting(x, open, openThread) : x.url ? window.open(x.url, '_blank') : open(p.id, 'inbox'));
+            const go = () => (x.type === 'agent' ? openWaiting(x, open, openThread) : readMessage(p.id, x.url, () => open(p.id, 'inbox', undefined, x.id)));
             return (
               <div key={x.id} className="pc-need" onClick={go} onKeyDown={keys(go)} role="button" tabIndex={0}>
                 <span className={`need-mark${x.ask ? ' on' : ''}`} />
@@ -533,6 +546,7 @@ function dayLabel(at: number): string {
 /** The last week across projects and sources, by day: what agents asked and did, and what came in. */
 function Timeline({ home, only, open, fixed }: { home: HomeView; only: TimeOnly; open: Open; fixed: boolean }) {
   const [all, setAll] = useState(false);
+  const [shared, setShared] = useState<string>();
   const list = home.timeline.filter((e) => timeFits(e, only));
   const shown = all || fixed ? list : list.slice(0, 25);
   if (!list.length) {
@@ -553,13 +567,18 @@ function Timeline({ home, only, open, fixed }: { home: HomeView; only: TimeOnly;
   const many = new Set(home.timeline.map((e) => e.projectId)).size > 1;
   return (
     <>
+      {shared && <SharedMessage project={EVERYWHERE} message={shared} close={() => setShared(undefined)} />}
       <div className="tl">
         {days.map(([d, events]) => (
           <div key={d} className="tl-day">
             <div className="tl-date">{d}</div>
             {events.map((e, i) => {
               const k = EVENT[e.kind] ?? EVENT.finished;
-              const go = () => (e.kind === 'message' ? (e.url ? window.open(e.url, '_blank') : open(e.projectId, 'inbox')) : open(e.projectId, 'coord'));
+              const go = () => {
+                if (e.kind !== 'message') return open(e.projectId, 'coord');
+                if (e.projectId === EVERYWHERE) return setShared(e.messageId);
+                readMessage(e.projectId, e.url, () => open(e.projectId, 'inbox', undefined, e.messageId));
+              };
               return (
                 <button key={`${e.at}:${i}`} className="tl-row" onClick={go} title={e.kind === 'message' ? 'Open the thread' : `Open ${e.project}’s Coordinate tab`}>
                   <span className="tl-time num">{new Date(e.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</span>
@@ -613,7 +632,7 @@ function SourceBody({
   autoOpen: boolean;
 }) {
   const [all, setAll] = useState(false);
-  const src = s.sourceId ? home.sources.find((x) => x.id === s.sourceId) : undefined;
+  const src = s.sourceId ? home.sources.find((x) => x.id === s.sourceId && (!s.projectId || x.projectId===s.projectId)) : undefined;
   if (!src) return <SourceSetup s={s} home={home} notify={notify} set={set} autoOpen={autoOpen} />;
   const list = home.needs.filter((x) => x.type === 'message' && x.sourceId === src.id && (s.only !== 'ask' || x.ask));
   const shown = all || fixed ? list : list.slice(0, FIRST);
@@ -628,7 +647,8 @@ function SourceBody({
               ? `Checked ${since(src.status.checkedAt)}`
               : src.enabled
                 ? 'First check within a minute'
-                : 'Paused in its Inbox'}
+                : src.manual ? 'No reads yet' : 'Paused in its Inbox'}
+        {' · '+(src.kind==='codex'?'Codex':src.kind==='slack'?'Direct Slack':'Claude')}{src.manual?' · On demand':''}
         {src.project ? ` · ${src.project}` : ''}
       </div>
       {shown.length ? (
@@ -687,7 +707,7 @@ function SourceSetup({ s, home, notify, set, autoOpen }: { s: HomeSection; home:
         heading={preset.title}
         close={() => setForm(false)}
         notify={notify}
-        saved={(x) => set({ sourceId: x.id, projectId: EVERYWHERE })}
+        saved={(x) => set({ sourceId: x.id, projectId: EVERYWHERE, ...(x.kind!=='slack' || x.slackMode!=='mentions' ? {only:'all',preset:undefined} : {}) })}
       />
     );
   }
@@ -695,18 +715,7 @@ function SourceSetup({ s, home, notify, set, autoOpen }: { s: HomeSection; home:
     <div className="hs-setup">
       <div className="muted">{preset.blurb}</div>
       {s.sourceId && <div className="tracker-result bad">The source this showed is no longer followed.</div>}
-      {preset.needs === 'atlassian' && (
-        <div className="tf-help">
-          Needs Atlassian’s MCP server in Claude Code.{' '}
-          <button className="link" onClick={() => setConnect(true)}>
-            Connect Jira
-          </button>{' '}
-          (browser sign-in), then set this up and tick its read-only tools.
-        </div>
-      )}
-      {preset.needs === 'connector' && (
-        <div className="tf-help">Turn the connector on at claude.ai → Settings → Connectors. Claude Code, signed in with that account, can then read it; the sign-in stays there.</div>
-      )}
+      {preset.needs && <div className="tf-help">Choose a compatible account and preview the read before saving.</div>}
       <div className="gs-act">
         {[...fits, ...others].slice(0, 4).map((x) => (
           <button key={x.id} className="btn small" onClick={() => use(x)}>
@@ -767,7 +776,7 @@ function AddPanel({ sections, home, add, apply, close }: { sections: HomeSection
               <button key={x.id} className="ha-item" onClick={() => add({ type: 'source', projectId: x.projectId, sourceId: x.id, only: 'all', cols: 6 })}>
                 <span className="ha-name">{x.label}</span>
                 <span className="muted">
-                  {x.kind === 'slack' ? 'Slack' : 'Through Claude Code'} · {x.project || 'All projects'}
+                  {x.kind === 'codex' ? 'Codex' : x.kind === 'slack' ? 'Direct Slack' : 'Claude Code'} · {x.project || 'All projects'}
                 </span>
               </button>
             ))}
@@ -849,20 +858,14 @@ const remembered = (k: string) => {
   }
 };
 
-/** Add a section from elsewhere (Connected tools); Home opens its setup when it next shows. */
-export async function addToHome(key: string): Promise<void> {
-  const entry = CATALOG.find((c) => c.key === key);
-  if (!entry) throw new Error('Unknown section');
-  const layout = await api.homeLayout();
-  const made = entry.make();
-  const there = layout.sections.find((s) => (ONCE.has(made.type) ? s.type === made.type : s.type === 'source' && s.preset === made.preset));
-  const id = there?.id ?? (ONCE.has(made.type) ? made.type : newId(made.type));
-  if (!there) await api.saveHomeLayout({ sections: [...layout.sections, { ...made, id }] });
-  try {
-    sessionStorage.setItem(SETUP_KEY, id);
-  } catch {
-    /* storage blocked */
-  }
+/** A saved view keeps its project and selected provider. */
+export async function addToHome(sourceId:string,projectId:string):Promise<void> {
+  const [layout,view] = await Promise.all([api.homeLayout(),api.follow(projectId)]);
+  if (!view.sources.some(s=>s.id===sourceId)) throw new Error('That source was removed. Choose a saved view again.');
+  const there = layout.sections.find(s=>s.type==='source' && s.sourceId===sourceId && s.projectId===projectId);
+  const id = there?.id ?? newId('source');
+  if (!there) await api.saveHomeLayout({sections:[...layout.sections,{id,type:'source',sourceId,projectId,only:'all',cols:6}]});
+  try { sessionStorage.setItem(SETUP_KEY,id); } catch { /* optional scroll hint */ }
 }
 
 const WIDTHS: [number, string][] = [
@@ -881,7 +884,7 @@ function sectionTitle(s: HomeSection, home: HomeView): string {
   if (s.type === 'projects') return 'Projects';
   if (s.type === 'branches') return 'Code branches';
   if (s.type === 'timeline') return 'Timeline';
-  const src = s.sourceId ? home.sources.find((x) => x.id === s.sourceId) : undefined;
+  const src = s.sourceId ? home.sources.find((x) => x.id === s.sourceId && (!s.projectId || x.projectId===s.projectId)) : undefined;
   const preset = s.preset ? SOURCE_PRESETS[s.preset] : undefined;
   if (preset && preset.source.slackMode) return preset.title;
   return src ? `${src.label}${s.only === 'ask' ? ': waiting on you' : ''}` : (preset?.title ?? 'Source');
@@ -1169,7 +1172,7 @@ export function HomeView({
         </div>
       );
     } else {
-      const src = s.sourceId ? home.sources.find((x) => x.id === s.sourceId) : undefined;
+      const src = s.sourceId ? home.sources.find((x) => x.id === s.sourceId && (!s.projectId || x.projectId===s.projectId)) : undefined;
       head = src && (
         <button
           className="btn ghost small"
@@ -1263,7 +1266,7 @@ export function HomeView({
     ? `${n(waiting, 'item')} waiting on you${askProjects > 1 ? ` across ${askProjects} projects` : ''}`
     : home.threadCoverage
       ? (home.threadCoverage === 'off' ? 'Agent scanning is turned off.' : 'Agent activity is unavailable.')
-      : unanswered ? n(unanswered, 'unanswered thread') : 'Nothing is waiting on you.';
+      : unanswered ? n(unanswered, 'recent item') : 'Nothing is waiting on you.';
   const jump = hasNeeds && !editing && (waiting > 0 || (!home.threadCoverage && unanswered > 0));
   return <>
     {header(<>

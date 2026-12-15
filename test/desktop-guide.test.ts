@@ -267,3 +267,20 @@ test('the optional handoff includes the matching instructions and leaves unrelat
   assert.match(result.brief!,/my_context/);
   assert.doesNotMatch(result.brief!,/Copy selected decisions for a repository|Apply to draft/);
 });
+
+test('offline help distinguishes Slack provider choice from direct tokens and forecast scope', async () => {
+  const {handbookAnswer}=await import('../src/core/guide-handbook');
+  const slack=handbookAnswer('Does Slack need a token?', 'home');
+  assert.equal(slack.destination,'inbox');
+  assert.match(slack.answer,/Only Direct Slack/);
+  assert.match(slack.answer,/Preview read/);
+  assert.match(handbookAnswer('How do I follow our Jira sprint?', 'plan').answer,/Track work for forecasts/);
+});
+
+test('Inbox help explains the reply boundary and optional context',async()=>{
+  const {handbookAnswer}=await import('../src/core/guide-handbook');
+  const reply=handbookAnswer('How do I draft a reply?', 'inbox');
+  assert.equal(reply.destination,'inbox');
+  assert.match(reply.answer,/Copy draft/);
+  assert.match(reply.answer,/shared project brief/);
+});

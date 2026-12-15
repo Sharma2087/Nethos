@@ -71,7 +71,7 @@ const count = (n: number, word: string) => n ? n + ' ' + word + (n === 1 ? '' : 
 
 export function scopeSummary({ id, config }: Pick<TrackerStatus, 'id' | 'config'>) {
   const jira = id === 'jira';
-  if (id === 'docs') return count(files(String(config.ledgerFiles || '')).length, 'selected file');
+  if (id === 'docs' || id === 'tasks') return count(files(String(config.ledgerFiles || '')).length, 'selected file');
   if (!jira && id !== 'linear') return '';
   const iterations = list(String(config.periods || ''));
   const roots = list(String(config.featureKeys || ''));
@@ -88,7 +88,7 @@ export function FocusEditor({ id, draft, discovery, change, busy, load }: {
   id: string; draft: Record<string, string>; discovery?: TrackerSetupOptions;
   change: (key: string, value: string) => void; busy?: string; load: () => void;
 }) {
-  const docs = id === 'docs', jira = id === 'jira';
+  const docs = id === 'docs' || id === 'tasks', jira = id === 'jira';
   const focus = discovery?.focus;
   const selected = files(draft.ledgerFiles);
   const roots = list(draft.featureKeys?.toUpperCase());
@@ -114,7 +114,7 @@ export function FocusEditor({ id, draft, discovery, change, busy, load }: {
         {busy === 'browse' ? <><Spinner /> Reading choices</> : focus ? 'Refresh choices' : button}
       </button>
     </div>
-    <span className="muted">{docs ? selected.length
+    <span className="muted">{id === 'tasks' ? 'Choose committed Markdown files to include short lists. Automatic matching looks for at least three tasks.' : docs ? selected.length
       ? 'Only the selected files count. Check tickets and linked design documents in the preview.'
       : 'Automatic discovery looks for ticket ledgers. Choose files on the base branch to override it. Tables and ticket headings can include status and story points.'
       : !canLoad ? (jira ? 'Choose a project first.' : 'Choose a project, team or initiative to browse its issues.')

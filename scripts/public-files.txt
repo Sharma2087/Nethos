@@ -70,6 +70,7 @@ docs/forecast-scope-and-grouping.md
 docs/harbor-handbook.png
 docs/harbor-walkthrough.md
 docs/inbox-and-home.md
+docs/inbox-reader-narrow.jpg
 docs/intelligent-integration.md
 docs/jira-epic-tracking.md
 docs/merge-and-ci.md
@@ -130,8 +131,10 @@ src/core/desktop-guide.ts
 src/core/drift.ts
 src/core/engine.ts
 src/core/follow/claude.ts
+src/core/follow/connected.ts
 src/core/follow/index.ts
 src/core/follow/mcp.ts
+src/core/follow/reader.ts
 src/core/follow/relevance.ts
 src/core/follow/slack.ts
 src/core/follow/status.ts
@@ -343,6 +346,7 @@ test/groups.test.ts
 test/home-decisions.test.ts
 test/home-triage.test.ts
 test/hygiene.test.ts
+test/inbox-connected.test.ts
 test/inbox-setup.test.ts
 test/inbox-sources-ui.test.ts
 test/integration.test.ts
@@ -555,6 +559,8 @@ ui/src/views/GuideRobot.tsx
 ui/src/views/Health.tsx
 ui/src/views/Home.tsx
 ui/src/views/Inbox.tsx
+ui/src/views/InboxReader.tsx
+ui/src/views/InboxSummary.tsx
 ui/src/views/IntegrationDesk.tsx
 ui/src/views/IntegrationRow.tsx
 ui/src/views/LandingPlan.tsx
@@ -575,6 +581,7 @@ ui/src/views/ProjectEditor.tsx
 ui/src/views/ProjectLoop.tsx
 ui/src/views/ProjectThreadLinks.tsx
 ui/src/views/ProjectWidgets.tsx
+ui/src/views/ReadSetup.tsx
 ui/src/views/RemovedWidgets.tsx
 ui/src/views/ReplyImage.tsx
 ui/src/views/ReplyView.tsx
@@ -629,6 +636,7 @@ ui/src/views/peer-review.css
 ui/src/views/project-chats.css
 ui/src/views/project-loop.css
 ui/src/views/project-memory.css
+ui/src/views/reader.css
 ui/src/views/shared-context.css
 ui/src/views/snapshot-image.css
 ui/src/views/thread-context.css

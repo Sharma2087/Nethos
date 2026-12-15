@@ -147,6 +147,7 @@ export function App() {
   const work = changingBase ? undefined : workResult;
   const health = changingBase ? undefined : healthResult;
   const [coord, setCoord] = useState<CoordView>();
+  const [inboxFocus,focusInbox] = useState<{project:string; id?:string; message?:string}>();
   const [follow, setFollow] = useState<FollowView>();
   const [home, setHome] = useState<Home>();
   const [homeError, setHomeError] = useState<string>();
@@ -159,6 +160,11 @@ export function App() {
     }
   });
   const [toolsOpen, setToolsOpen] = useState(false);
+  // A link from Home is a one-time selection. Reopening a project later should
+  // never re-fetch a message just because it was the previous destination.
+  useEffect(()=>{
+    if (homeOpen || toolsOpen || tab!=='inbox') focusInbox(undefined);
+  },[homeOpen,toolsOpen,tab]);
   const [homeEdit, setHomeEdit] = useState(0);
   // Project search in the sidebar (⌘K), and the name shown beside a folded rail's icon.
   const [query, setQuery] = useState('');
@@ -226,8 +232,10 @@ export function App() {
       if(pidRef.current===pid&&n===coordRead.current){setCoordFailed(false);setCoord(c);}
     },()=>{if(pidRef.current===pid&&n===coordRead.current)setCoordFailed(true);});
   }, []);
+  const followRequest = useRef(0);
   const loadFollow = useCallback((pid: string) => {
-    api.follow(pid).then((f) => pidRef.current === pid && setFollow(f), () => {});
+    const request=++followRequest.current;
+    api.follow(pid).then((f) => pidRef.current === pid && request===followRequest.current && setFollow(f), () => {});
   }, []);
   const readWork = useCallback((scope:Comparison)=>{
     const n=++workRead.current;
@@ -337,6 +345,7 @@ export function App() {
       }
       if (e.type === 'coord' || e.type === 'follow') {
         if (e.project === pidRef.current) (e.type === 'coord' ? loadCoord : loadFollow)(e.project);
+        if(e.type==='follow' && e.project==='~everywhere' && pidRef.current) loadFollow(pidRef.current);
         loadHome();
       } else load();
     }, load);
@@ -931,9 +940,12 @@ export function App() {
               <ToolsPage
                 projectId={projectId}
                 notify={notify}
-                addToHome={async (key) => {
+                openSource={(pid,id)=>{focusInbox({project:pid,id});void selectProject(pid,'inbox');loadFollow(pid);}}
+                addToHome={async (id,scope) => {
+                  if(pidRef.current===scope)loadFollow(scope);
                   try {
-                    await addHomeSection(key);
+                    await addHomeSection(id,scope);
+                    await loadHome();
                     goHome();
                   } catch (e) {
                     notify((e as Error).message);
@@ -947,7 +959,8 @@ export function App() {
             home={home}
             error={homeError}
             retry={loadHome}
-            open={async (id, to, branch) => {
+            open={async (id, to, branch, message) => {
+              if(to==='inbox')focusInbox({project:id,message});
               if(to==='coord')showWaitingThreads(id);
               const selected=selectProject(id,to==='merge'?'plan':to);
               if(to==='merge')setPlanSetup('merge');
@@ -971,7 +984,7 @@ export function App() {
                 {project.commonDir ? (
                   <>
                     {' '}
-                    · base{' '}
+                    · Compare against{' '}
                     <BaseBranchSelect project={project} value={changingBase ? baseChange.value : project.baseBranchOverride ?? ''}
                       choose={chooseBase} disabled={changingBase} />
                   </>
@@ -998,7 +1011,7 @@ export function App() {
             </div>
             <div className="project-tabbar"><nav className="tabs project-tabs" aria-label="Project views">
               {tabs.map((t) => (
-                <button data-guide={t.id} key={t.id} aria-current={tab === t.id ? 'page' : undefined} className={`tab${tab === t.id ? ' sel' : ''}`} onClick={() => setTab(t.id)}>
+                <button data-guide={t.id} key={t.id} aria-current={tab === t.id ? 'page' : undefined} className={`tab${tab === t.id ? ' sel' : ''}`} onClick={() => {focusInbox(undefined);setTab(t.id);}}>
                   {t.label}
                   {t.pill ? <span className={`pill${t.risk ? ' risk' : t.accent ? ' accent' : ''}`}>{t.pill}</span> : null}
                 </button>
@@ -1060,7 +1073,7 @@ export function App() {
                   <button className="btn small ghost" onClick={()=>{offerSetup('');setTab('chats');}}>Keep using my threads</button>
                 </div>
               </section>}
-              {tab === 'overview' && <OverviewView previewJob={previewJob?.place === project.id ? previewJob : undefined} clearPreview={() => setPreviewJob(undefined)} v={view} filters={filters} open={setDrawer} openFeature={setFeature} goto={(t) => {
+              {tab === 'overview' && <OverviewView inbox={follow} openInbox={(id,message)=>{focusInbox({project:project.id,id,message});setTab('inbox');}} previewJob={previewJob?.place === project.id ? previewJob : undefined} clearPreview={() => setPreviewJob(undefined)} v={view} filters={filters} open={setDrawer} openFeature={setFeature} goto={(t) => {
                       if(t==='coord')showWaitingThreads(project.id);
                       if(t==='merge'||t==='plan'||t==='forecast'){
                         setPlanSetup(t==='merge'?'merge':t==='forecast'?'forecast':'roadmap');setTab('plan');
@@ -1119,13 +1132,13 @@ export function App() {
                 ) : (
                   <div className="empty" role="status">{coordFailed ? <>Couldn’t read thread status. <button className="btn small" onClick={()=>{setCoordFailed(false);loadCoord(project.id);}}>Retry threads</button></> : <><GuideBot working /> Reading where each thread stands…</>}</div>
                 ))}
-              {tab === 'inbox' && <InboxView project={project} view={follow} setView={setFollow} notify={notify} />}
+              {tab === 'inbox' && <InboxView initialMessage={inboxFocus?.project===project.id ? inboxFocus.message : undefined} initialSource={inboxFocus?.project===project.id ? inboxFocus.id : undefined} project={project} view={follow} setView={v=>{if(pidRef.current===project.id){followRequest.current++;setFollow(v);}}} notify={notify} />}
               {tab === 'plan' && (changingBase?<div className="empty" role="status"><Spinner /> Updating branch comparisons…</div>:<PlanView openThread={setThread} askLanding={context=>{askAbout(); setLandingBrief({project:project.id,context});}} key={JSON.stringify([project.id, project.baseBranch])} project={project} work={work} savePlan={savePlan} setWork={(next) => void receiveRefreshedWork(comparison, next).catch(e => notify(e.message))} openFeature={setFeature} openBranch={setDrawer} track={track} explore={() => setSampleOpen('home')} mode={planSetup} setMode={setPlanSetup} failed={workFailed} retry={()=>{setWorkFailed(false);if(comparison)readWork(comparison);}} />)}
               {changingBase && (tab === 'work' || tab === 'health') && <div className="empty" role="status"><Spinner /> Updating branch comparisons…</div>}
               {tab === 'work' && !changingBase && <WorkView v={view} open={setDrawer} track={track} show={filters.show} notify={notify} openThread={setThread} coord={coord} />}
               {tab === 'health' && !changingBase && <HealthView openThread={setThread} sources={overview.sources} key={comparison?.healthKey} project={project} health={health} reload={reloadHealth} v={view} open={setDrawer} notify={notify} />}
               {tab === 'ask' && (
-                <AskView initialPlan={!focusedAsk && landingBrief?.project===project.id ? landingBrief.context : undefined} returnToPlan={()=>{setPlanSetup('merge');setTab('plan');}} consumeQuestion={()=>setLandingBrief(undefined)}
+                <AskView inbox={follow} initialPlan={!focusedAsk && landingBrief?.project===project.id ? landingBrief.context : undefined} returnToPlan={()=>{setPlanSetup('merge');setTab('plan');}} consumeQuestion={()=>setLandingBrief(undefined)}
                   project={project}
                   branch={askBranch}
                   setBranch={setAskBranch}

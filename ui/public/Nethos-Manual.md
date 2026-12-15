@@ -21,9 +21,15 @@ checklists in a PLAN.md, GitHub Issues, Linear, Jira, or ticket ledgers in the r
 
 The [illustrated field guide](Nethos-Field-Guide.pdf) walks through a fictional release, from mapping a checkout to replying to a thread and explaining a forecast. The desktop app includes the same guide under **Help → Nethos Field Guide**.
 
+### Start with a connection you already have
+
+In **Connected tools**, use **Show for** to choose a project. **Check again** refreshes the list after a sign-in. Select **Set up for Home**, check **Read through**, then choose **Preview read → Save source**. An available tool can still lack permission for one channel or mailbox. A saved view keeps matching summaries on this Mac. Reusing a saved view on Home does not run the read again.
+
+[Follow a Slack channel, filter a mailbox or check a failed read](../../docs/inbox-and-home.md#the-inbox).
+
 ### Approve a read for one project
 
-Open **Connected tools → Tools hub** and check the project. Choose **Add connection** to pair a Gmail mailbox, a Linear account, a trusted HTTPS MCP server or a compatible read available in Claude Code or Codex. Give each account a distinct name. Direct Gmail and Linear verify identity on every read. For agent and custom MCP connections, verify the signed-in account at the source.
+Open **Connected tools → Advanced connections and agent permissions → Tools hub** and check the project. Choose **Add connection** to pair a Gmail mailbox, a Linear account, a trusted HTTPS MCP server or a compatible read available in Claude Code or Codex. Give each account a distinct name. Direct Gmail and Linear verify identity on every read. For agent and custom MCP connections, verify the signed-in account at the source.
 
 Try **Read now** first. **Permissions** controls manual previews, project widgets and scheduled refreshes separately. Schedules start off. **Pause all reads** stops future hub reads for that connection. Existing Inbox, tracker, widget and agent permissions stay independent.
 
@@ -83,7 +89,7 @@ On first use, the walkthrough shows a fictional project. Jump between chapters o
 |---|---|
 | Where do I start without connecting any accounts? | **Home → Explore sample workspace**. Choose **Customize** first if hidden. |
 | How do I give this guide to an agent? | **Guide → Agent guide → Copy agent guide**. Review the text before pasting it into a chat. |
-| How do I connect Claude Code to Nethos? | **Connected tools → Set up an agent** shows the local setup command. |
+| How do I connect Claude Code to Nethos? | **Connected tools → Advanced connections and agent permissions → Set up an agent** shows the local setup command. |
 | What should I check first today? | **Home → Needs you** leads to the waiting question. |
 | How do I share a decision? | **Coordinate → Shared context**. Review an answer in **Decisions** before sharing. |
 | Why is my request still queued? | **Shared context → Requests** distinguishes a pending check-in from a missing reply. |
@@ -103,7 +109,7 @@ On first use, the walkthrough shows a fictional project. Jump between chapters o
 
 Choose **Guide → Agent guide** to preview the [standalone product reference](Nethos-Agent-Guide.md). **Copy agent guide** copies only public instructions to the clipboard. Paste it into the assistant you choose. It needs no project connection to explain Nethos. For example, ask “Where can I check whether both older and newer clients still work, and what result would be sufficient?”
 
-The reference describes the product. **Connected tools → Set up an agent → Tell your agents to check in** is a different block for a connected coding agent. In **Coordinate → Decisions**, the **Copy … for AGENTS.md** button can include real project decisions. Search preserves a selection in this view. Check the count before copying. If a selected item changes, choose again. With nothing checked, up to 25 matching answers are included. Agent notes require explicit selection.
+The reference describes the product. **Connected tools → Advanced connections and agent permissions → Set up an agent → Tell your agents to check in** is a different block for a connected coding agent. In **Coordinate → Decisions**, the **Copy … for AGENTS.md** button can include real project decisions. Search preserves a selection in this view. Check the count before copying. If a selected item changes, choose again. With nothing checked, up to 25 matching answers are included. Agent notes require explicit selection.
 
 ## The record, the command and the tool server
 
@@ -129,7 +135,7 @@ Nethos keeps a **record** of agent work across Claude Code, Codex and Cursor: wh
 
   Add `--json` for the raw answer. The shapes are a versioned contract: [docs/record-schema.md](../../docs/record-schema.md).
 
-- **A tool server any agent can call** (`nethos mcp`, MCP over stdin and stdout). An agent can ask who else is on its branch, what collides with its work, what merged and what was decided, and can tell Nethos which files it is about to change, leave a note for the next agent, and file a report when it finishes. **Connected tools → Set up an agent** shows the command for the agent you select (`nethos connect` prints the same). Nethos never edits an agent's configuration: you run the line.
+- **A tool server any agent can call** (`nethos mcp`, MCP over stdin and stdout). An agent can ask who else is on its branch, what collides with its work, what merged and what was decided, and can tell Nethos which files it is about to change, leave a note for the next agent, and file a report when it finishes. **Connected tools → Advanced connections and agent permissions → Set up an agent** shows the command for the agent you select (`nethos connect` prints the same). Nethos never edits an agent's configuration: you run the line.
 
   Tested with Claude Code 2.1.325 and Codex 0.166.0. Cursor is not covered yet.
 
@@ -167,14 +173,14 @@ In **Health → Branch risks → Branch overlap**, each comparison names both br
 |---|---|
 | **Home** | Every project at once, and where Nethos opens. Sections you pick, move and resize (*Customize*): the numbers, what needs you, project cards, code branches across projects, a timeline of the last week, and sections fed by one source (Slack threads that mention you, Jira, Google Drive, Gmail). The sidebar folds to a rail (`⌘\`). See [docs/inbox-and-home.md](../../docs/inbox-and-home.md). |
 | **Tools hub** | Select a project and review which account can read on demand, supply widgets or refresh in the background. [Setup and examples](../../docs/tools-hub.md) |
-| **Connected tools** | Every MCP server and claude.ai connector Claude Code can reach: signed in or not, where it is set up, which sources use it, and which projects it matters to. *Connect a tool* adds one for all projects or a single project. |
+| **Connected tools** | Find available services by project. Check which provider supplies a read. Advanced connections and agent permissions includes Tools hub and coding agent setup. |
 | **Appearance** | Choose Light, Dark or Match the system from the sidebar or Settings. Light uses a warm paper surface and terracotta actions. Dark uses charcoal panels and indigo actions. Turn on *Glass* in either theme for translucent panels over a soft colour backdrop. In Settings → Appearance, choose a sky backdrop for the sidebar and header. Sunrise, Daylight, Blue hour and Aurora work with any display mode. Follow local time changes the sky at 5 am, 9 am, 5 pm and 9 pm. Off is the default. The sidebar is docked on the left and folds to a rail of icons (`⌘\`); `⌘K` searches projects. Kept in `data/appearance.json`. |
 | **Overview** | What changed since you last looked, base-branch health, open threads and branches, what is ready to merge, tickets done this week, the Now+Next forecast, features in flight with their target health, and one lane per tool. Ask for a project-only widget under the numbers, or pin a question from Ask to Overview. |
 | **Coordinate** | Threads waiting on you, with drafted replies; what each thread is doing; which feature waits on which; a timeline of what changed; and the decision log. See [Coordinate](#coordinate). |
 | **Plan** | Velocity, a burn-up of progress over time, features by lane or by area with target health, the dependency graph, the merge order, a what-if forecaster, and the trackers features come from. See [Planning](#planning). |
 | **Work** | Open branches or open threads, with state, tools, ahead/behind and uncommitted files. Close what you no longer want tracked. **Clean up** lists checkouts that can go and uncommitted work nobody is on; see [Clean up](#clean-up). |
 | **Health** | Is the base branch healthy: CI pipelines, local sync, recent landings and reverts, and branch risks (drift). See [Base health](#base-health). |
-| **Inbox** | The conversations around the project outside the coding threads: Slack channels read directly, and email, Jira or an internal bug tool read through Claude Code's MCP servers. It shows what waits on your reply; *Done* hides a thread until someone writes again. |
+| **Inbox** | Filter saved Slack, email or issue activity by source and time. Select a source to see its freshness, edit or pin it. |
 | **Ask** | Chat with an agent about the project or one branch. *Edit notes* opens the project's memory note. |
 
 Click any branch for its detail drawer: sessions (with their recent messages), each checkout
@@ -428,11 +434,13 @@ means Nethos handed back the message. The next reply appears as the transcript i
 which old threads have landed, which still have work, and which need a decision. Hiding an
 eligible thread from tracking is reversible in the app and keeps the original session and branch.
 
-In a project's **Inbox**, open **Inbox sources** (or **Manage sources** in a populated Inbox).
-Choose Slack channels for this project, or use **Set up email** under **Shared across projects**
-to read Gmail or Outlook once. **Project matching rules** shows which terms route messages into
-the project. Each matching message shows the term it matched. The last successful read stays
-visible if a refresh fails. **Home → Customize → Explore sample workspace** walks through a handoff, Plan
+In **Inbox**, choose **Choose channels**, **Gmail or Outlook** or **Jira or Linear**. For another view, open **Manage sources → Add source**. Check **Read through**. For Slack through Codex, use **Find channels** with or without `#` or paste a channel ID. For Gmail through Codex, try a subject, recipient alias or body phrase. **Preview read** shows coverage and examples. **Save source** keeps the view.
+
+The first Slack view becomes **Primary**. **Channel** reuses it for a new view. Select another Slack source and choose **Make primary** to switch. Select a message to open the reader. Use **Back** on a small screen. **Track** keeps it in **Tracking** while the message is in the saved results. Gmail and Slack detail reads depend on the verified tools. **Read conversation** can include other mail in the same thread. Open the original when only an excerpt is available.
+
+**Summarize** sends up to 20 visible excerpts to the displayed provider. **Draft reply** uses the selected excerpt. Include the displayed text or the shared brief only when appropriate. **Auto drafts off** opens the email and draft preferences. Automatic suggestions use quota on opening a message. Review and **Copy draft** before leaving the Inbox. Nethos has no send action here.
+
+Select a saved source to **Refresh**, **Edit** or **Pin to Overview**. **Unpin** keeps the source. **Done** hides an item until newer activity is seen. **Mute** hides future updates too. Under **Done and muted**, use **Restore**. Shared sources use **Project matching rules**. **Home → Customize → Explore sample workspace** walks through a handoff, Plan
 mappings and Ask with fictional projects and simulated replies.
 
 ## Planning
@@ -459,7 +467,7 @@ it last read each connected source and offers an immediate refresh.
 
 ### Track just the work you need
 
-Open **Plan → Trackers** and choose **Set up** or **Edit scope**. New Jira and Linear
+Open **Plan → Trackers** and choose **Add source** or **Edit scope**. For Jira and Linear, choose **Track work for forecasts** to configure the direct connection. **Set up an Inbox view** follows recent activity separately. New Jira and Linear
 connections start in **Track only**. Choose **Track and create tickets** if you want the
 tracker to offer creation and your account can write. Existing enabled connections keep
 their previous setting.
@@ -629,6 +637,8 @@ and the forecast.
 
 ## Base health
 
+Confirm **Compare against** in the project header. Local Git history and branch risks work without a pipeline. For CI, check the displayed host and namespace under **Health → Pipelines → Connect directly for pipeline checks**. An SSH port belongs to the SSH transport. Verify the web address separately. If access fails, check the project path, host, account and read permission before retrying. A connected repository can have no pipeline on this branch. A chat connector does not grant direct CI access.
+
 | Check | From |
 |---|---|
 | Pipelines | GitLab (`/api/v4/projects/…/pipelines`) and GitHub Actions, for the base branch on each remote. Private repositories need a read-only token (GitLab `read_api`; GitHub fine-grained *Actions: read*), pasted into the card once and kept in the macOS Keychain. `GITLAB_TOKEN` / `GITHUB_TOKEN` also work for gitlab.com and github.com (never for other hosts). |
@@ -637,9 +647,7 @@ and the forecast.
 | Landings | Merges into base in 7 days, direct commits in 7 days, reverts in 14 days. |
 | Branch risks | The drift rules below, limited to open branches. |
 
-The verdict is *Failing* when the newest finished pipeline on any remote failed (on GitHub, the
-newest run of each workflow), *Healthy* when they passed, *Running* when nothing has finished
-yet, and *Unknown* with no CI connected.
+A failing check takes priority over a running check. **No CI verdict** means Nethos lacks a conclusive check. Verify the branch and commit before relying on a result.
 
 ## Asking
 
@@ -830,7 +838,7 @@ src/core/
   health/             base-branch health, CI on branches (branches.ts); ci.ts has the CiProvider list  ← add a CI here
   agent/              digest + AgentProvider list  ← add a provider here
   coord/              phases, inbox, drafts, decisions, timeline; deliver.ts sends and opens threads
-  follow/             the Inbox: Slack read directly (slack.ts), anything else through Claude Code (claude.ts),
+  follow/             Inbox readers for Codex (connected.ts), direct Slack (slack.ts), Claude Code (claude.ts),
                       and MCP servers connected for Claude Code (mcp.ts)
   home.ts             Home: every project's needs, branches and numbers, from what is already held,
                       and the saved layout (data/home-layout.json)

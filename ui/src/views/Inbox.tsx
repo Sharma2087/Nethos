@@ -3,6 +3,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api, type FollowItem, type FollowSource, type FollowView, type FoundTool, type Project } from '../api';
+import { InboxReader, type LocalDrafts } from './InboxReader';
+import { CodexScope, PreviewRows, useReadCatalog } from './ReadSetup';
+import type { ConnectedScope, ReadPreview } from '../../../src/core/follow/types';
 import { Icon } from '../icons';
 import { IntegrationRow, SetupHeading } from './IntegrationRow';
 import { Spinner } from '../bits';
@@ -30,7 +33,9 @@ export function NeedRow({
   project,
   match,
   onDone,
+  onMute,
   onGo,
+  actionLabel,
 }: {
   /** The project words this item matched, when it shows here for that reason. */
   match?: string;
@@ -44,7 +49,9 @@ export function NeedRow({
   url?: string;
   project?: string;
   onDone?: () => void;
+  onMute?: () => void;
   onGo?: () => void;
+  actionLabel?: string;
 }) {
   const go = onGo ?? (url ? () => window.open(url, '_blank') : undefined);
   return (
@@ -55,7 +62,7 @@ export function NeedRow({
       tabIndex={go ? 0 : undefined}
       onKeyDown={(e) => go && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), go())}
     >
-      <span className="need-mark" title={ask ? 'Someone is waiting on you' : 'Nobody has answered yet'} />
+      <span className="need-mark" title={ask ? 'Someone is waiting on you' : 'Recent activity'} />
       <div className="need-main">
         <div className="need-top">
           <span className="need-title">{title}</span>
@@ -82,9 +89,10 @@ export function NeedRow({
         )}
         {onGo && (
           <button className="btn small" onClick={onGo}>
-            Answer
+            {actionLabel ?? 'Answer'}
           </button>
         )}
+        {onMute && <button className="btn small ghost" onClick={onMute} title="Hide this thread here, including new replies">Mute</button>}
         {onDone && (
           <button className="btn small ghost" onClick={onDone} title="Mark done; a new reply brings it back">
             ✓ Done
@@ -95,7 +103,9 @@ export function NeedRow({
   );
 }
 
-function ToolPicker({ project, picked, setPicked, connect, emailOnly }: { project: Project; picked: string[]; setPicked: (t: string[]) => void; connect: () => void; emailOnly?: boolean }) {
+const servicePattern: Record<string,RegExp> = { slack:/slack/i, gmail:/gmail/i, outlook:/outlook|m365|microsoft|office.?365/i, jira:/jira|atlassian/i, linear:/linear/i, drive:/drive/i };
+
+function ToolPicker({ project, picked, setPicked, connect, emailOnly, service }: { service?:string;  project: Project; picked: string[]; setPicked: (t: string[]) => void; connect: () => void; emailOnly?: boolean }) {
   const [tools, setTools] = useState<FoundTool[]>();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
@@ -104,9 +114,12 @@ function ToolPicker({ project, picked, setPicked, connect, emailOnly }: { projec
     setBusy(true);
     setErr(undefined);
     try {
-      const t = await api.followTools(project.id);
+      const t = (await api.followTools(project.id)).filter(x => {
+        const name = x.server+' '+x.name;
+        return service && servicePattern[service] ? servicePattern[service].test(name) && (service !== 'jira' || !/confluence/i.test(x.name)) : !emailOnly || mailTool(name);
+      });
       setTools(t);
-      if (!picked.length) setPicked(t.filter((x) => x.readOnly && /search|list|get_thread|read/i.test(x.name) && (!emailOnly || mailTool(`${x.server} ${x.name}`))).map((x) => x.name));
+      setPicked(picked.filter(name => t.some(x => x.name === name && x.readOnly)));
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -132,7 +145,7 @@ function ToolPicker({ project, picked, setPicked, connect, emailOnly }: { projec
             {busy ? <Spinner /> : picked.length ? 'Change tools' : 'Find read-only tools'}
           </button>
           <span className="tf-help">
-            Asks Claude Code in this project which MCP tools and claude.ai connectors it has. Nothing is called. Tools you turned off for this project in Connected tools stay out. Missing one?{' '}
+            Uses a Claude request to list MCP tools and claude.ai connectors in this project. It doesn’t read messages. Tools you turned off for this project in Connected tools stay out. Missing one?{' '}
             <button className="link" onClick={connect}>
               Connect a tool
             </button>
@@ -142,7 +155,7 @@ function ToolPicker({ project, picked, setPicked, connect, emailOnly }: { projec
         <div className="tool-pick">
           {!tools.length && (
             <span className="muted">
-              No MCP tools found.{' '}
+              No matching reads in this Claude project.{' '}
               <button className="link" onClick={connect}>
                 Connect a tool
               </button>{' '}
@@ -200,7 +213,9 @@ export function SourceForm({
   notify,
   saved,
   emailOnly,
+  service: requested,
 }: {
+  service?:string;
   project: Project;
   view: FollowView;
   setView: (v: FollowView) => void;
@@ -218,12 +233,25 @@ export function SourceForm({
   const [connections, setConnections] = useState(false);
   const connectionTrigger = useRef<HTMLElement | null>(null);
   const first = start ?? preset;
-  const [kind, setKind] = useState<FollowSource['kind']>(first?.kind ?? kind0 ?? 'slack');
+  const catalog = useReadCatalog(project.id);
+  const initial = first?.binding?.scope.service ?? requested ?? (first?.kind === 'slack' || kind0 === 'slack' ? 'slack' :
+    Object.keys(servicePattern).find(s => servicePattern[s].test(first?.label ?? '')) ?? (emailOnly ? 'gmail' : ''));
+  const [service,chooseService] = useState<string>(initial);
+  const [choice,setChoice] = useState<FollowSource['kind'] | ''>(start?.kind ?? (preset?.slackMode==='mentions' ? 'slack' : ''));
+  const canCodex = !!catalog.data?.services.includes(service);
+  // A late catalog response must never change the provider once the user starts editing.
+  const primary = view.sources.find(s=>s.id===view.defaultSlack && sourceCategory(s)==='channels');
+  const preferred = !first && service==='slack' ? primary : undefined;
+  const kind = choice || preferred?.kind || (canCodex ? 'codex' : service === 'slack' && view.slack.saved ? 'slack' : 'claude');
+  const [scope,setScope] = useState<ConnectedScope | undefined>(first?.binding?.scope);
+  const current:ConnectedScope = scope ?? (service==='slack' ? {service:'slack',channel:'',workspace:preferred?.binding?.scope.service==='slack'?preferred.binding.scope.workspace:undefined} : service==='jira' ? {service:'jira',key:'',site:''} : {service:'gmail',rules:{}});
+  const [preview,review] = useState<(ReadPreview & {draft:string})>();
+  const [auto,setAuto] = useState(!!start?.enabled);
   const [slackMode, setSlackMode] = useState<'channels' | 'mentions'>(first?.slackMode ?? 'channels');
   const [label, setLabel] = useState(first?.label ?? '');
   const [channels, setChannels] = useState((first?.channels ?? []).join(', '));
   const [watch, setWatch] = useState(first?.watch ?? '');
-  const [tools, setTools] = useState<string[]>(first?.tools ?? []);
+  const [tools, setTools] = useState<string[]>(first?.tools ?? (preferred?.kind==='claude' ? preferred.tools?.filter(t=>/slack/i.test(t)) : undefined) ?? []);
   const [everyMin, setEveryMin] = useState(String(first?.everyMin ?? (kind === 'claude' ? 30 : 10)));
   const [lookback, setLookback] = useState(String(first?.lookbackDays ?? 3));
   const [token, setToken] = useState('');
@@ -236,30 +264,34 @@ export function SourceForm({
     setView(next);
     setToken('');
   };
+  const directPreset = !!preset?.slackMode;
+  const draft: Partial<FollowSource> = {
+    id:start?.id, kind, purpose:emailOnly || service==='gmail' || service==='outlook' ? 'email' : undefined,
+    label:(directPreset && kind!=='slack' && label===preset?.label ? '' : label) || (kind==='claude' ? ({slack:'Slack',jira:'Jira',gmail:'Gmail',outlook:'Outlook',linear:'Linear',drive:'Google Drive'} as Record<string,string>)[service] ?? '' : ''), slackMode:kind==='slack' ? slackMode : undefined,
+    channels:channels.split(/[,\s]+/).filter(Boolean), watch:watch || (service+' messages that need my reply').trim(), tools,
+    everyMin:Number(everyMin), lookbackDays:Number(lookback), enabled:kind!=='codex' && auto, manual:kind==='codex' || !auto,
+    binding:kind==='codex' ? {scope:current,fingerprints:{}} : undefined,
+  };
+  const signature = JSON.stringify(draft);
+  const valid = preview?.draft === signature ? preview : undefined;
   const save = async () => {
     setBusy(true);
     setErr(undefined);
     try {
-      const before = new Set(view.sources.map((x) => x.id));
-      if (pendingToken) await checkToken();
-      const v = await api.followDo(project.id, 'source', {
-        id: start?.id,
-        kind,
-        purpose: emailOnly ? 'email' : start?.purpose,
-        label,
-        slackMode: kind === 'slack' ? slackMode : undefined,
-        channels: channels.split(/[,\s]+/).filter(Boolean),
-        watch,
-        tools,
-        everyMin: Number(everyMin),
-        lookbackDays: Number(lookback),
-      });
+      setChoice(kind);
+      if (!valid) {
+        if (pendingToken) await checkToken();
+        review({...await api.followPreview(project.id,draft),draft:signature});
+        return;
+      }
+      const v = await api.followDo(project.id,'apply',{key:valid.key});
       setView(v);
-      notify(start ? 'Saved. A refresh is scheduled; cached results stay visible until it succeeds.' : 'Saved. The source will be checked on its schedule.');
-      const made = v.sources.find((x) => (start ? x.id === start.id : !before.has(x.id)));
+      const made = v.sources.find(x => x.id === valid.sourceId);
+      notify((made?.label || 'View')+' saved to '+(project.id===EVERYWHERE?'shared Inbox':project.name)+' · '+valid.count+(valid.count===1?' match':' matches'));
       if (made) saved?.(made);
       close();
     } catch (e) {
+      review(undefined);
       setErr((e as Error).message);
     } finally {
       setBusy(false);
@@ -279,48 +311,43 @@ export function SourceForm({
   };
 
   const channelSource = kind === 'slack';
-  const sourceTitle = start ? 'Edit ' + start.label : channelSource ? 'Follow Slack conversations' : 'Follow a connected tool';
-  let saveLabel = emailOnly ? 'Set up shared email' : 'Follow source';
-  if (channelSource) saveLabel = slackMode === 'channels' ? 'Follow channels' : 'Follow mentions';
-  if (start) saveLabel = 'Save changes';
-  if (pendingToken) saveLabel = 'Check token and ' + saveLabel.toLowerCase();
+  const sourceTitle = start ? 'Edit '+start.label : 'Choose what to follow';
+  const saveLabel = valid ? (start ? 'Save changes' : 'Save source') : pendingToken ? 'Save token and preview' : 'Preview read';
   return <>
     {connections && <ConnectPanel project={project} view={view} setView={setView} notify={notify} close={() => {
       setConnections(false);
       requestAnimationFrame(() => connectionTrigger.current?.focus());
     }} />}
     <div hidden={connections} className="card follow-form integration-editor">
-      <SetupHeading title={heading ?? sourceTitle} scope={project.id === EVERYWHERE ? 'Shared across projects' : project.name} close={close}/>
-        {!start && !preset && !kind0 && (
-          <div className="seg small">
-            <button
-              className={kind === 'slack' ? 'sel' : ''}
-              onClick={() => {
-                setKind('slack');
-                setEveryMin('10');
-              }}
-            >
-              Slack channels
-            </button>
-            <button
-              className={kind === 'claude' ? 'sel' : ''}
-              onClick={() => {
-                setKind('claude');
-                setEveryMin('30');
-              }}
-            >
-              Connected tools
-            </button>
-          </div>
-        )}
+      <SetupHeading title={directPreset && kind!=='slack' ? sourceTitle : heading ?? sourceTitle} scope={project.id === EVERYWHERE ? 'Shared across projects' : project.name} close={close}/>
+      <fieldset disabled={busy} className="read-fields"
+        onChangeCapture={()=>{if(!choice) setChoice(kind);}}
+        onClickCapture={e=>{if(!choice && (e.target as HTMLElement).closest('button')) setChoice(kind);}}>
+      <div className="read-choices">
+        <label className="tf">Service<select className="field" value={service} onChange={e=>{
+          chooseService(e.target.value); setChoice(''); setScope(undefined); setLabel(''); setWatch(''); setChannels(''); setSlackMode('channels'); setTools([]); setToken(''); setErr(undefined); review(undefined); setAuto(false);
+        }}>
+          {!emailOnly && <option value="">Other connected tool</option>}
+          {!emailOnly && <option value="slack">Slack</option>}
+          <option value="gmail">Gmail</option><option value="outlook">Outlook · Microsoft 365</option>
+          {!emailOnly && <><option value="jira">Jira · Atlassian</option><option value="linear">Linear</option><option value="drive">Google Drive</option></>}
+        </select></label>
+        <label className="tf">Read through<select className="field" value={kind} onChange={e=>{ setChoice(e.target.value as FollowSource['kind']); if(directPreset && label===preset?.label)setLabel(''); setToken(''); setErr(undefined); review(undefined); setAuto(false); }}>
+          {(canCodex || kind==='codex') && <option value="codex">Codex · {canCodex?'Available':'Check connection'}</option>}
+          <option value="claude">Claude Code{!view.claude.available?' · Unavailable':''}</option>
+          {service==='slack' && <option value="slack">Direct Slack · {view.slack.saved?'Token saved':'Requires a token'}</option>}
+        </select></label>
+      </div>
+      {directPreset && kind==='slack' && <p className="tf-help">Workspace-wide mentions require Direct Slack. For channel posts through Codex or Claude Code, choose that connection under Read through.</p>}
+      {!catalog.data && !catalog.error && <p className="tf-help" role="status">Looking for compatible Codex reads…</p>}
+      {(kind==='codex' && !canCodex && !!(catalog.error || catalog.data) || catalog.error && ['jira','slack','gmail'].includes(service) && !choice) && <p className="tf-help">{catalog.error || 'This Codex read is unavailable.'} <button className="link" onClick={catalog.retry}>Check again</button></p>}
       <div className="muted ff-sub">
-        {channelSource ? slackMode === 'mentions'
-          ? 'Read conversations that mention you anywhere in your Slack workspace using your Slack token.'
-          : 'Read unanswered threads and replies from the channels you choose using your Slack token.'
-          : 'Choose the read-only tools Claude Code can use to find matching messages.'}
+        {kind==='codex' ? 'Uses your current Codex connection. Preview reads once. Saving keeps the matching summaries on this Mac. Refresh manually. Opening a message can read its text and replies.' : channelSource
+          ? 'Direct access uses a Slack token stored in your Keychain.'
+          : 'Each read sends your instructions and selected results through Claude. Choose only the reads this view needs.'}
       </div>
       <div className="tracker-form">
-        {kind === 'slack' ? (
+        {kind==='codex' ? <CodexScope key={project.id+':'+service} workspaces={!!catalog.data?.workspaceSearch} project={project.id} scope={current} change={setScope} search={!!catalog.data?.channelSearch}/> : kind === 'slack' ? (
           <>
             <div className="tf">
               <span className="tf-label">Read</span>
@@ -362,9 +389,9 @@ export function SourceForm({
           <>
             <label className="tf full">
               <span className="tf-label">What to watch</span>
-              <input className="field" value={watch} placeholder="Email about the Harbor release and Jira bugs assigned to me in HARBOR" onChange={(e) => setWatch(e.target.value)} />
+              <input className="field" value={watch} placeholder={service==='slack'?'Follow release questions in #release':'Email about the Harbor release and Jira bugs assigned to me in HARBOR'} onChange={(e) => {setChoice('claude');setWatch(e.target.value);}} />
             </label>
-            {view.claude.available ? <ToolPicker project={project} picked={tools} setPicked={setTools} connect={() => {
+            {view.claude.available ? <ToolPicker key={service} service={service} project={project} picked={tools} setPicked={t=>{setChoice('claude');setTools(t);}} connect={() => {
               connectionTrigger.current = document.activeElement as HTMLElement;
               setConnections(true);
             }} emailOnly={emailOnly} /> : <span className="tracker-result bad">{view.claude.detail}</span>}
@@ -372,20 +399,23 @@ export function SourceForm({
         )}
         <label className="tf">
           <span className="tf-label">Name (optional)</span>
-          <input className="field" value={label} placeholder={kind === 'slack' ? 'Shown on each item' : 'Billing email'} onChange={(e) => setLabel(e.target.value)} />
+          <input className="field" value={label} placeholder={service==='slack'?'Release channel':service==='jira'?'Release issues':'Project updates'} onChange={(e) => setLabel(e.target.value)} />
         </label>
-        <label className="tf">
+        {kind!=='codex' && <label className="tf"><span><input type="checkbox" checked={auto} onChange={e=>setAuto(e.target.checked)}/> Check automatically</span></label>}
+        {kind!=='codex' && auto && <label className="tf">
           <span className="tf-label">Check every (minutes)</span>
           <input className="field" value={everyMin} onChange={(e) => setEveryMin(e.target.value.replace(/[^0-9]/g, ''))} />
           {kind === 'claude' && Number(everyMin) > 0 && <span className="tf-help">About {Math.round((24 * 60) / Math.max(5, Number(everyMin)))} Claude runs a day</span>}
-        </label>
+        </label>}
         <label className="tf">
           <span className="tf-label">Look back (days)</span>
           <input className="field" value={lookback} onChange={(e) => setLookback(e.target.value.replace(/[^0-9]/g, ''))} />
         </label>
       </div>
+      </fieldset>
+      {valid && <PreviewRows preview={valid}/>}
       <div className="tracker-actions">
-        <button className="btn small primary" onClick={save} disabled={busy || (kind === 'slack' ? slackMode === 'channels' && !channels.trim() : !tools.length)}>
+        <button className="btn small primary" onClick={save} disabled={busy || !(Number(lookback)>=1 && Number(lookback)<=30) || (kind === 'codex' ? !canCodex || (current.service==='slack' && !current.channel) : kind === 'slack' ? (!view.slack.saved && !pendingToken) || slackMode === 'channels' && !channels.trim() : !tools.length || !view.claude.available)}>
           {busy ? <Spinner /> : saveLabel}
         </button>
         {err && <span className="tracker-result bad">{err}</span>}
@@ -398,9 +428,9 @@ function ReadStatus({ source }: { source: FollowView['sources'][number] }) {
   const freshness = sourceFreshness(source);
   const labels = { paused: 'Paused', checking: 'Checking now…', never: 'No successful read yet', error: 'Last read failed', stale: 'Refresh due', fresh: 'Up to date' };
   return <div className="source-read-status">
-    <span className={'source-state state-' + freshness.state}><i aria-hidden="true"/>{labels[freshness.state]}</span>
+    <span className={'source-state state-' + freshness.state}><i aria-hidden="true"/>{source.manual && freshness.state==='paused' ? 'On demand' : labels[freshness.state]}</span>
     {freshness.lastSuccessAt && <span>Last successful read <time title={new Date(freshness.lastSuccessAt).toLocaleString()}>{since(freshness.lastSuccessAt)}</time>{source.status.found !== undefined && ` · ${source.status.found} found`}</span>}
-    {source.status.error && <p role="status">{source.status.error} Cached messages are still available.</p>}
+    {source.status.error && <p role="status">{source.status.error}{freshness.lastSuccessAt && !!source.status.found && ' Showing the last successful results.'}</p>}
     {source.status.refreshNeeded && <p>Settings changed. Cached results will update after the next successful read.</p>}
   </div>;
 }
@@ -416,18 +446,21 @@ function SharedSetup({ start, close, saved, notify }: { start?: FollowSource; cl
     emailOnly={!start || isMailSource(start)} heading={start ? 'Edit ' + start.label : 'Set up shared email'} close={close} notify={notify} saved={saved} />;
 }
 
+export const routeName = (s:FollowSource) => s.kind==='codex'?'Codex':s.kind==='slack'?'Direct':'Claude';
+export const sourceCategory = (s?:FollowSource) => !s?'tool':isMailSource(s)?'mail':s.kind==='slack' || s.binding?.scope.service==='slack' || s.tools?.some(t=>/slack/i.test(t))?'channels':'issues';
+
 type Source = FollowView['sources'][number];
 
 function SavedSource({ source, edit, refresh, manage }: { source: Source; edit: () => void; refresh: () => void; manage?: React.ReactNode }) {
   const slack = source.kind === 'slack';
-  const route = slack ? 'Slack token' : 'Claude Code';
+  const route = source.kind==='codex' ? 'Codex' : slack ? 'Direct Slack' : 'Claude Code';
   return <IntegrationRow kind={slack ? 'channels' : isMailSource(source) ? 'mail' : 'tool'} title={source.label} actions={<>
     <button className="btn small" disabled={source.status.running} onClick={refresh}>{source.status.running ? 'Checking…' : source.status.error ? 'Retry read' : 'Check now'}</button>
     <button className="btn small ghost" onClick={edit} aria-label={'Edit ' + source.label}>Edit</button>
   </>}>
     <ReadStatus source={source}/>
     <details className="source-details"><summary>Source details</summary>
-      <p>{route} · Every {every(source.everyMin)} · Looks back {source.lookbackDays} days</p>
+      {source.status.coverage && <p>{source.status.coverage}</p>}<p>{route} · {source.manual ? "On demand" : "Every "+every(source.everyMin)} · Looks back {source.lookbackDays} days</p>
       <p>{slack ? source.slackMode === 'mentions' ? 'Mentions anywhere in Slack' : source.channels?.join(', ') : source.watch}</p>
       {source.tools?.map(tool => <div className="mono" key={tool}>{tool}</div>)}
       {manage && <div className="source-management">{manage}</div>}
@@ -502,7 +535,7 @@ function Words({ project, view, act }: { project: Project; view: FollowView; act
   );
 }
 
-type InboxProps = { project: Project; view?: FollowView; setView: (v: FollowView) => void; notify: Notify };
+type InboxProps = { initialSource?:string; initialMessage?:string; project: Project; view?: FollowView; setView: (v: FollowView) => void; notify: Notify };
 
 /** Project changes discard unfinished setup and cannot publish a previous project's async result. */
 export function InboxView(props: InboxProps) {
@@ -510,15 +543,18 @@ export function InboxView(props: InboxProps) {
 }
 
 type InboxEditor =
-  | { page: 'source'; kind?: FollowSource['kind']; start?: FollowSource }
+  | { page: 'source'; service?:string; kind?: FollowSource['kind']; start?: FollowSource }
   | { page: 'shared'; start?: FollowSource }
   | { page: 'connections' };
 
-function ProjectInbox({ project, view, setView: publish, notify }: InboxProps) {
+function ProjectInbox({ project, initialSource, initialMessage, view, setView: publish, notify }: InboxProps) {
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const setView = (next: FollowView) => { if (alive.current) publish(next); };
-  const [filter, setFilter] = useState<'all' | 'ask' | 'new'>('all');
+  const [filter, setFilter] = useState<'all' | 'ask' | 'new' | 'tracked'>('all');
+  const drafts=useRef<LocalDrafts>(new Map()).current;
+  const [selected,select] = useState(initialSource || '');
+  const [days,range] = useState(0);
   const [editor, setEditor] = useState<InboxEditor>();
   const [showSources, setShowSources] = useState<boolean>();
   const trigger = useRef<HTMLElement | null>(null);
@@ -539,35 +575,71 @@ function ProjectInbox({ project, view, setView: publish, notify }: InboxProps) {
     } catch (e) { notify((e as Error).message); }
   };
   const all: (FollowItem & { match?: string })[] = [...view.items, ...view.related].sort((a, b) => b.at - a.at);
-  const shown = all.filter(i => filter === 'all' || i.kind === filter);
-  const asks = all.filter(i => i.kind === 'ask').length;
-  const label = new Map(view.sources.map(s => [s.id, s.label]));
+  const sources = [...view.sources,...(view.sharedSources ?? [])];
+  const active = sources.find(s=>s.id===selected);
+  const recent = all.filter(i=>(!active || i.sourceId===active.id) && (!days || i.at>=Date.now()-days*86400000));
+  const tracked = recent.filter(i=>view.tracked?.includes(i.id));
+  const shown = filter==='tracked' ? tracked : recent.filter(i => filter === 'all' || i.kind === filter);
+  const asks = recent.filter(i => i.kind === 'ask').length;
+  const primarySlack = view.sources.find(s=>s.id===view.defaultSlack && sourceCategory(s)==='channels');
   const shared = project.id === EVERYWHERE ? [] : view.sharedSources ?? [];
-  const setupOnly = !view.sources.length && !all.length;
+  const setupOnly = !view.sources.length && !all.length && !shared.length;
   const errorCount = [...view.sources, ...shared].filter(s => s.status.error).length;
-  const sourcesOpen = setupOnly || (showSources ?? errorCount > 0);
+  const sourcesOpen = showSources ?? (setupOnly || (!view.sources.length && !all.length && !errorCount && !view.hidden?.length && !active));
+  const restore = (id:string) => act(()=>api.followDo(project.id,'done',{ids:[id],done:false}));
+  const togglePin = (s:Source) => act(()=>api.followDo(project.id,'pin',{id:s.id,on:!view.pins?.includes(s.id)}));
+  const refresh = (s:Source) => act(async()=>{
+    if (view.sources.includes(s)) return api.followDo(project.id,'check',{id:s.id});
+    await api.followDo(EVERYWHERE,'check',{id:s.id});
+    return api.follow(project.id);
+  });
   const done = (items: FollowItem[]) => act(() => api.followDo(project.id, 'done', { ids: items.map(i => i.id) }), items.length === 1 ? 'Done. A new reply brings it back.' : `${items.length} marked done`);
 
   return <div className="project-inbox">
     {editor?.page === 'shared' && <SharedSetup start={editor.start} close={close} notify={notify} saved={() => { void act(() => api.follow(project.id)); }}/>}
-    {editor?.page === 'source' && <SourceForm project={project} view={view} setView={setView} start={editor.start} kind0={editor.kind} close={close} notify={notify}/>}
+    {editor?.page === 'source' && <SourceForm project={project} view={view} setView={setView} start={editor.start} service={editor.service} kind0={editor.kind} close={close} notify={notify}
+      saved={source=>{ select(source.id); setShowSources(false);setFilter('all');range(0); }}/>}
     {editor?.page === 'connections' && <ConnectPanel project={project} view={view} setView={setView} notify={notify} close={close} followSlack={() => open({ page: 'source', kind: 'slack' })}/>}
     <div hidden={!!editor}>
+      {!!sources.length && <div className="inbox-routes">
+        <button className="btn small" aria-pressed={!active} onClick={()=>select('')}>All sources</button>
+        {sources.map(s=><button key={s.id} className={'btn small inbox-route '+sourceCategory(s)} aria-pressed={active===s}
+          title={s.status.error || s.status.coverage || s.label} onClick={()=>{select(s.id); setFilter('all');}}>
+          <i/>{s.label} · {routeName(s)} · {all.filter(i=>i.sourceId===s.id).length}{s.status.error && ' · Check access'}{s===primarySlack && ' · Primary'}
+        </button>)}
+        <select className="field small" aria-label="Show activity from" value={days} onChange={e=>range(Number(e.target.value))}>
+          <option value={0}>Saved range</option><option value={1}>Last day</option><option value={2}>Last 2 days</option><option value={7}>Last 7 days</option>
+        </select>
+      </div>}
+      {!sourcesOpen && (active ? [active] : sources.filter(s=>s.status.error)).map(s=><div className="read-line inbox-source-info" key={s.id}>
+        <strong>{s.label}</strong><ReadStatus source={s}/>
+        <div className="inbox-actions">
+        {sourceCategory(s)==='channels' && view.sources.includes(s) && primarySlack!==s && <button className="btn small ghost" title="Reuse this Slack connection and workspace for new channels in this project" onClick={()=>act(()=>api.followDo(project.id,'primary',{id:s.id}),'Primary Slack updated for '+project.name)}>Make primary</button>}
+        <button className="btn small" disabled={s.status.running} onClick={()=>refresh(s)}>{s.status.error?'Retry read':'Refresh'}</button>
+        <button className="btn small" onClick={()=>togglePin(s)}>{view.pins?.includes(s.id)?'Unpin':'Pin to Overview'}</button>
+        <button className="btn small ghost" onClick={()=>open({page:view.sources.includes(s)?'source':'shared',start:s})}>Edit</button>
+        </div>
+        {active && s.status.coverage && !s.status.error && <small className="tf-help">{s.status.coverage}</small>}
+      </div>)}
       {!setupOnly && <div className="subbar inbox-toolbar">
         <div className="seg" role="group" aria-label="Filter messages">
-          {([['all', 'All', all.length], ['ask', 'Waiting on you', asks], ['new', 'Unanswered', all.length - asks]] as const).map(([value, text, count]) =>
+          {([['all', 'All', recent.length], ['ask', 'Waiting on you', asks], ['new', 'Recent', recent.length - asks], ['tracked','Tracking',tracked.length]] as const).map(([value, text, count]) =>
             <button key={value} className={filter === value ? 'sel' : ''} aria-pressed={filter === value} onClick={() => setFilter(value)}>{text} <span className="n">{count}</span></button>)}
         </div>
         <span className="spacer" />
-        {shown.length > 1 && <button className="btn small ghost" onClick={() => done(shown)}>Mark all done</button>}
+        {primarySlack && <button className="btn small ghost" onClick={()=>open({page:'source',service:'slack'})}><Icon name="plus" size={14}/>Channel</button>}
+        {shown.length > 1 && <button className="btn small ghost" onClick={() => {if(window.confirm('Mark '+shown.length+' visible conversations done? You can restore them here.')) void done(shown);}}>Mark all done</button>}
         <button ref={sourcesButton} className="btn small" aria-expanded={sourcesOpen} onClick={() => setShowSources(!sourcesOpen)}>
           <Icon name="sliders" size={15}/> Manage sources{errorCount > 0 && <span className="n warn" aria-label={errorCount + ' source errors'}>{errorCount}</span>}
         </button>
       </div>}
+      {!!view.hidden?.length && <details className="inbox-hidden"><summary>Done and muted · {view.hidden.length}</summary>
+        {view.hidden.map(i=><div key={i.id} className="read-line"><span>{i.muted?'Muted':'Done'} · {i.title}</span><button className="btn small" onClick={()=>restore(i.id)}>Restore</button></div>)}
+      </details>}
       {sourcesOpen && <section className="inbox-directory" aria-label="Inbox sources">
         <header className="inbox-directory-head">
           <div><h2>Inbox sources</h2><p>Choose which conversations and tickets appear in {project.name}.</p></div>
-          <button className="btn small" onClick={() => open({ page: 'connections' })}><Icon name="plug" size={15}/> Connect tools</button>
+          <button className="btn small" onClick={() => open({ page: 'connections' })}><Icon name="plug" size={15}/> More connections</button>
         </header>
         <section className="source-group" aria-label="Project sources">
           <header><h3>{project.id === EVERYWHERE ? 'Shared sources' : 'For this project'}</h3>
@@ -577,16 +649,17 @@ function ProjectInbox({ project, view, setView: publish, notify }: InboxProps) {
           {view.sources.length ? view.sources.map(s => <SavedSource key={s.id} source={s}
             edit={() => open({ page: 'source', start: s })} refresh={() => void act(() => api.followDo(project.id, 'check', { id: s.id }))}
             manage={<>
-              <button className="btn small" onClick={() => act(() => api.followDo(project.id, 'source', { ...s, enabled: !s.enabled }))}>{s.enabled ? 'Pause' : 'Resume'}</button>
+              <button className="btn small" onClick={()=>togglePin(s)}>{view.pins?.includes(s.id)?'Unpin':'Pin to Overview'}</button>
+              {!s.manual && <button className="btn small" onClick={() => act(() => api.followDo(project.id, 'source', { ...s, enabled: !s.enabled }))}>{s.enabled ? 'Pause' : 'Resume'}</button>}
               {s.kind === 'slack' && view.slack.from === 'keychain' && <button className="btn small" onClick={() => act(() => api.followDo(project.id, 'slack-token', { token: '' }), 'Slack token removed. Paste a new one in Edit.')}>Replace token</button>}
               <button className="btn small ghost" onClick={() => window.confirm(`Stop following ${s.label}? Its items and done marks go too.`) && act(() => api.followDo(project.id, 'remove', { id: s.id }), `Stopped following ${s.label}`)}>Remove</button>
             </>}/>) : <>
-            <IntegrationRow kind="channels" title="Slack channels" actions={<button className="btn small tonal" onClick={() => open({ page: 'source', kind: 'slack' })}>Choose channels</button>}>
-              <p>Follow threads and mentions directly from your Slack workspace.</p>
-            </IntegrationRow>
-            <IntegrationRow kind="issues" title="Trackers and other sources" actions={<button className="btn small" onClick={() => open({ page: 'source', kind: 'claude' })}>Choose tools</button>}>
-              <p>Follow Jira, Linear or another source through Claude Code’s read-only tools.</p>
-            </IntegrationRow>
+            <div className="inbox-routes">
+              <button className="btn small inbox-route channels" onClick={()=>open({page:'source',kind:'slack'})}><i/>Choose channels</button>
+              <button className="btn small inbox-route mail" onClick={()=>open({page:'source',service:'gmail'})}><i/>Gmail or Outlook</button>
+              <button className="btn small inbox-route issues" onClick={()=>open({page:'source',service:'jira'})}><i/>Jira or Linear</button>
+              <button className="btn small" onClick={()=>open({page:'source'})}>Other source</button>
+            </div>
           </>}
           </div>
         </section>
@@ -602,10 +675,8 @@ function ProjectInbox({ project, view, setView: publish, notify }: InboxProps) {
           </div>
         </section>}
       </section>}
-      {!setupOnly && (shown.length ? <div className="needs">
-        {shown.map(i => <NeedRow key={i.id} title={i.title} where={i.where || label.get(i.sourceId) || ''} from={i.from} snippet={i.snippet} at={i.at} ask={i.kind === 'ask'} why={i.why} url={i.url}
-          match={i.match} onDone={() => done([i])}/>)}
-      </div> : <div className="empty small">{all.length ? 'No messages match this filter.' : `No messages need your reply${view.done ? ` · ${view.done} marked done` : ''}.`}</div>)}
+      {!setupOnly && (shown.length ? <InboxReader drafts={drafts} project={project.id} view={view} items={shown} initialMessage={initialMessage}
+        update={(action,body,notice)=>act(()=>api.followDo(project.id,action,body),notice)}/> : <div className="empty small">{filter==='tracked' ? 'Choose Track on a message to find it here.' : all.length ? 'No messages match this filter.' : `No open results in this view${view.done ? ` · ${view.done} marked done` : ''}.`}</div>)}
     </div>
   </div>;
 }

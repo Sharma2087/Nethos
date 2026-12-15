@@ -2016,7 +2016,7 @@ textarea.field {
 .tracker-result.bad {
   color: var(--risk);
 }
-.switch {
+span.switch {
   display: inline-flex;
   align-items: center;
   gap: 7px;

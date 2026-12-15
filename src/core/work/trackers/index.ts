@@ -226,8 +226,8 @@ export async function testTracker(id: string, base: BaseContext, saved?: Record<
 
 async function actionContext(id: string, base: BaseContext, saved?: Record<string, TrackerConfig>, patch?: Partial<TrackerConfig>, token?: string, allowDocs = false, keylessSetup = false): Promise<{ tracker: Tracker; ctx: TrackerContext }> {
   const tracker = trackerById(id);
-  if (!tracker || !['jira', 'linear', ...(allowDocs ? ['docs'] : [])].includes(id)) throw new Error('Choose a supported source for this operation.');
-  if (id === 'docs' && token !== undefined) throw new Error('Repository documents do not use a token.');
+  if (!tracker || !['jira', 'linear', ...(allowDocs ? ['docs','tasks','github'] : [])].includes(id)) throw new Error('Choose a supported source for this operation.');
+  if ((id === 'docs' || id === 'tasks') && token !== undefined) throw new Error('Repository documents do not use a token.');
   const merged = { ...trackerConfig(tracker, saved), ...patch } as TrackerConfig;
   const normalized = tracker.validate ? tracker.validate(keylessSetup && id === 'jira' ? { enabled: false, site: merged.site ?? '', email: merged.email ?? '', scopedToken: merged.scopedToken ?? false, projects: merged.projects ?? '' } : merged) : merged;
   const config = keylessSetup ? { ...normalized, enabled: true } : normalized;
@@ -235,7 +235,7 @@ async function actionContext(id: string, base: BaseContext, saved?: Record<strin
   if (token !== undefined) {
     if (typeof token !== 'string' || !token.trim() || token.length > 20_000 || /[\r\n]/.test(token)) throw new Error('Provide a valid draft token.');
     if (productEnv('NO_SECRETS') === '1') {
-      const endpoint = id === 'jira' ? String(config.site ?? '') : productEnv('LINEAR_URL');
+      const endpoint = id === 'github' ? String(config.api ?? '') : id === 'jira' ? String(config.site ?? '') : productEnv('LINEAR_URL');
       let local = false;
       try { const url = new URL(endpoint ?? ''); local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && ['http:', 'https:'].includes(url.protocol); } catch { /* No fixture endpoint. */ }
       if (!local) throw new Error('Scratch mode cannot send a draft token to a live tracker. Use a loopback mock for this check.');
@@ -251,7 +251,7 @@ export async function trackerSetupOptions(id: string, base: BaseContext, saved?:
   const { tracker, ctx } = await actionContext(id, base, saved, { ...partialDraft, enabled: true }, draftToken, true, !browse);
   if (!tracker.setupOptions) throw new Error('Setup discovery is not available for this source.');
   try {
-    if (tracker.secret && !ctx.secret) throw new Error('Enter a draft token, or use this source’s saved token at its saved address.');
+    if (tracker.secret && !ctx.secret && id !== 'github') throw new Error('Enter a draft token, or use this source’s saved token at its saved address.');
     const result = await tracker.setupOptions(ctx, browse);
     return { ...result, diagnostics: result.diagnostics.map((diagnostic) => ({ ...diagnostic, message: safeMessage(diagnostic.message, ctx.secret) })) };
   } catch (error) { return { projects: [], teams: [], versionsByProject: {}, complete: false, diagnostics: [{ code: 'SETUP_READ_FAILED', message: safeMessage(error, ctx.secret) }] }; }

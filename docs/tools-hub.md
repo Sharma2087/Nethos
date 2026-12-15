@@ -15,7 +15,7 @@ Start with one approved read in one project. A client names a saved connection. 
 
 ## A first read with an existing host
 
-1. Open **Connected tools → Tools hub**. Check the project name. The hub starts with your active project when available.
+1. Open **Connected tools → Advanced connections and agent permissions → Tools hub**. Check the project name. The hub starts with your active project when available.
 2. Choose **Add connection**. If Codex is already connected to a tracker, choose **Codex → Find Codex tools**. For an existing Claude connector, choose **Claude Code → Find Claude tools**. Discovery in Claude uses the model.
 3. Check the account in the host. **Account unverified** means the host controls the sign-in. A label such as “Work mail” will stay the same even if the account changes in the host. Use a direct connection when you need account matching.
 4. Select the allowed read. For Codex, review the required tool arguments. For Claude, write a narrow watch instruction such as “Find unanswered requests in the release channel.” Claude looks back seven days and receives the instruction and selected tool results. These reads consume model usage. The watch is a model instruction, so choose a tool whose underlying access you trust.

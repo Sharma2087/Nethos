@@ -36,7 +36,7 @@ export function trackerAccessKeys(id: string, projectId: string | undefined, con
   const scoped = projectId && identity ? `tracker-project-v2:${id}:${createHash('sha256').update(JSON.stringify([projectId, identity])).digest('hex')}` : undefined;
   // A runtime fixture/custom endpoint must never inherit the production Linear key.
   const allowLegacy = !(id === 'jira' && jiraUsesScopedToken(config)) && (id !== 'linear' || destination(linearEndpoint) === LINEAR);
-  return { scoped, legacy, env, allowLegacy };
+  return { scoped, legacy, env:id==='github' && config.api ? [] : env, allowLegacy };
 }
 const encode = (value: string) => JSON.stringify({ kind: 'Nethos tracker override', version: 1, value });
 function decode(raw: string): string | undefined {

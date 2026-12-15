@@ -245,3 +245,17 @@ export async function checkSlack(src: FollowSource, token: string, since: number
   }
   return items;
 }
+
+/** Read only the thread represented by a saved direct Slack result. */
+export async function directConversation(item: FollowItem,token:string) {
+  const [source,channel,ts,...extra] = item.id.split(':');
+  if (source!==item.sourceId || !/^[CGD][A-Z0-9]{6,}$/.test(channel) || !/^\d{9,12}\.\d+$/.test(ts) || extra.length)
+    throw new Error('Refresh the Slack view and choose this post again.');
+  const me=await call<{url:string}>('auth.test',{},token);
+  if (!me.url || !item.url?.startsWith(me.url.replace(/\/?$/,'/')+'archives/'+channel+'/'))
+    throw new Error('The Slack workspace changed. Refresh the view before continuing.');
+  const page = await call<{messages:Msg[]}>('conversations.replies',{channel,ts,limit:'50'},token);
+  if (page.messages[0]?.ts!==ts || page.messages.some(m=>m.thread_ts && m.thread_ts!==ts))
+    throw new Error('Slack returned a different conversation.');
+  return page.messages.map(m=>({text:m.text || 'Open Slack for this attachment.',from:m.user,at:Number(m.ts)*1000}));
+}

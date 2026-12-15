@@ -5,7 +5,7 @@ import path from 'node:path';
 import { catFileBatch, changedFiles } from '../../git';
 import { git, pool } from '../../util';
 import { STATUS_RANK, parseLedger, type TicketStatus } from '../ledger';
-import { lsTree, markdownOnBase } from './docs';
+import { lsTree, markdownOnBase, docsTracker, selectedLedgers } from './docs';
 import type { Tracker, TrackerConfig, TrackerContext, TrackerFeature, TrackerTicket } from './types';
 
 /**
@@ -152,7 +152,7 @@ async function readCopies(root: string, entries: { path: string; sha: string }[]
       const b = blobs.get(sha);
       // Ticket tables belong to the ledger tracker, and a few stray boxes aren't a plan.
       const parsed = b && !parseLedger(b.text, pathOf.get(sha)!)?.tickets.length ? parseTasks(b.text) : undefined;
-      parsedCache.set(sha, parsed && parsed.count >= MIN_TASKS ? parsed : null);
+      parsedCache.set(sha, parsed && parsed.count ? parsed : null);
     }
   }
   return parsedCache;
@@ -173,9 +173,11 @@ export const tasksTracker: Tracker = {
   defaultEnabled: false,
   ttlMs: 0,
   fields: [
-    { key: 'pattern', label: 'Files (regex)', placeholder: DEFAULT_PATTERN, help: 'Matched against each file path on the base branch. Files with fewer than 3 checkboxes are skipped.' },
-    { key: 'split', label: 'One feature per', placeholder: 'file', help: '"file": headings become phases. "heading": each ## section is its own feature (for a ROADMAP.md that lists many).' },
+    { key:'ledgerFiles', label:'Selected checklists', advanced:true },
+    { key: 'pattern', advanced:true, label: 'Custom file pattern (regex)', placeholder: DEFAULT_PATTERN, help: 'Matched against each file path on the base branch. Files with fewer than 3 checkboxes are skipped.' },
+    { key: 'split', label:'Group tasks', options:[{value:'file',label:'One group per file'},{value:'heading',label:'Group by heading'}] },
   ],
+  setupOptions: docsTracker.setupOptions,
   validate(config) {
     const pattern = String(config.pattern ?? '').trim();
     if (pattern) {
@@ -187,33 +189,40 @@ export const tasksTracker: Tracker = {
     }
     const split = String(config.split ?? '').trim().toLowerCase();
     if (split && split !== 'file' && split !== 'heading') throw new Error('One feature per: write "file" or "heading".');
-    return { ...config, pattern, split };
+    const files = selectedLedgers(config.ledgerFiles);
+    return { ...config, pattern, split, ledgerFiles:files.length ? JSON.stringify(files) : '' };
   },
   async collect(ctx: TrackerContext): Promise<TrackerFeature[]> {
     if (!ctx.baseSha) return [];
     const root = ctx.project.root;
     const pattern = patternOf(ctx.config);
+    const chosen = new Set(selectedLedgers(ctx.config.ledgerFiles));
+    const matches = (file:string) => chosen.size ? chosen.has(file) : pattern.test(file);
+    const minimum = chosen.size ? 1 : MIN_TASKS;
     const byHeading = ctx.config.split === 'heading';
 
     // Base's copy of each file, then the copies on open branches that changed one.
-    const base = (await markdownOnBase(root, ctx.baseSha)).filter((e) => pattern.test(e.path));
+    const base = (await markdownOnBase(root, ctx.baseSha)).filter((e) => matches(e.path));
+    if (chosen.size && base.length !== chosen.size) ctx.scopeIncomplete?.('Some selected checklists are missing from the comparison branch.');
     const parsed = await readCopies(root, base);
+    if (chosen.size && base.some(e=>!parsed.get(e.sha)?.count))
+      ctx.scopeIncomplete?.('A chosen file contains no supported checklist. For a table of numbered tickets, use Docs in the repo.');
     const copies = new Map<string, Copy[]>();
     for (const e of base) {
       const p = parsed.get(e.sha);
-      if (p) copies.set(e.path, [{ path: e.path, sha: e.sha, parsed: p, rev: ctx.baseSha }]);
+      if (p && p.count >= minimum) copies.set(e.path, [{ path: e.path, sha: e.sha, parsed: p, rev: ctx.baseSha }]);
     }
     await pool(
       ctx.open.filter((b) => b.head && (b.ahead ?? 0) > 0),
       8,
       async (b) => {
-        const touched = (await changedFiles(root, ctx.baseSha, b.head!)).filter((f) => pattern.test(f));
+        const touched = (await changedFiles(root, ctx.baseSha, b.head!)).filter((f) => matches(f));
         if (!touched.length) return;
         const entries = await lsTree(root, b.head!, touched);
         const got = await readCopies(root, entries);
         for (const e of entries) {
           const p = got.get(e.sha);
-          if (p) copies.set(e.path, [...(copies.get(e.path) ?? []), { path: e.path, sha: e.sha, parsed: p, branch: b.name, rev: b.head! }]);
+          if (p && p.count >= minimum) copies.set(e.path, [...(copies.get(e.path) ?? []), { path: e.path, sha: e.sha, parsed: p, branch: b.name, rev: b.head! }]);
         }
       },
     );

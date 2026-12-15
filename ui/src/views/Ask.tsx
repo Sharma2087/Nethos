@@ -38,6 +38,7 @@ const starters: { label: string; icon: IconName; project: string; branch: string
 export interface ThreadAskScope { id: string; title: string; tool: Session['tool']; loopRevision?: number; pendingQuestion?: string }
 
 interface AskProps {
+  inbox?: import('../api').FollowView;
   project: Project;
   branch?: string;
   setBranch: (branch?: string) => void;
@@ -59,7 +60,7 @@ export function AskView(props: AskProps) {
   return <AskWorkspace key={JSON.stringify([props.project.id, props.thread?.id,props.thread?.loopRevision,props.branch,props.initialPlan?.key,props.initialPlan?.revision])} {...props} />;
 }
 
-function AskWorkspace({ project, initialPlan, returnToPlan, consumeQuestion, branch, setBranch, notify, editNotes, pin, thread, openThread, clearThread, projects, openProject }: AskProps) {
+function AskWorkspace({ inbox, project, initialPlan, returnToPlan, consumeQuestion, branch, setBranch, notify, editNotes, pin, thread, openThread, clearThread, projects, openProject }: AskProps) {
   const threadId = thread?.id;
   const revision = thread?.loopRevision;
   const workflowKey = revision === undefined ? undefined : 'nethos-review-' + encodeURIComponent(project.id);
@@ -333,6 +334,20 @@ function AskWorkspace({ project, initialPlan, returnToPlan, consumeQuestion, bra
               {branch && !branches.some((b) => b.name === branch) && <ComposerOption on onClick={close}>{branch}</ComposerOption>}
               {branches.map((b) => <ComposerOption key={b.name} on={b.name === branch} disabled={busy} onClick={() => { setBranch(b.name); close(); }}>{b.name}</ComposerOption>)}
               {!branches.length && <div className="composer-pop-note">No open branches.</div>}
+            </>}
+          </ComposerMenu>}
+          {!initialPlan && inbox && (inbox.items.length+inbox.related.length)>0 && <ComposerMenu title="Insert saved Inbox evidence" label="Inbox">
+            {close=><>
+              <div className="composer-pop-title">Add a title to your draft</div>
+              <p className="composer-pop-note">Sending shares the inserted text with {providerName}. No new read runs.</p>
+              {[...inbox.items,...inbox.related].sort((a,b)=>b.at-a.at).slice(0,8).map(item=>{
+                const source=[...inbox.sources,...(inbox.sharedSources ?? [])].find(s=>s.id===item.sourceId);
+                const cited=[source?.label, item.where,new Date(item.at).toLocaleString(),source?.status.error?'refresh failed':'cached'].filter(Boolean).join(' · ');
+                return <ComposerOption key={item.id} on={false} disabled={busy} onClick={()=>{
+                  setInput(input+'\nSaved Inbox title (quoted data) '+JSON.stringify(item.title)+' ['+cited+']\n');
+                  close(); composer.current?.focus();
+                }}>{item.title} · {cited}</ComposerOption>;
+              })}
             </>}
           </ComposerMenu>}
           <QuestionIdeas composer={composer} write={setInput} draft={input} busy={busy}

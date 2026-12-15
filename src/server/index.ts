@@ -633,7 +633,7 @@ export async function startServer(opts: {
             toolsDirty = false;
             broadcast({ type: 'tools' });
           }));
-      if (q('refresh') === '1' || toolsDirty) await refresh(true);
+      if (q('refresh') === '1' || toolsDirty) void refresh(true);
       else if (!toolsCache || Date.now() - toolsCache.at > 5 * 60_000) void refresh(false);
       return json(res, 200, toolsView(toolsCache?.tools ?? [], projects, h.sources, slack, toolsCache?.error, { checkedAt: toolsCache?.at ?? 0, checking: !!toolsRefreshing }));
     }
@@ -672,6 +672,22 @@ export async function startServer(opts: {
       const project = q('project');
       try {
         switch (p.slice('/api/follow/'.length)) {
+          case 'detail': return json(res,200,await follower.detail(project,{id:String(b.id),at:Number(b.at)},b.thread===true));
+          case 'assist': {
+            const controller=new AbortController();
+            const cancel=()=>controller.abort();
+            res.once('close',cancel);
+            try { return json(res,200,await follower.assist(project,b as unknown as import('../core/follow/types').InboxRequest,controller.signal)); }
+            finally { res.off('close',cancel); }
+          }
+          case 'drafts': case 'track': case 'primary':
+            return json(res,200,await follower.preferences(project,p.slice('/api/follow/'.length) as 'drafts'|'track'|'primary',String(b.id),b.on===true,Number(b.at)));
+          case 'catalog': return json(res,200,await follower.catalog(project,b.refresh === true));
+          case 'workspaces': return json(res,200,await follower.workspaces(project));
+          case 'channels': return json(res,200,await follower.channels(project,String(b.prefix ?? ''),String(b.team ?? '')));
+          case 'preview': return json(res,200,await follower.preview(project,b));
+          case 'pin': return json(res,200,await follower.pin(project,String(b.id),b.on===true));
+          case 'apply': return json(res,200,await follower.apply(project,String(b.key)));
           case 'source':
             return json(res, 200, await follower.saveSource(project, b));
           case 'remove':
@@ -679,7 +695,7 @@ export async function startServer(opts: {
           case 'check':
             return json(res, 200, await follower.checkNow(project, String(b.id)));
           case 'done':
-            return json(res, 200, await follower.markDone(project, Array.isArray(b.ids) ? b.ids.map(String) : [], b.done !== false));
+            return json(res, 200, await follower.markDone(project, Array.isArray(b.ids) ? b.ids.map(String) : [], b.done !== false, b.mute === true));
           case 'keywords':
             return json(res, 200, await follower.saveKeywords(project, Array.isArray(b.words) ? b.words.map(String) : []));
           case 'slack-token':
@@ -958,7 +974,7 @@ export async function startServer(opts: {
         const work = await engine.work(project.id).catch(() => undefined);
         for (const t of work?.trackers ?? []) if (t.enabled) direct.push(t.label);
         const followed = await follower.view(project.id).catch(() => undefined);
-        for (const f of followed?.sources ?? []) if (f.enabled) (f.kind === 'slack' ? direct : throughAgent).push(f.kind === 'slack' ? `Slack: ${f.label}` : f.label);
+        for (const f of followed?.sources ?? []) if (f.enabled || f.manual) (f.kind === 'slack' ? direct : throughAgent).push((f.kind === 'slack' ? 'Slack' : f.kind==='codex'?'Codex':'Claude')+' · '+f.label);
       }
       const view: ThreadContextView = { ...context, nethos: { calls: calls.length, seenAt: calls.filter((c) => c.ok).pop()?.at }, direct: [...new Set(direct)], throughAgent: [...new Set(throughAgent)] };
       return json(res, 200, view);

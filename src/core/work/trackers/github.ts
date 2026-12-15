@@ -138,7 +138,7 @@ export const githubTracker: Tracker = {
   fields: [
     { key: 'repo', label: 'Repository', placeholder: 'owner/name', help: 'Leave empty to use this repository’s github.com remote.' },
     { key: 'group', label: 'Features are', placeholder: 'milestones', help: '"milestones"; "label:epic/" for each label starting epic/; or "parents" for each issue with sub-issues.' },
-    { key: 'api', label: 'API address (GitHub Enterprise only)', placeholder: API },
+    { key: 'api', advanced:true, label: 'API address (GitHub Enterprise only)', placeholder: API },
   ],
   secret: {
     label: 'Token (only for private repositories)',
@@ -153,6 +153,18 @@ export const githubTracker: Tracker = {
     },
   },
 
+  async setupOptions(ctx) {
+    const names = new Set<string>();
+    for (const r of ctx.project.remotes) {
+      const name=githubRepo(r.url, ctx.config.api ? new URL(String(ctx.config.api)).host : 'github.com');
+      if(name) names.add(name);
+    }
+    if(ctx.secret) {
+      const repos = await all<{full_name:string}>(ctx,apiBase(ctx.config)+'/user/repos?per_page=100&sort=updated',500);
+      for(const repo of repos) if(typeof repo.full_name==='string') names.add(repo.full_name);
+    }
+    return {projects:[...names].map(id=>({id,label:id})),teams:[],versionsByProject:{},complete:names.size<500,diagnostics:[]};
+  },
   validate(config) {
     const repo = String(config.repo ?? '')
       .trim()

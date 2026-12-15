@@ -404,7 +404,8 @@ function Setup({ send, busy, cancel }: { send: Send; busy: string; cancel: () =>
   );
 }
 
-function HubProject({ scope, selector }: { scope: Scope; selector: React.ReactNode }) {
+type ReportRows = (view:{project:string;rows:Connection[]})=>void;
+function HubProject({ scope, selector, reportRows }: { scope: Scope; selector: React.ReactNode; reportRows?:ReportRows }) {
   const [rows, setRows] = useState<Connection[]>([]);
   const [adding, open] = useState(false);
   const [editing, edit] = useState('');
@@ -416,6 +417,7 @@ function HubProject({ scope, selector }: { scope: Scope; selector: React.ReactNo
   const task = useRef<AbortController | null>(null);
   const staged = useRef('');
   const project = scope.id;
+  useEffect(()=>{reportRows?.({project,rows});},[project,rows,reportRows]);
   function release() {
     task.current?.abort();
     task.current = null;
@@ -669,7 +671,7 @@ function HubProject({ scope, selector }: { scope: Scope; selector: React.ReactNo
   );
 }
 
-export function ToolHub({ projects, initialProject }: { projects: Scope[]; initialProject?: string }) {
+export function ToolHub({ projects, initialProject, report }: { projects: Scope[]; initialProject?: string; report?:ReportRows }) {
   const [id, choose] = useState(() => projects.find((p) => p.id === initialProject)?.id ?? projects[0]?.id ?? '');
   const selected = projects.find((p) => p.id === id) ?? projects[0];
   return (
@@ -677,7 +679,7 @@ export function ToolHub({ projects, initialProject }: { projects: Scope[]; initi
       {selected ? (
         <HubProject
           key={JSON.stringify([selected.id, selected.root])}
-          scope={selected}
+          scope={selected} reportRows={report}
           selector={
             <select
               aria-label="Tools hub project"

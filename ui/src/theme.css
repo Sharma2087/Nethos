@@ -358,7 +358,7 @@
   font-weight: 550;
   color: var(--ink-2);
 }
-.switch {
+button.switch {
   position: relative;
   width: 36px;
   height: 21px;
@@ -370,7 +370,7 @@
   transition: background 0.15s;
   flex: none;
 }
-.switch span {
+button.switch > span {
   position: absolute;
   top: 2.5px;
   left: 2.5px;
@@ -381,10 +381,10 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
   transition: transform 0.15s;
 }
-.switch.on {
+button.switch.on {
   background: var(--accent);
 }
-.switch.on span {
+button.switch.on > span {
   transform: translateX(15px);
 }
 .switch:focus-visible,
@@ -2044,3 +2044,48 @@ a.btn {
   --field-surface: #0c1321;
   --field-edge: #526787;
 }
+
+/* Saved reads share the same small service marks across Inbox and Overview. */
+.read-toolbar,.read-line,.inbox-routes,.read-intro,.read-choices { display:flex;align-items:center;gap:8px;flex-wrap:wrap; }
+.read-intro,.read-preview { padding:14px 16px;border:1px solid var(--line);border-radius:var(--r-card);background:var(--panel);margin:8px 0 14px;overflow-wrap:anywhere; }
+.read-intro { border-inline-start:3px solid var(--accent); }
+.read-intro > div,.read-line > strong,.read-line > span { flex:1 1 160px; }
+.read-intro p,.read-preview p { margin:4px 0;color:var(--ink-2);line-height:1.5;max-width:76ch; }
+.read-toolbar .field,.inbox-routes .field { width:auto;max-width:100%; }
+.read-toolbar label { display:flex;align-items:center;gap:6px; }
+.read-toolbar input.field { flex:1 1 150px; }
+.read-fields { border:none;padding:0;margin:0;min-width:0; }
+.read-choices > label { flex:1 1 200px;min-width:0; }
+.read-choices { margin:10px 0; }
+.read-preview > div { font-size:13px;padding-top:6px; }
+.advanced-tools > summary,.inbox-hidden > summary { cursor:pointer;color:var(--ink-2);padding:10px 0; }
+.read-line { font-size:13px;margin-block:6px;overflow-wrap:anywhere; }
+.read-line .source-read-status { flex:3 1 300px;display:flex;flex-wrap:wrap;align-items:center;gap:6px; }
+.read-line .source-read-status p { margin:0; }
+.inbox-routes { margin:8px 0 12px; }
+.inbox-route,.inbox-row,.inbox-pin { --route-color:var(--accent); }
+:is(.inbox-route,.inbox-row,.inbox-pin).channels { --route-color:var(--merged); }
+:is(.inbox-route,.inbox-row,.inbox-pin).issues { --route-color:var(--info); }
+:is(.inbox-route,.inbox-row,.inbox-pin).mail { --route-color:var(--hot); }
+.inbox-routes button { max-width:100%;overflow-wrap:anywhere;white-space:normal; }
+.inbox-routes button[aria-pressed=true] { background:var(--accent-soft);color:var(--accent); }
+.inbox-route i { width:8px;height:8px;border-radius:3px;background:var(--route-color); }
+.inbox-row { border-inline-start:3px solid var(--route-color);border-bottom:1px solid var(--line);padding-inline:6px; }
+.inbox-pins { display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr)); }
+.inbox-pin.card { border-top:2px solid var(--route-color);padding:8px 14px;min-width:0; }
+.inbox-open { display:grid;gap:4px;padding:4px 0; }
+.inbox-open span { color:var(--ink-2);font-size:12px; }
+.inbox-open button { cursor:pointer;min-width:0;min-height:26px;color:var(--ink);background:none;border:none;padding:2px 0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;font-weight:500; }
+.inbox-open button.inbox-all { color:var(--route-color);font-size:12px; }
+.inbox-open button:is(:hover,:focus-visible) { text-decoration:underline; }
+@media(max-width:880px) { .inbox-row .need { flex-wrap:wrap; } .inbox-row .need-main { flex-basis:80%; } }
+
+.service-directory .service-group .tool-guides { grid-template-columns: repeat(auto-fit, minmax(min(290px,100%),1fr)); }
+.service-directory .tool-guide { min-width:0; }
+.service-directory .tg-head { flex-wrap:wrap; }
+.service-directory .gs-act { margin-top:auto; }
+.service-directory .gs-act button { white-space:normal; overflow-wrap:anywhere; height:auto; min-height:32px; }
+
+.inbox-source-info > .tf-help { flex-basis:100%; }
+.inbox-source-info > strong { flex:0 1 auto; }
+.inbox-source-info .inbox-actions { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }

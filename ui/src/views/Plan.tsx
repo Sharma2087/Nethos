@@ -812,7 +812,7 @@ function PlanReports({project,work,savePlan,setWork,openFeature,openBranch,track
           </p>
           {(failing.length > 0 || syncError) && <p className="warn-text" role="status">{syncError || `${failing.map((t) => t.label).join(', ')} has incomplete or stale data. See Trackers for details.`}</p>}
         </div>
-        <button className="btn small ghost" onClick={() => setMode('trackers')}>{found.length ? 'Edit scope' : 'Set up tracker'}</button>
+        {mode !== 'trackers' && <button className="btn small ghost" onClick={() => setMode('trackers')}>{found.length ? 'Edit scope' : 'Set up tracker'}</button>}
         {remote.length > 0 && <button className="btn small" disabled={syncing} onClick={() => trigger.current(true)}>{syncing ? 'Refreshing…' : 'Refresh trackers'}</button>}
       </div>}
       {mode!=='trackers' && (found.length>0 || work.features.length>0) && <VelocityStrip projectName={project.name} work={work} repo={!!project.commonDir} />}

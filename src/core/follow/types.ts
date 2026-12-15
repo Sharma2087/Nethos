@@ -7,11 +7,22 @@
  * Read-only throughout: nothing here sends, posts, reacts or changes anything.
  */
 
-export type SourceKind = 'slack' | 'claude';
+export type SourceKind = 'slack' | 'claude' | 'codex';
+export type MailRules = Partial<Record<'from' | 'recipient' | 'subject' | 'body' | 'opening', string>>;
+export type ConnectedScope =
+  | { service: 'slack'; channel: string; name?: string; workspace?:string }
+  | { service: 'gmail'; rules: MailRules }
+  | { service: 'jira'; site: string; key: string; currentSprint?: boolean };
+export type ReadBinding = { scope: ConnectedScope; fingerprints: Record<string, string>; account?: string };
+export interface ReadCatalog { services: string[]; channelSearch: boolean; workspaceSearch?:boolean; message?: string }
+export interface ReadPreview { key: string; examples: FollowItem[]; count: number; summary: string; coverage?: string; sourceId: string }
+
 
 export interface FollowSource {
   id: string;
   kind: SourceKind;
+  binding?: ReadBinding;
+  manual?: boolean;
   /** An explicitly configured shared email read, including custom mail tool names. */
   purpose?: 'email';
   /** Shown on items and in the list, e.g. "#harbor-dev" or "Billing email". */
@@ -31,7 +42,16 @@ export interface FollowSource {
   tools?: string[];
 }
 
+export type ReaderPart = { from?:string; at?:number; text:string };
+export type ReaderDetail = { parts:ReaderPart[]; note?:string; evidence?:string };
+export type InboxSuggestions = { provider:string; key:string; auto:boolean; briefAvailable:boolean };
+export type ItemRef = { id:string; at:number };
+export type InboxRequest = { action:'summary'|'draft'; items:ItemRef[]; providerKey:string; automatic?:boolean; includeBrief?:boolean; evidence?:string };
+export type InboxAnswer = { text:string; provider:string };
+
 export interface FollowItem {
+  /** Exact Gmail message selected by the saved rules, distinct from its conversation ID. */
+  messageId?:string;
   /** `${sourceId}:${id from the source}`. */
   id: string;
   sourceId: string;
@@ -56,6 +76,7 @@ export interface SourceStatus {
   refreshNeeded?: boolean;
   error?: string;
   found?: number;
+  coverage?: string;
   running?: boolean;
 }
 
@@ -65,7 +86,12 @@ export interface FollowFile {
   items: FollowItem[];
   /** Item id → when you marked it done; new activity after that brings it back. */
   done: Record<string, number>;
+  muted?: string[];
+  pins?: string[];
+  tracked?: string[];
+  defaultSlack?: string;
   status: Record<string, SourceStatus>;
+  autoDraftKey?: string;
   /** Tools the last "find tools" turned up; the ones that write are denied on every check. */
   found?: FoundTool[];
   /** MCP servers connected from Nethos (added to Claude Code in local scope). No secrets. */
@@ -100,6 +126,7 @@ export interface McpStatus {
 }
 
 export interface FollowView {
+  suggestions?: InboxSuggestions;
   sources: (FollowSource & { status: SourceStatus })[];
   /** Open items, newest first. */
   items: FollowItem[];
@@ -118,6 +145,11 @@ export interface FollowView {
   /** Exact deterministic rules used for the project's shared-message routing. */
   matchRules?: { kind: 'name' | 'ticket' | 'phrase' | 'keyword'; value: string }[];
   done: number;
+  hidden?: (FollowItem & { muted: boolean })[];
+  muted?: string[];
+  pins?: string[];
+  tracked?: string[];
+  defaultSlack?: string;
   slack: { saved: boolean; from?: 'env' | 'keychain' };
   claude: { available: boolean; detail?: string };
   servers: (McpServer & { status?: McpStatus })[];

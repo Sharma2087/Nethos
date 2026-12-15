@@ -12,6 +12,7 @@ import { AheadBehind, BranchName, StateBadge, ToolTag, toolColor, toolLabel } fr
 import { Icon } from '../icons';
 import { OPEN_STATES, SHOWS, ago, dateIn, isReady, tildify } from '../format';
 import { VerdictPill } from './Health';
+import { InboxSummary } from './InboxSummary';
 import { ProjectWidgets } from './ProjectWidgets';
 import { BranchComparison } from './BranchComparison';
 import { scopeSummary } from './TrackerFocus';
@@ -619,7 +620,7 @@ function FeatureLanes({ v, work, open, openFeature, windowLabel }: { v: ViewMode
 
 const LANES_BY = 'nethos-lanes-by';
 
-export function OverviewView({
+export function OverviewView({ inbox,openInbox,
   v,
   filters,
   open,
@@ -634,6 +635,8 @@ export function OverviewView({
   widgetAsk,
   clearWidgetAsk, previewJob, clearPreview,
 }: {
+  inbox?: import('../api').FollowView;
+  openInbox?:(id?:string,message?:string)=>void;
   v: ViewModel;
   filters: Filters;
   open: (b: string) => void;
@@ -777,6 +780,7 @@ export function OverviewView({
         <button className="btn small" onClick={() => goto('plan')}>Open Plan</button>
       </div>}
 
+      {openInbox && <InboxSummary key={'inbox-'+v.project.id} project={v.project.id} view={inbox} open={openInbox} notify={notify}/>}
       <ProjectWidgets previewJob={previewJob} clearPreview={clearPreview} key={v.project.id} project={v.project} nav={{ project: (_id, tab, branch) => { if (branch) open(branch); else if (tab) goto(tab); }, thread: (id) => openThread?.(id) }} notify={notify} startAsk={widgetAsk} clearStartAsk={clearWidgetAsk} />
 
       {now.length > 0 && (

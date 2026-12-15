@@ -23,19 +23,19 @@ A Home question stays in this window as you move between tabs. Drafts are cleare
 
 | Section | What it shows |
 |---|---|
-| **Numbers** | Waiting on you (agent questions plus messages asking you), unanswered threads, agents working, merge candidates, base CI. Base CI shows "–" until a project's CI has been checked; it never claims green without a check. |
-| **Needs you** | Agent questions and message threads together, asks first (longest wait on top), then unanswered threads, newest first. Filters: *All*, *Waiting on you*, *Unanswered*. |
+| **Numbers** | Waiting on you (agent questions plus messages asking you), recent items, agents working, merge candidates, base CI. Base CI shows "–" until a project's CI has been checked; it never claims green without a check. |
+| **Needs you** | Agent questions and message threads together, asks first (longest wait on top), then recent items, newest first. Choose *All*, *Waiting on you* or *Recent*. |
 | **Projects** | A card per project; each number opens the tab behind it, and the chevron opens its top four items in place. Wide, the cards sit side by side. |
-| **Timeline** | What happened across your projects and sources in the last week, newest first, by day: agents asking, finishing, stopping and working again, features done, merges, sends, and messages from the sources you follow. *Agents* and *Messages* narrow it. A message opens in its app, an agent event opens its project. |
+| **Timeline** | What happened across your projects and sources in the last week, newest first, by day: agents asking, finishing, stopping and working again, features done, merges, sends, and messages from the sources you follow. *Agents* and *Messages* narrow it. Select a message to read that conversation. Select an agent event to open its project. |
 | **Code branches** | Every open branch across the projects on Home: ready to merge first, then working, in progress and stalled, with tools, ahead/behind, uncommitted files and last activity. A branch opens its drawer in the project. Meant for leads and engineering managers. |
-| **Slack: waiting on your reply** | Threads from the last 30 days that mention you, where you haven't answered or someone asked after your reply. |
-| **Slack: threads that mention you** | The same search, every open thread. |
-| **Jira** | Issues assigned to you and issues or comments that mention you, through Atlassian's MCP server in Claude Code. |
-| **Google Drive**, **Gmail** | Through the claude.ai connectors in Claude Code. |
+| **Direct Slack · Waiting on your reply** | Threads from the last 30 days that mention you, where you haven't answered or someone asked after your reply. |
+| **Direct Slack · Mentions** | The same search, every open thread. |
+| **Jira** | Recent issues through Codex or selected Atlassian reads in Claude Code. |
+| **Google Drive**, **Gmail** | Claude Code connectors or, for Gmail, a compatible Codex connection. |
 | **Another source** | Any source: Slack channels, or anything Claude Code can read. |
 
 A source section that isn't set up yet shows how to set it up. *Set it up* opens the follow
-form with the right starting values (for Jira, *Connect Jira* first adds Atlassian's server).
+form with the starting values for that service.
 Sources made from Home belong to no single project ("All projects"): Claude Code runs in your
 home folder for them, and their items show on Home with no project tag. If you already follow a
 fitting source, the section offers to show that one instead.
@@ -52,11 +52,13 @@ starts a scan or a CI check of its own (`src/core/home.ts`).
 
 ## Connected tools
 
-*Connected tools* (in the sidebar under Home, on Home's top right, and in Settings) opens with
-**Set up** cards for email, Slack, Jira and Confluence, Google Drive and your company's own
-tools. Each says whether it is set up yet, what to do (for Gmail and Drive: turn the connector on
-at claude.ai → Settings → Connectors), and has *Add … to Home* and *Connect …* buttons. Below
-them it lists what Claude Code can reach for the Inbox and Home:
+Pick **Show for → Harbor** to scope setup to one project. **All projects** creates shared views. Use **Check again** after signing in to Codex or Claude Code. **Search tools** and **Add a tool** also find services outside the available list. **Hide suggestion** keeps an unused service out of the default list for this scope. Select **Add a tool → Show suggestion** to bring it back. This preference leaves connections and permissions unchanged.
+
+![Fictional Harbor connections](../ui/public/handbook/tools.jpg)
+
+Select **Set up for Home** on the service. Review **Read through**, choose the scope and select **Preview read**. Check examples and coverage before **Save source**. To reuse a view, select the saved name on the service. **Home → Customize** lets you remove a section without removing the source. **Advanced connections and agent permissions** contains [Tools hub](tools-hub.md), custom connections and coding agent setup.
+
+An available connection means Nethos found a compatible route. A preview verifies the requested read. **Everything Claude Code can reach → Show the list** gives more detail about Claude access.
 
 - **Slack direct:** whether a token is saved. No MCP server or model is involved.
 - **Each MCP server and claude.ai connector**, from `claude mcp list` (which checks every one):
@@ -74,7 +76,7 @@ them it lists what Claude Code can reach for the Inbox and Home:
   project (its local scope, never written to the repository). The forms are the ones described
   under "Connecting MCP servers" below.
 
-The list is read again at most every five minutes, or when you press *Check again*.
+Claude listings and Codex reads refresh separately. A Codex catalog can be reused for up to a minute. **Check again** requests a fresh listing.
 
 **The sidebar folds.** « at its top (or `⌘\`) folds it to a rail of icons: Home with its count,
 Connected tools, a button per project with its initials, Rescan and Settings. » or `⌘\` opens it
@@ -87,48 +89,63 @@ The desktop app now asks for the same local port (4319) each launch, and any fre
 one is taken. The page keeps its origin, so what it remembers in the browser (the last project,
 filters) survives a restart.
 
-**One card per service (2026-11-13).** The page now opens with a card each for Slack, Gmail,
-Outlook and Microsoft 365, Jira and Confluence, Linear, Notion, Google Drive and your company's
-tools. A card finds the route this Mac already has (the vendor's own server, a claude.ai
-connector, a Claude Code plugin) and offers the one next step: *Sign in to …*, *Turn on at
-claude.ai*, *Connect …* (adds the vendor's official address for every project, then signs in
-through the browser) or *Add to Home*. The page shows at once from the last listing and refreshes
-behind it; the full list of servers is folded under *Everything Claude Code can reach*.
-
 ## The Inbox
 
-Open **Inbox → Inbox sources** to choose what a project follows. When conversations are already
-coming in, **Manage sources** opens the same controls.
+Start in the project’s **Inbox**. Pick **Choose channels**, **Gmail or Outlook**, **Jira or Linear** or **Other source**. Already following something? Open **Manage sources → Add source**. Choose **Read through** to see which account or client will handle this read.
 
-- In **For this project**, **Choose channels** opens the direct Slack reader. Enter the channel
-  names, check the Slack token if needed, then select **Follow channels**. For a tracker such
-  as Jira or Linear, **Choose tools** opens the read-only tool picker.
-- **Shared across projects** lists shared sources and their last successful read. **Set up
-  email** appears when there is no shared email source. **Check now** and **Edit** apply to the
-  named shared source. Expand **Project matching rules** to adjust which messages appear here.
-- **Connect tools** opens service setup. Connecting a server and following a particular
-  source are separate actions. Each setup form shows the project or shared scope it affects.
+### Try the Harbor release
+
+1. For Slack through Codex, enter `release` or `#release`. Choose **Find channels**, then pick a joined channel. You can also paste its ID. The lookup shows up to 50 matches in your default workspace. If available, **Choose workspace** lists up to 50 workspaces. Select one before searching, then choose a channel from its results. The saved view checks that workspace on refresh. A private channel needs membership and permission to read history. Only **Direct Slack** asks for a Slack token.
+2. Set **Look back (days)** to 2 and select **Preview read**. Codex shows up to 50 recent channel posts. Select a post to read available replies. A newer reply can bring back a done item when the connector supplies its timestamp and the post is in range.
+3. Check the sample and select **Save source** within five minutes. A successful empty preview is valid. Return to **Manage sources → Add source** and choose Gmail. For Codex, try `releases@example.invalid` under **To or Cc, including aliases** and `release` under **Subject**. Replace the example with your actual alias.
+4. Each filled field must appear in its corresponding text. Matching ignores case. Nethos filters up to 50 recent Inbox messages locally, then keeps the latest matching message per thread. **First two lines** and **Anywhere in the body** narrow the scan to 10 messages and require a plain-text read for matching headers. Full bodies are not saved as part of the view. Check the mailbox and coverage before saving.
+5. Select a source to **Refresh**, **Edit** or **Pin to Overview**. **Last 2 days** filters saved results. **Unpin** keeps the source. Under **Manage sources**, **Remove** stops following it and removes that project source’s saved items. It never deletes mail or Slack posts.
+
+![The Harbor Inbox with the selected message beside the list](../ui/public/handbook/inbox.jpg)
+
+### Read, track and reply
+
+The first Slack view in a project becomes **Primary**. **Channel** starts another view with that connection and, for Codex, the selected workspace. Choose a different Slack source and select **Make primary** to change it. In **Connected tools**, a saved project view has **Open in Inbox** and **Add to Home** or **Show on Home**.
+
+1. Select a message from Home, a pinned Overview view or Inbox. In a pinned view, **Open in Inbox** opens the whole list. The list stays alongside the conversation in a wide window. In a narrow window choose **Back** to return to the list. Shared messages on Home open there.
+2. **Track** keeps a conversation in **Tracking** while it is in the saved results. **Done** clears it until newer activity arrives. **Mute** hides later activity too. Restore either under **Done and muted**. These actions affect only Nethos.
+3. A supported Codex Gmail view reads the selected plain-text email. **Read conversation** requests up to 20 recent messages, which may include replies outside the saved filters. Supported Slack readers show up to 50 messages from the selected conversation. Full text is temporary. HTML-only email, attachments, missing permissions and Claude Code views can leave only the saved excerpt. Use **Open in Gmail**, **Open in Outlook** or **Open in Slack** when the original link is available. For an older view, edit and preview it again to verify the detail tools.
+4. **Summarize** sends up to 20 filtered saved excerpts, including sender, source and time, to the named answer provider. Check suggested deadlines against the original.
+5. **Draft reply** uses one saved excerpt. To add context, explicitly choose **Include displayed text** or **Include shared project brief** when available. Displayed text is available for five minutes and up to 16,000 characters. **Copy draft** copies your edits. You decide what to send in your own app. No reply is posted and no draft is created in your mailbox.
+
+**Auto drafts off** opens reading preferences. Choose Nethos or open linked mail in Gmail or Outlook. This choice applies to this project’s messages on Home, Overview and Inbox. Automatic drafts start off. Enabling them for this project sends the saved excerpt to the displayed answer provider when you select a Slack or mail message here. This can use model quota. It does not send whole bodies or the project brief automatically. Use **Auto drafts on → Turn off** to stop. Drafts are held in memory while this Inbox is open. Copy any edits before leaving.
+
+![A draft in the narrow Inbox reader](inbox-reader-narrow.jpg)
+
+### Other sources and troubleshooting
+
+- **Jira via Atlassian in Codex** needs a Jira search operation. Enter your Jira Cloud site and project key. Optionally choose **Only issues in open sprints**. This reads up to 50 recent issues. For forecast scope, use **Plan → Trackers → Add source → Jira or Linear → Track work for forecasts**.
+- **Claude Code** can use approved reads for Outlook, Linear, Drive, Slack and other services. Choose **Find read-only tools**, select the appropriate reads and describe what to watch. Each check uses Claude and can send matching content to it. Inspect the preview. Exact Gmail field rules belong to the Codex route.
+- **Check access** marks a failed read. Select that source, inspect the last successful read and confirm membership, provider and account. Use **Retry read** after restoring access. A successful listing alone cannot establish channel access. Previous results can be stale. Switching providers requires a fresh preview.
+- **Ask → Inbox** inserts a selected saved title and reference into your draft. Review the destination and wording before sending. **Overview → Ask for a widget** can pin a saved Inbox view without another read. A custom connected-tool widget has separate permissions.
+- Under **Shared across projects**, use **Set up email** for shared mail. Expand **Project matching rules** to review the terms that route shared items to this project.
 
 **Routed to projects.** Items read for everything (Slack mentions, mail) also show in the Inbox of
 each project they name, with *matches "…"* on the row. The match uses no model: the project's
 name and folder, feature and ticket keys from its plan (`PAY`, `BILL-176`), feature titles of
 two words or more, and words you add under *Project matching rules* in that Inbox (kept in
 `data/follow/<project>.json`). A bare key counts only in capitals; a key with a ticket number in
-any case. Marking such an item done marks it done on Home too.
+any case. Marking a shared item done inside a project affects that project’s view.
 
 A project follows any number of **sources**. Each source has its own check interval and look-back.
 
 | Source | How it reads | Where the credentials live | What a model sees |
 |---|---|---|---|
-| **Slack** | The Slack Web API, read methods only: `auth.test`, `conversations.list`, `conversations.history`, `conversations.replies`, `users.info`, and `search.messages` for mentions. | A user token (`xoxp-`) from your own Slack app, in the macOS Keychain (account `slack:user-token`) or `SLACK_USER_TOKEN`. Scopes: `channels:history`, `groups:history`, `channels:read`, `groups:read`, `users:read`, and `search:read` for mentions anywhere. | Nothing. No model is involved. |
+| **Codex** | Selected Slack, Gmail or Jira operation through Codex, on demand. | The connected Codex client manages access. | No chat prompt for this read. Requests go through the client and provider. |
+| **Direct Slack** | The Slack Web API, read methods only: `auth.test`, `conversations.list`, `conversations.history`, `conversations.replies`, `users.info`, and `search.messages` for mentions. | A user token (`xoxp-`) from your own Slack app, in the macOS Keychain (account `slack:user-token`) or `SLACK_USER_TOKEN`. Scopes: `channels:history`, `groups:history`, `channels:read`, `groups:read`, `users:read`, and `search:read` for mentions anywhere. | Nothing. No model is involved. |
 | **Through Claude Code** | `claude -p` in the project's folder, allowed only the MCP tools you picked (Gmail, Outlook, Jira, Linear, an internal tracker: anything Claude Code can reach). | Claude Code holds them: its MCP config, the project's `.mcp.json`, and claude.ai connectors. Nethos never sees them. | The messages it reads. That is how the check works, so each check is a Claude run. |
 
-A Slack source reads either **channels** you name or **mentions of you anywhere**. Mentions
+A Direct Slack source reads either **channels** you name or **mentions of you anywhere**. Mentions
 searches the workspace for messages with your @-name in the look-back (up to 30 days), takes
 the newest 60 threads they belong to, and judges each one the way a followed channel's threads
 are judged.
 
-**What counts as needing you (Slack):**
+**What counts as needing you (Direct Slack):**
 
 - The last message in the thread is yours: nothing to do.
 - Someone mentions you after your last message: **waiting on you** ("mentions you").
@@ -140,8 +157,10 @@ Bots and join messages never count. Claude Code sources get the same rules in th
 
 **Done** hides an item until something new happens in that thread. Then it comes back.
 
-**Frequency.**
-- Slack is checked every 10 minutes by default (2 at least).
+**Mute** hides future updates in the same view too. Use **Done and muted → Restore** to undo either action. These actions are local.
+
+**Frequency.** New views refresh on demand. When you opt into **Check automatically** for a supported source, the following intervals apply.
+- Direct Slack is checked every 10 minutes by default (2 at least).
 - Claude Code sources are checked every 30 minutes by default (5 at least), since each check is a Claude run.
 - Both look back 3 days by default (1 to 30).
 - Sources are checked one at a time, and you can *Pause* one.
@@ -187,8 +206,7 @@ claude -p --output-format json --json-schema <list schema>
   trackers) removed, so neither hooks nor local MCP servers can see them.
 - The prompt tells it to read only, and never to send, reply, label, move or archive.
 
-What remains: what it reads goes through the model. That is how this path works, which is why
-Slack is read directly instead.
+Choosing Claude Code for Slack sends the matching posts through Claude. To follow a channel without a model prompt, select a compatible Codex connection or use **Direct Slack**. Only the direct option needs a separate Slack user token.
 
 Tested for real against a stand-in MCP server with a read tool and a write tool, both allowed by
 `--allowedTools`: the gate refused the write tool before it reached the server, and the read tool
@@ -200,14 +218,14 @@ Found while building this: both list flags take many values. Written as `--allow
 
 ## Connecting MCP servers from Nethos
 
-Inbox → **Connect tools** adds a server to Claude Code for that project's folder (`claude mcp
+In **Inbox**, open **Manage sources** if the list is hidden. Choose **More connections** to add a server to Claude Code for that project's folder (`claude mcp
 add-json --scope local`): private to you, never written to the repository. Starting points:
 
 | You want | What to do |
 |---|---|
 | Gmail, Calendar, Drive | Select **Open connectors** to enable the service on your Claude account. |
 | Jira and Confluence | **Set up Atlassian** fills in the server address. The Inbox requests the flat list so you can choose individual read tools. [Atlassian setup guide](https://support.atlassian.com/atlassian-ai-gateway/docs/get-started-with-the-atlassian-remote-mcp-server/) |
-| Slack | **Choose channels** opens the direct Slack reader. **Set up Slack MCP** opens the separate Claude Code connection form. [Slack’s Claude setup guide](https://docs.slack.dev/ai/slack-mcp-server/connect-to-harnesses/) |
+| Slack | **Choose channels** lets you choose the reader. **Set up Slack MCP** opens the separate Claude Code connection form. [Slack’s Claude setup guide](https://docs.slack.dev/ai/slack-mcp-server/connect-to-harnesses/) |
 | A company tool | Choose **Add server** and enter its address or the command that runs it on your Mac. |
 
 How each kind of sign-in is kept:
@@ -230,42 +248,9 @@ work too: they show up when you pick tools.
 Tested end to end with a stand-in server that only answers with the right token: it connected,
 and the token appeared in none of Claude Code's config, Nethos's data, the helper or the log.
 
-## MCP servers: what exists (checked 2026-11-04)
+## Which setup should I use?
 
-| Service | Official MCP server | Notes |
-|---|---|---|
-| **Slack** | Yes. Slack hosts it at `https://mcp.slack.com/mcp` (OAuth, streamable HTTP). | Search, read channels and read threads; it can also send. It needs a Slack app's client id (it doesn't support automatic client registration) and a workspace admin's approval; Slack's Claude Code plugin sets it up. |
-| **Gmail** | Yes, in developer preview. Google hosts it at `https://gmailmcp.googleapis.com/mcp/v1` (OAuth). | It reads threads and messages, lists labels and drafts, creates drafts and changes labels. It does not send. Setup needs the Workspace Developer Preview Program and an OAuth client marked for AI agents. The claude.ai Gmail connector you already have works through Claude Code today. |
-| **Outlook / Microsoft 365** | In preview: Microsoft's *Work IQ Mail* and *Work IQ Calendar* servers under Agent 365. | They need a Microsoft 365 Copilot license and an admin to register the app in Entra ID, and they don't support personal accounts. An earlier Microsoft 365 Mail MCP is marked legacy. Otherwise there are community servers on Microsoft Graph. Your IT team decides which one you get. These details come from third-party pages, so check Microsoft Learn before relying on them. |
-| **Jira / Confluence** | Yes, the Atlassian Rovo MCP server (`https://mcp.atlassian.com/v1/mcp/authv2`, OAuth), in beta. | Tool names are camelCase (`getJiraIssue`, `searchJiraIssuesUsingJql`); the read-only check handles them. |
-| **GitLab / GitHub** | GitLab has one built in (`/api/v4/mcp`); GitHub has `github-mcp-server`. | Nethos reads both directly instead; see [merge-and-ci.md](merge-and-ci.md). |
-| **Company tools** | Whatever MCP servers your company runs, often only on its network or VPN. | If your Mac can reach one, Claude Code can, and Nethos runs Claude Code on your Mac. |
-
-## Answers to the questions behind this
-
-**Is it easy to add these MCP servers?** Yes. Inbox → *Connect tools* adds one to Claude Code
-for that project (or use `claude mcp add`, a claude.ai connector, or your company's `.mcp.json`).
-Then *Find read-only tools* lists what that project's Claude Code can reach, and you tick the
-tools that read. Sign-ins and token refresh stay with Claude Code; tokens you paste go to the
-Keychain.
-
-**Should Nethos talk to MCP servers itself?** Not now; it configures Claude Code instead.
-- Being an MCP client means a registered OAuth app and token handling for each vendor (Slack,
-  Google, Microsoft, Atlassian), and Microsoft also needs an Entra admin.
-- Without a model, the results still need mapping tool by tool, which costs as much as calling
-  the vendor's API directly, and the API is steadier.
-- Claude Code already holds those sign-ins, including your company's internal servers.
-
-**Where each source should go:**
-- **Slack:** direct, through the API. It is exact, it's free to run every few minutes, and nothing goes through a model.
-- **Email, bug trackers and internal tools:** through Claude Code.
-
-**Is it secure and robust?**
-- Slack: the token is read from the Keychain at the moment of each request and sent only to
-  slack.com. Requests never follow a redirect, and only read methods are called.
-- Claude Code: the run is locked down as above, with the gate in front of every tool call.
-- Tokens for MCP servers: in the Keychain, read by a helper at connect time, never in a file.
-- Errors show on the source and on Home ("source error") instead of failing silently.
+Use the connection that supports the task. For a project-specific read, try Inbox first. Direct Slack supports channel history and mentions. Tools hub controls its own manual, scheduled and widget permissions. A saved Inbox view, a tracker and a hub permission can each be removed independently. Always check the named account, project and operation.
 
 ## Sources
 

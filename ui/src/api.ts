@@ -31,7 +31,7 @@ import type { IssueActivity } from '../../src/core/work/issue-journal';
 import type { TicketMcpStatus } from '../../src/core/work/vendor-mcp';
 import type { TmuxView } from '../../src/core/tmux';
 import type { CoordEvent, CoordSettings, CoordView, Decision, Draft, InboxItem, Phase, ThreadDetail, ThreadMessage, ThreadView, ThreadReviewView } from '../../src/core/coord/types';
-import type { FollowItem, FollowSource, FollowView, FoundTool, McpServer, McpStatus, SourceStatus } from '../../src/core/follow/types';
+import type { ReadCatalog, ReadPreview, FollowItem, FollowSource, FollowView, FoundTool, McpServer, McpStatus, SourceStatus } from '../../src/core/follow/types';
 import type { HomeBranch, HomeEvent, HomeItem, HomeLayout, HomeProject, HomeSection, HomeSource, HomeView, SectionType } from '../../src/core/home';
 import type { ConnectedTool, ToolsView, ToolUse } from '../../src/core/tools';
 import type { RecordCall, RecordMessage, RecordNote, RecordOverlap, RecordPacket } from '../../src/core/record/schema';
@@ -374,7 +374,15 @@ export const api = {
     call<{ hidden: Record<string, string[]> }>('/api/tools/relevance', { method: 'POST', body: JSON.stringify({ projectId, key, relevant }) }),
   toolSignIn: (name: string, root?: string) => call<{ state: string }>('/api/tools/sign-in', { method: 'POST', body: JSON.stringify({ name, root }) }),
   follow: (project: string) => call<FollowView>(`/api/follow?project=${encodeURIComponent(project)}`),
-  followDo: (project: string, action: 'source' | 'remove' | 'check' | 'done' | 'keywords' | 'slack-token' | 'mcp' | 'mcp-remove' | 'mcp-test' | 'mcp-sign-in', body: Record<string, unknown>) =>
+  followCatalog: (project: string, refresh = false) => call<ReadCatalog>('/api/follow/catalog?project='+encodeURIComponent(project),{ method:'POST',body:JSON.stringify({refresh}) }),
+  followWorkspaces: (project:string) => call<{id:string;name:string}[]>('/api/follow/workspaces?project='+encodeURIComponent(project),{method:'POST',body:'{}'}),
+  followChannels: (project: string, prefix: string,team?:string) => call<{id:string;name:string;team:string}[]>('/api/follow/channels?project='+encodeURIComponent(project),{ method:'POST',body:JSON.stringify({prefix,team}) }),
+  followPreview: (project: string, source: Partial<FollowSource>) => call<ReadPreview>('/api/follow/preview?project='+encodeURIComponent(project),{ method:'POST',body:JSON.stringify(source) }),
+  followDetail: (project:string, ref:import('../../src/core/follow/types').ItemRef, thread:boolean, signal:AbortSignal) =>
+    call<import('../../src/core/follow/types').ReaderDetail>('/api/follow/detail?project='+encodeURIComponent(project),{method:'POST',body:JSON.stringify({...ref,thread}),signal}),
+  followAssist: (project:string, request:import('../../src/core/follow/types').InboxRequest, signal:AbortSignal) =>
+    call<import('../../src/core/follow/types').InboxAnswer>('/api/follow/assist?project='+encodeURIComponent(project),{method:'POST',body:JSON.stringify(request),signal}),
+  followDo: (project: string, action: 'track' | 'drafts' | 'primary' | 'pin' | 'apply' | 'source' | 'remove' | 'check' | 'done' | 'keywords' | 'slack-token' | 'mcp' | 'mcp-remove' | 'mcp-test' | 'mcp-sign-in', body: Record<string, unknown>) =>
     call<FollowView>(`/api/follow/${action}?project=${encodeURIComponent(project)}`, { method: 'POST', body: JSON.stringify(body) }),
   followTools: (project: string) => call<FoundTool[]>(`/api/follow/tools?project=${encodeURIComponent(project)}`, { method: 'POST', body: '{}' }),
 };

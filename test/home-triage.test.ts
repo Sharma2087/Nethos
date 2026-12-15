@@ -48,4 +48,19 @@ test('Home keeps a waiting thread’s recorded branch and opens that exact conve
   NeedRow(fallback.props).props.onClick();
   assert.deepEqual(threads, ['codex:cache']);
   assert.deepEqual(projects, [[projectId, 'coord']]);
+  let destination:unknown[]=[];
+  const message=Need({...actions,x:{...current,type:'message',id:'source:ticket'},open:(...args)=>{destination=args;}});
+  NeedRow(message.props).props.onClick();
+  assert.deepEqual(destination,[projectId,'inbox',undefined,'source:ticket']);
+});
+
+test('Timeline distinguishes messages with identical subjects using their saved IDs', async () => {
+  const engine = { current: async () => ({ projects: [], sources: [], sessions: [] }), summaries: () => [] } as unknown as Engine;
+  const coord = { waitingEverywhere: async () => [], eventsEverywhere: () => [] } as unknown as Coordinator;
+  const items = ['mail:first', 'mail:second'].map((id, i) => ({
+    id, sourceId: 'mail', title: 'Release notes', at: Date.now() - i * 1000, where: 'Gmail', kind: 'new',
+  }));
+  const follower = { everywhere: async () => [{ projectId: '~everywhere', items, list: [], sources: 1 }] } as unknown as Follower;
+  const page = await home(engine, coord, follower);
+  assert.deepEqual(page.timeline.map(e => e.messageId), ['mail:first', 'mail:second']);
 });

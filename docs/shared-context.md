@@ -6,7 +6,7 @@ Claude is keeping an older mobile client working. Codex is changing the billing 
 
 ## Walk through a release
 
-1. **Choose the project.** Verify the threads and branch names in **Coordinate → Threads**. For agent check-ins, open **Connected tools → Set up an agent** and follow the setup for each tool. **Tell your agents to check in** has optional instructions. The desktop app must be running.
+1. **Choose the project.** Verify the threads and branch names in **Coordinate → Threads**. For agent check-ins, open **Connected tools → Advanced connections and agent permissions → Set up an agent** and follow the setup for each tool. **Tell your agents to check in** has optional instructions. The desktop app must be running.
 2. **Set the goal.** In **Shared context → Set goal**, write “Ship API v2 without breaking older clients.” Add “The migration runs before the client rollout.” Choose **Save and share**. Your existing notes and workflow goal stay unchanged.
 3. **Share one constraint.** In **Coordinate → Decisions**, select **Share with project…** beside the answer about the old route. Make it understandable on its own, for example “Keep the old route until mobile QA signs off.” Review what other agents should see, then choose **Share decision**.
 4. **Ask for missing evidence.** In **Shared context → Ask a thread**, select the Codex billing thread. Check its branch and identifier. Ask “What still blocks the rollout, and which test would catch a regression?” Choose **Queue question**. This step starts no agent and sends no keystrokes.

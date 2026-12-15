@@ -25,7 +25,7 @@ export class WidgetProviderError extends Error {
 }
 
 /** A new invocation of the user's chosen provider. Only the supplied text is needed for a widget. */
-export async function widgetText(agent: Settings['agent'], system: string, context: string, question: string, signal?: AbortSignal, brief = false, purpose: 'widget' | 'guide' | 'conflict review' | 'workflow decision' = 'widget') {
+export async function widgetText(agent: Settings['agent'], system: string, context: string, question: string, signal?: AbortSignal, brief = false, purpose: 'widget' | 'guide' | 'conflict review' | 'workflow decision' | 'Inbox' = 'widget') {
   const provider = PROVIDERS.find(item => item.id === agent.provider);
   if (!provider) throw new WidgetProviderError('Choose a connected answer provider in Settings.');
   const model = brief ? quickModel(provider.id, agent.quickModel)

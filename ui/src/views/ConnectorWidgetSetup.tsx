@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { useEffect, useId, useRef, useState } from 'react';
+import { SavedReads } from './InboxSummary';
 import { api, type WidgetResult, type WidgetSpec } from '../api';
 import { Spinner } from '../bits';
 import type { WidgetHost, WidgetInventory, WidgetSourceTool, WidgetToolRef } from '../../../src/core/widget-sources/providers';
@@ -188,6 +189,7 @@ export function ConnectorWidgetSetup({ place, ask, prior, share, back, reviewed 
       <h4>{manual ? 'Import a task snapshot' : 'Track tasks from a connected tool'}</h4>
       <button className="btn ghost small" onClick={back}>Back</button>
     </div>
+    {!manual && !share && !prior && <SavedReads key={place.id} project={place.id}/>}
     <p className="help">{manual ? 'Use a JSON result from your tool. Each update comes from a new import.' : 'Choose where the tool is connected, then match its tasks to ' + place.name + '.'}</p>
     {share && <p className="help">Set this connection’s project and tool filters. Shared field names are suggested when they match your sample. Review the open and finished values before saving.</p>}
     <fieldset disabled={!!busy}>
