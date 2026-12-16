@@ -25,6 +25,9 @@ test('widget maker previews, refines saved widgets and disables saving an error'
   }
   const initial = render();
   assert.match(initial, /Create preview/);
+  assert.match(initial, /About Widgets/);
+  assert.match(initial, /Branch directory/);
+  assert.doesNotMatch(renderToStaticMarkup(createElement(WidgetMaker, {...props,place:undefined})), /Branch directory/);
   assert.match(initial, /<details class="wm-options"><summary>Browse templates<\/summary><div class="wm-suggestions"/);
   assert.doesNotMatch(initial, /Add to Overview|Removed widgets \(0\)|Manage widget/);
   assert.match(initial, /Use a connected tool/);

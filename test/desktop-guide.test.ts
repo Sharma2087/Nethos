@@ -138,6 +138,25 @@ test('the local handbook matches the current page, a chosen topic and an unknown
   assert.equal(unknown.destination,undefined);
 });
 
+test('widget help separates designing an app from sharing source rows with a model', async () => {
+  const { handbookAnswer, askGuideInstructions } = await import('../src/core/guide-handbook');
+  const build = handbookAnswer('Can I build a custom HTML canvas app?', 'home');
+  assert.equal(build.destination,'widgets');
+  assert.match(build.answer,/Browse templates → Branch directory/);
+  assert.match(build.answer,/Chart & HTML/);
+  const question = 'What widget data can an LLM read and populate?';
+  const data = handbookAnswer(question, 'home');
+  assert.equal(data.destination,'widgets');
+  assert.match(data.answer,/Inspect outgoing context/);
+  assert.match(data.answer,/File snapshots have no model chat/);
+  const input = guideInput({route:'claude-handoff',screen:'home',question});
+  const result = await guideAnswer(input,{},'Manual',DEFAULT_SETTINGS.agent,new AbortController().signal);
+  assert.match(result.brief!,/Inspect outgoing context/);
+  assert.match(askGuideInstructions('How do I build an HTML widget?', 'ask'),/Branch directory/);
+  const spec = readFileSync('ui/public/Nethos-Agent-Guide.md','utf8');
+  for (const label of ['Branch directory','widget-canvas','Inspect outgoing context']) assert.ok(spec.includes(label));
+});
+
 test('model answers and local handoffs use and return the same handbook reference', async () => {
   const { HANDBOOK } = await import('../src/core/guide-handbook');
   for (const route of ['claude-handoff','codex-cli','anthropic-api']) {

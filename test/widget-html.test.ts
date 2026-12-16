@@ -7,6 +7,24 @@ import { renderWidgetHtml, validateWidgetHtml, MONTHLY_WORKSPACE, THREAD_LAYOUT 
 import { cleanSpec, METRICS } from '../src/core/widgets';
 import { parseDesign, designContext } from '../src/core/widgets/designer';
 import { exportRecipe, localRecipeSpec, parseRecipe } from '../src/core/widgets/recipe';
+import branchDirectory from '../docs/examples/branch-directory.nethos-widget.json';
+
+test('the Branch directory template binds a single project and updates the total when rows change', () => {
+  const recipe = parseRecipe(JSON.stringify(branchDirectory), METRICS);
+  const spec = cleanSpec(localRecipeSpec(recipe, [], 'harbor', []), [{id:'harbor',name:'Harbor'}])!;
+  assert.deepEqual(spec.projects,['harbor']);
+  assert.equal(spec.query?.source,'branches');
+  const data = {kind:'chart' as const, columns:['branch','ahead'], rows:[
+    {branch:'mobile',ahead:14}, {branch:'api',ahead:12}, {branch:'other',ahead:25},
+  ]};
+  const view = (filter = '') => renderWidgetHtml(spec.html!,spec.title,data,filter);
+  assert.equal(view().searchable,true);
+  assert.match(view().html,/>51</);
+  assert.match(view('mobile').html,/>14</);
+  assert.doesNotMatch(view('mobile').html,/api|>other/);
+  data.rows[0].ahead = 16;
+  assert.match(view('mobile').html,/>16</);
+});
 
 test('a linked plot and its details use fresh filtered rows and only public columns', () => {
   const data = {kind:'table' as const,columns:[{key:'month',label:'Month'},{key:'count',label:'Commits'}],

@@ -3,6 +3,7 @@
 
 import { CanvasEditor, FileSource } from './CanvasEditor';
 import { CanvasExamples } from './CanvasExamples';
+import { ViewHelp } from './ViewHelp';
 import { WidgetReferences, type DesignReferences } from './WidgetReferences';
 import { WidgetAppearance, surface } from './WidgetAppearance';
 import { validGroups } from '../../../src/core/widgets/appearance';
@@ -19,7 +20,8 @@ import { Icon } from '../icons';
 import { WidgetBody, refreshLabel, type WidgetNav } from './Widget';
 import { ConnectorWidgetSetup } from './ConnectorWidgetSetup';
 import { WidgetExport, WidgetImport } from './WidgetTransfer';
-import type { WidgetRecipe } from '../../../src/core/widgets/recipe';
+import { localRecipeSpec, parseRecipe, type WidgetRecipe } from '../../../src/core/widgets/recipe';
+import branchDirectory from '../../../docs/examples/branch-directory.nethos-widget.json';
 import { MONTHLY_WORKSPACE, THREAD_LAYOUT } from '../../../src/core/widgets/html-view';
 import { EXAMPLE_CHART } from '../../../src/core/widgets/chart-spec';
 import { asksForTool, hostNames } from './widgetSourceForm';
@@ -301,7 +303,7 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
       <label className="wm-caption" htmlFor={formId + '-ask'}>{result ? (spec?.connector ? 'Refine this task view' : 'Refine this widget') : 'What would you like to track?'}</label>
       <div className="wm-ask">
         <textarea ref={input} id={formId + '-ask'} className="field" rows={2} value={words} maxLength={400} disabled={!!busy}
-          placeholder={result ? 'Describe a change to the preview…' : 'Describe a chart, interactive view, or brief…'}
+          placeholder={result ? 'Describe a change to the preview…' : 'Describe a chart, dashboard, HTML app, or brief…'}
           onChange={e => { setWords(e.target.value); setError(''); }}
           onKeyDown={e => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -329,6 +331,7 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
   return (
       <dialog ref={dialog} className={'modal widget-maker'+(result && !transfer && !choosingSource?' wm-editing':'')} aria-labelledby={formId + '-title'} tabIndex={-1}
         onCancel={e => {
+          if (e.target !== e.currentTarget) return;
           e.preventDefault();
           if (locked) return;
           if (example!==undefined && !busy) {setExample(undefined);setError('');}
@@ -342,6 +345,7 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
         }}>
         <div className="modal-head">
           <h3 id={formId + '-title'}>{title}</h3>
+          <ViewHelp tab="widgets" project={place?.name ?? 'Home'} />
           <button className="btn ghost small" disabled={locked} onClick={() => void leave(busy === 'draft')} aria-label="Close"><Icon name="close" size={16} /></button>
         </div>
         <div className="modal-body">
@@ -384,6 +388,12 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
                 ))}
               </div>
               <div className="ha-items">
+                {place && <button className="ha-item" disabled={!!busy} onClick={() => {
+                  const recipe = parseRecipe(JSON.stringify(branchDirectory), metrics);
+                  void preview(localRecipeSpec(recipe, [], place.id, []), true);
+                }}>
+                  <span className="ha-name">{branchDirectory.title}</span><span className="muted">Search branches and compare commits ahead of the base. The total follows your search.</span>
+                </button>}
                 <button className="ha-item" disabled={!!busy} onClick={() => preview({kind:'query',title:'Monthly commit explorer',view:'table',
                   query:{source:'commits',groupBy:'month',measure:'count',months:6},html:MONTHLY_WORKSPACE,onChange:true},true)}>
                   <span className="ha-name">Monthly commit explorer</span><span className="muted">Select a month in the graph or filter the breakdown below it.</span>

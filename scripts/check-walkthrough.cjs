@@ -353,6 +353,21 @@ app.whenReady().then(async () => {
   console.log('Guide replay and persistence passed');
   // Both samples must work before a model, project or tracker is configured.
   await click('[data-guide="widgets"]');
+  const draftWidget = text => run(value=>{
+    const input=document.querySelector('.widget-maker .wm-ask textarea');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,value);
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  },text);
+  await draftWidget('A searchable branch list');
+  await click('.widget-maker [aria-label="About Widgets"]');
+  await has('.view-help-dialog[open] .tutorial-instruction','Branch directory');
+  await capture('widget-help','.view-help-dialog[open]');
+  await button('Reference','.view-help-dialog[open] .help-mode');
+  await has('.view-help-dialog[open] .view-help-reference','Source data');
+  await key('Escape');
+  assert.equal(await run(()=>document.querySelector('.widget-maker[open] .wm-ask textarea')?.value),'A searchable branch list');
+  assert.equal(await run(()=>!!document.querySelector('.view-help-dialog[open]')),false);
+  await draftWidget('');
   await button('Release blockers','.wc-examples');
   await has('.wc-demo','Sample data');
   await button('Blocked','.wc-key');
@@ -363,7 +378,11 @@ app.whenReady().then(async () => {
   await button('Agent workload','.wc-examples');
   await button('Waiting','.wc-key');
   await has('.wc-detail','api/sessions');
+  await button('Codex','.wc-list');
+  await has('.wc-top','3 threads');
+  await has('.wc-detail','api/sessions');
   await checkSize('.widget-maker,.wc-demo,.wc-detail');
+  await capture('widget-canvas','.wc-demo');
   await key('Escape');
   console.log('Interactive widget examples passed');
   assert.deepEqual(failures,[]);

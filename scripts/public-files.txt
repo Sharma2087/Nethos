@@ -68,6 +68,7 @@ docs/field-guide/images/shared-status-widget.jpg
 docs/field-guide/images/thread-reply.jpg
 docs/field-guide/images/ticket-activity.jpg
 docs/field-guide/images/tour-loops.png
+docs/field-guide/images/widget-canvas.png
 docs/field-guide/images/workflow-list.jpg
 docs/field-guide/images/workflow-map.jpg
 docs/field-guide/images/workflow-selection.jpg

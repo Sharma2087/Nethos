@@ -124,11 +124,11 @@ export const HANDBOOK: Record<GuideTopic, Article> = {
     caption:'Harbor’s sample answer links the rollout blocker to the Codex thread and explains why the release has no forecast.',
   },
   widgets: {
-    name:'Widgets', summary:'Save a view you would otherwise rebuild each time you check the project.',
+    name:'Widgets', summary:'Turn a repeated check into a dashboard or a small interactive HTML app. Nethos fills the view from the source you choose.',
     steps:[
-      'Choose Ask for a widget on Home or Overview. Try Release blockers or Agent workload with sample data, or describe your own chart.',
-      'Choose Create preview for a custom chart or preview an example with your own data. Expand Source data to check the project, date range and values.',
-      'Check Widget settings → Refresh before saving. For a file snapshot, use Import new data when the rows change.',
+      'Open Ask for a widget on Home or Overview. Try Agent workload → Waiting with sample data. For a searchable app in your project, choose Browse templates → Branch directory.',
+      'For your own design, describe the data and what selecting a row should do. Choose Create preview. Check the project, dates and values in Source data.',
+      'Set Widget settings → Refresh, then add the view to your dashboard. The design survives a restart. For a file snapshot, use Import new data when the rows change.',
     ],
     caption:'Release blockers shows nine blocked tickets. Sam owns the four in Billing. Choose Preview with my data to check your project.',
   },
@@ -436,6 +436,26 @@ export const guideTasks: GuideTask[] = [
       'A connected tool needs permission for repeated reads. File snapshots only update when you import new data.',
     ],
   },
+  {
+    topic:'widgets', title:'What can a model read in a widget?', path:'Saved widget → Expand widget → Chat',
+    match:/\b(?:widgets?|canvas|dashboards?|charts?)\b.*\b(?:model|llms?|data sources?|source rows|read|populate|send|privacy|access|outgoing)\b|\b(?:llms?|models?|populate|outgoing context|source rows|data sources?)\b.*\b(?:widgets?|dashboards?|canvas|charts?)\b/i,
+    steps:[
+      'Nethos fills a view from one source. Use branches, commits, landings, threads or Plan tickets. For approved task counts, choose Overview → Ask for a widget → Use a connected tool.',
+      'The designer gets your request, scope and any design references. In a new chat, Ask includes source rows by default. Edit view starts with rows off. File snapshots have no model chat.',
+      'Open the provider row and choose Inspect outgoing context. A chart selection does not limit shared rows. Filter in chat, check recent turns and review any gaps before sending.',
+      'Ask “Which branches need an answer? Cite the rows.” Compare the citations with Source data. The provider may process your request online.',
+    ],
+  },
+  {
+    topic:'widgets', title:'Build a small HTML app', path:'Project → Overview → Ask for a widget',
+    match:/\b(?:html(?:5)?(?:[ -](?:canvas|apps?|widgets?))?|branch directory|canvas apps?|widget apps?|mini[ -]?apps?|custom canvas)\b/i,
+    steps:[
+      'Try Browse templates → Branch directory. Search for a branch. The total follows your search and shared commits can count on more than one branch.',
+      'For a custom app, start a new widget. Try “Show open tickets by feature and status. When I select a feature, show its owners.” Check Designer, then choose Create preview.',
+      'Nethos fills the HTML from your source. Chart & HTML supports a selectable canvas or plot, tables and expandable details. Scripts, external requests and writes to other apps are unavailable.',
+      'Check Source data and Widget settings → Refresh. Choose Add to Overview to keep the view. Scheduled reads run while Nethos is open.',
+    ],
+  },
   {topic:'tools',title:'Connect a project account',path:'Sidebar → Connected tools → Advanced connections and agent permissions → Tools hub',figure:{file:'tools-hub.png',caption:'Choose a connection for the fictional Alpha project. Each saved read has its own permissions.'},match:/\b(?:tools? hub|add (?:a )?connection|connect (?:a |my )?(?:gmail|linear|mcp|account)|mailbox|pause (?:all )?reads|scheduled refresh)\b/i,
     steps:['Pick the project and choose Add connection. For Gmail, load your Google Desktop client JSON and continue with Google. For Linear, enter a personal read key. Claude Code and Codex can list existing reads. Custom MCP needs a trusted HTTPS endpoint.', 'Check the account. Only direct Gmail and Linear verify it. For an unverified tool, check the signed-in account in the host. Give each connection a distinct name and select one read.', 'Choose Save connection and try Read now. Open Permissions to allow Project widgets, Scheduled refresh or Pause all reads.', 'For a widget, open the project’s Overview → Ask for a widget → Use a connected tool → Tools hub → Find tools. Choose a source and preview the counts.']},
   {topic:'coordinate',title:'Share a decision across threads',why:'Share a short, reviewed rule so connected threads can use it at their next check-in.',figure:{file:'harbor-context.png',caption:'Two approved decisions guide the Harbor release. Claude and Codex have each checked in with this version.'},path:'Project → Coordinate → Shared context',match:/\b(?:shared context|project brief|shar(?:e|ing) (?:a |project |my )?decisions?|ask a thread|review reply|shared memory|share context|share (?:a )?goal)\b/i,
@@ -566,6 +586,7 @@ export function handbookAnswer(question: string, screen: string, article?: Guide
       'Start in **Home → Waiting on you**. Open a question and check the thread and branch before replying.',
       '**Home → Loops** can watch selected threads overnight. An exact match and a reviewer’s approval can trigger a saved answer. Check **Activity** for decisions left to you.',
       'In **Plan → Sprint**, follow the blocked story to its Jira issue. With write access, you can let the linked thread post verified progress comments.',
+      'For a check you repeat, choose **Overview → Ask for a widget**. Save a dashboard or a small HTML app, such as a searchable branch directory.',
     ].join('\n\n'), sources };
   }
   const topic = sources[0];

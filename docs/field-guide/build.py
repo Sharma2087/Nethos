@@ -147,6 +147,28 @@ def shared_context():
     foot(page)
 
 
+def widget_app():
+    page = "widget-app"
+    t = start(page, "Build an interactive HTML app",
+              "Which branches need a reply? Open <b>Home → Ask for a widget → Agent workload</b>. Choose <b>Waiting</b>, then <b>Codex</b>. The info button opens the tutorial.")
+    left = shot(t, "widget-canvas.png", "Three of the six waiting threads are in Codex. All three report the same branch.", width=278)
+    x = LEFT + 298
+    y = group(t, "Try your own data",
+              "Choose <b>Preview with my data</b>. In <b>Source data</b>, check the projects and counts before choosing <b>Add to Home</b>.", x, 222)
+    y = group(y, "Build without a model",
+              "In a project, open <b>Overview → Ask for a widget → Browse templates → Branch directory</b>. Search by name. The total follows your search. Shared commits can count on several branches.", x, 222)
+    t = max(y, left) + 5
+    t = step(t, 1, "Describe one interaction",
+             "For a custom app, start a new widget. Try “Group open Plan tickets by feature and status. When I select a feature, show ticket counts by owner.” Check <b>Designer</b>, then choose <b>Create preview</b>.")
+    t = step(t, 2, "Check the source and save",
+             "The model designs the view. Nethos supplies the rows. Use <b>Chart &amp; HTML</b> to change the layout. Set <b>Widget settings → Refresh</b> and choose <b>Add to Overview</b>. The design survives restart. Schedules run while Nethos is open.")
+    t = step(t, 3, "Ask about a number",
+             "Choose <b>Expand widget → Chat → Ask</b>. Open the provider row and <b>Inspect outgoing context</b>. A chart selection leaves the outgoing rows unchanged. Filter them in chat, review recent turns and check the answer against the cited rows.")
+    note(t, "What the app can do",
+         "Combine search, sorting, expandable details and a chart. Scripts and external requests are disabled. File snapshots stay out of model chat. For connected task counts, see " + see("tool-widget") + ".")
+    foot(page)
+
+
 def guide_and_usage():
     page = "guide-and-usage"
     t = start(page, "Find the right control", "For directions about Nethos, choose <b>Guide → Ask a question</b>. The local handbook works offline and gives you a path you can follow in the app.")
@@ -169,7 +191,7 @@ if __name__ == "__main__":
     for page in (cover, contents, launch, sample, info, mapping, reply, guide_and_usage,
                  run, activity, sprint, jira_updates, scope, estimate,
                  tickets, sources, loop, triage, workflow_map, linked_evidence, shared_context,
-                 conflict_intent, ask, tool_widget, setup, queue, evidence, explorer):
+                 conflict_intent, ask, widget_app, tool_widget, setup, queue, evidence, explorer):
         page()
     pdf.save()
     print(OUTPUT)

@@ -271,7 +271,15 @@ When available, **Merge first… → Mark first** gives the selected branch prio
 Select **Ask across projects** in the Home toolbar to ask a question about your projects. *Pin to Home* keeps an answer as
 a brief that rewrites itself.
 
-**Try a dashboard.** Open **Ask for a widget** on Home or a project’s Overview. In **Release blockers**, select **Blocked** to see owners. In **Agent workload**, choose **Waiting** to find branches with open questions. Both start with sample data. Choose **Preview with my data** or **Preview with project data**, check **Source data**, then save. Use **Chart & HTML** to change the grouping or add an expandable breakdown.
+**Try a dashboard.** Open **Ask for a widget** on Home or a project’s Overview. The info button beside the title opens **Tutorial** and **Reference**. In **Release blockers**, select **Blocked** to see owners. In **Agent workload**, choose **Waiting → Codex** to see three sample threads on `api/sessions`. Choose **Preview with my data** or **Preview with project data**, check **Source data**, then save.
+
+### Build a small HTML app
+
+In **Overview → Ask for a widget → Browse templates → Branch directory**, type part of a branch name. The list and total change together. Expand a row to see what “ahead” measures. The same commit can appear on multiple branches, so the sum can exceed the number of unique commits. This template runs locally without a model. Choose **Add to Overview** to keep it.
+
+For a different app, start with a source and an interaction. Try “Group open Plan tickets by feature and status. Let me select a feature to see its owners and counts.” Check **Designer** and choose **Create preview**. In **Chart & HTML**, combine a selectable canvas or plot with expandable details, sorting or totals. A widget can explore data inside Nethos. It cannot run custom JavaScript, call an external API or change a ticket.
+
+**Who supplies the data?** The designer receives the request, project scope, relevant branch names, any prior layout and references you attach. Nethos runs the approved query and fills the layout. Refreshing that chart reuses the design without asking the model again. Written briefs and [widget chat](#chat-with-an-expanded-widget) send their own context to the selected provider. Choosing a designer does not connect a new data source.
 
 **Design your own.** Ask “Show remaining estimated points by epic for open tickets.” Check the model under **Designer**. For visual guidance, open **Design references** and add up to three screenshots or a short style guide. **Create preview** sends those references to the chosen designer. Crop private details first. Nethos checks the requested fields, filters and estimates against the selected sources.
 

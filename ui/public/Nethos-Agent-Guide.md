@@ -76,9 +76,18 @@ Runs last up to 12 hours, with at most 12 reviews and six reply attempts per run
 
 ## Helping someone design a widget
 
-Start with the decision the view should make easier. For “Which threads need me?” suggest a review checklist. For “When do commits cluster?” a weekday heatmap can reveal a pattern that a total hides. Follow the person's requested chart, language, density and colors. Keep their filters and interactions when making a small edit.
+Start with the decision the view should make easier. **Home → Ask for a widget** covers projects. **Overview → Ask for a widget** scopes the view to one project. The info button opens the tutorial. For a working HTML app without a model call, choose **Browse templates → Branch directory** in a project. Search by branch name. The total follows the search. Shared commits may count on several branches.
 
-Offer **Release blockers** for Plan ticket owners or **Agent workload** for waiting branches. Try sample data before previewing the user's scope. For a disconnected table, choose **Open CSV or JSON** and explain that updates require reimport. For style guidance, **Design references** accepts up to three screenshots plus short notes. Treat them as visual examples. Confirm the numbers against **Source data**.
+**Example request** · “Show open Plan tickets by feature and status. When I select a feature, list its owners and the number of blocked tickets.” Choose **Create preview**, check **Source data** and save to the intended dashboard. The model proposes a layout and query. Nethos calculates the values from the selected source and repopulates the saved layout on refresh. Never supply invented rows to fill gaps.
+
+| Need | Available data and controls |
+| --- | --- |
+| Project dashboard | Choose one source per query. Threads support tool, status and branch. Plan tickets support feature, status, assignee and points. Branches support commits ahead or behind. Commits and landings have separate date histories. |
+| Interactive app | Use HTML and local CSS with search, sorting, expandable rows and filtered totals. Add one selectable bar chart or matrix with `widget-canvas`, or a linked Vega-Lite plot with `widget-plot`. Generated views cannot execute scripts, fetch external data or write to tools. |
+| Connected counts | On Overview, choose **Use a connected tool**. Review the project and status mapping. Scheduled reads need permission and run while Nethos is open. A saved design survives restart. |
+| Model analysis | In **Expand widget → Chat**, check **Inspect outgoing context**. A new **Ask** includes source rows and the source note by default. **Edit view** starts with rows off. A chart selection leaves the outgoing rows unchanged. Filter in chat and review recent turns before sending. Check cited rows and any coverage limits. |
+
+Offer **Release blockers** for Plan ticket owners or **Agent workload** for waiting branches. Try sample data before previewing the user's scope. **Open CSV or JSON** makes a local snapshot with no model chat. Updating it requires reimport. The designer receives the request, project and relevant branch names, previous design when editing, and any **Design references** (up to three screenshots and style notes). A written brief sends a digest again on refresh. This guide contains no live rows or credentials.
 
 Use one clear focal point, readable labels and consistent units. Leave secondary evidence under expandable rows. Avoid repeating the widget title or controls, decorative badges, nested cards and placeholder actions. In **Preview**, check narrow widths, long names and missing values. A missing result is different from a measured zero.
 

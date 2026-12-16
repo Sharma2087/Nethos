@@ -69,7 +69,7 @@ def contents():
             label(RIGHT,y+4,f"{page_of(key):02d}   ↗",9.8,ink,MONO,right=True)
             link(key,236,y,RIGHT-236,18)
             y += 18
-        y += 10
+        y += 8
     assert y <= 691, "The task index overlaps the help link"
     rect(LEFT,691,WIDTH,39,"#edf2ee",7)
     label(LEFT+13,703,"In the app",11,INK,BOLD)

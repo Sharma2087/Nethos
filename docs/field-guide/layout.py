@@ -61,6 +61,7 @@ SECTIONS = [
         ("conflict-intent", "Review a branch conflict")]),
     ("Ask and widgets", "#655635", "#f6f2ea", [
         ("ask", "Ask a question at the right scope"),
+        ("widget-app", "Build an interactive HTML app"),
         ("tool-widget", "Track tasks from a connected tool")]),
     ("Harbor walkthrough", "#315546", "#edf5f0", [
         ("guided-setup", "Prepare a review in Harbor"),

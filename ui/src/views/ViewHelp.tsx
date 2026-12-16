@@ -8,7 +8,7 @@ import { ExampleReference, HelpMode, TutorialPlayer } from './Tutorial';
 import type { Tutorial } from './tutorials';
 import './view-help.css';
 
-type ProjectTab = 'home' | 'tools' | 'overview' | 'chats' | 'coord' | 'inbox' | 'plan' | 'work' | 'health' | 'ask';
+type ProjectTab = 'home' | 'tools' | 'overview' | 'chats' | 'coord' | 'inbox' | 'plan' | 'work' | 'health' | 'ask' | 'widgets';
 interface Topic { title: string; description: string; action: string; evidence: string }
 interface Section extends Topic { tab: ProjectTab }
 
@@ -19,6 +19,8 @@ function page(id: keyof typeof HANDBOOK, action: string, evidence: string): Topi
 const pages: Record<ProjectTab, Topic> = {
   home: page('home', 'Choose Waiting on you to find a request across projects. Open Loops to watch selected conversations while you’re away.',
     'Read the latest exchange before answering an inferred question. For overnight runs, check Activity for the reply and any decisions left to you.'),
+  widgets: page('widgets', 'Try Release blockers with sample data or describe a searchable HTML app. The model designs the view. Nethos fills it from project data. For task counts, choose Use a connected tool on Overview.',
+    'Verify the rows in Source data. Set Refresh for live sources. File snapshots need a new import. Custom HTML supports local CSS and built-in controls. Scripts and external resources are disabled.'),
   tools: page('tools', 'Choose the project under Show for. After connecting a service in Claude or Codex, choose Check again.',
     'Discovery finds tools. Preview a read to confirm access to the right account and source before saving.'),
   overview: page('overview', 'Start with the latest activity. Open the thread behind a request or inspect the branch behind a change.',
@@ -138,7 +140,7 @@ export function ViewHelp({ tab, selected, project }: { tab: ProjectTab; selected
     </button>
     <dialog ref={dialog} id={helpId} className="view-help-dialog" aria-labelledby={title} onClose={() => setTutorial(null)}
       onKeyDown={event => {
-        // Dismiss just this layer when help is opened inside the welcome tour.
+        // Dismiss only help when opened from a dialog such as the tour or widget builder.
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();

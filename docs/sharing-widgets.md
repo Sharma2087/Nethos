@@ -1,6 +1,6 @@
 # Use and share interactive widgets
 
-Open **Home → Ask for a widget** across projects or **Overview → Ask for a widget** for one project. Both examples work with sample data before you connect a tool or choose a model.
+Open **Home → Ask for a widget** across projects or **Overview → Ask for a widget** for one project. Choose the info button for a short tutorial or the written reference. Both dashboard examples work with sample data before you connect a tool or choose a model.
 
 ## Try a dashboard
 
@@ -28,7 +28,11 @@ Set **Edit → Widget settings → Refresh**. Schedules run only while Nethos is
 
 Use CSV with headers or a JSON array of objects with matching keys. Files support up to 64 KiB, 500 rows and 2–16 columns. Include a numeric column. Bars and matrices sum nonnegative numbers. Tables also support signed values.
 
-## Customize the view
+## Build a small HTML app
+
+For a working example, choose **Overview → Ask for a widget → Browse templates → Branch directory**. Type part of a branch name. The matching branches and sum of commits ahead update together. Expand a row for details. Choose **Add to Overview** to keep it. This template needs no model.
+
+For your own layout, give the designer a source and an interaction. Try “Build a canvas of open Plan tickets by feature and status. When I pick a feature, show ticket counts by owner.” Nethos fills the design from the selected source. Check the live preview against **Source data**. A saved app can filter and compare rows locally. It cannot execute custom JavaScript, contact external APIs or write to another tool.
 
 Describe your question and source. Check **Designer**. Add up to three PNG, JPEG or WebP screenshots and 2,000 characters of style notes under **Design references**. Notes can come from `.md` or `.txt` files. Crop private details first. **Create preview** sends these references to the selected designer for that request. Figures come from the selected source.
 
@@ -50,7 +54,7 @@ Open the provider row → **Inspect outgoing context**. Ask initially includes s
 
 ### Try a branch directory
 
-Import the [Branch directory](examples/branch-directory.nethos-widget.json) in one project. Search for mobile. In the Harbor example, the total drops from 51 to 14 commits ahead. Shared commits can count twice. Check [merge order and CI](merge-and-ci.md) before shipping.
+The [Branch directory configuration](examples/branch-directory.nethos-widget.json) is the same design as the project template. Search for mobile. In the Harbor example, the total drops from 51 to 14 commits ahead. Shared commits can count twice. Check [merge order and CI](merge-and-ci.md) before shipping.
 
 ![Harbor branch comparison with two source rows cited in chat](../ui/public/handbook/harbor-widget-chat.png)
 
