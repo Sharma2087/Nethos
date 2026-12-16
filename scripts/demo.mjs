@@ -18,7 +18,7 @@ try {
     sources: {claude:false, codex:false, cursor:false},
     agent: {provider:'anthropic-api', claudePath:join(home,'disabled'), codexPath:join(home,'disabled')},
   }));
-  console.log('Temporary workspace. Choose Try sample workspace in the opening tour. Quit Nethos to discard the profile.');
+  console.log('Temporary workspace. Choose “Try a sample reply” in the opening tour. Quit Nethos to discard the profile.');
   const {binary,args} = desktop();
   const result = spawnSync(binary, [...args, '--port=0', '--user-data-dir='+join(home,'desktop')], {
     stdio:'inherit', env:{

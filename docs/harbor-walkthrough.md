@@ -1,15 +1,17 @@
 # Harbor walkthrough
 
-**Can older clients still read errors after the API update?** Codex needs a decision about the response format. Claude is checking compatibility. Cursor has the migration guide ready. Follow the one question that matters to all three.
+**Should older clients keep the original error format in API v2?** Codex is waiting for your answer. Claude is testing compatibility, and Cursor has the migration guide ready. Nethos shows all three conversations together so you can go straight to the decision.
 
 ## Try the opening tour
 
 Choose **Guide → Take a walkthrough** to replay the first launch. Jump to any heading or use the left and right arrow keys. These examples use fictional records.
 
-1. In **Threads**, select Claude to see the branch testing compatibility. Select Codex to see which conversation needs your decision.
-2. In **Overnight loops**, select the fixture question. The saved answer matches and the required test passes. Now select the question about dropping support for older clients. The release owner needs to decide.
-3. In **Activity**, inspect the test result and the reply. A message appearing in Claude confirms delivery. Check the next turn for actual progress.
-4. In **Jira**, preview the update to HARBOR-8. Try the circled **i** beside **Plan → Sprint**, choose **Post a verified milestone to Jira**, then switch to **Reference** for the written steps. Press **Escape** to return to the tour.
+1. **Try a sample reply.** With Codex selected in **Threads**, open the draft for `feature/api-compat` and check the issue, HARBOR-8. Edit the answer, choose **Queue sample answer**, then **Simulate check-in**. Choose **Back to tour** to leave practice. No real conversation changes.
+2. **See overnight rules.** Compare the two questions. Claude’s test fixture matches the saved rule. The reviewer agrees and the required Docker test passes. The same rule cannot decide the API contract for Codex.
+3. **Review the morning log.** Select the test to check its result. Select the reply to see the message that appeared in Claude. Check the next turn for actual progress.
+4. **Trace the Jira blocker.** Preview the comment for HARBOR-8. Choose **Open sample sprint**, open HARBOR-7, and follow **Blocked by** to HARBOR-8. **Open Codex question** takes you back to the original decision.
+
+For instructions on a real Jira update, choose **Back to tour** and the circled **i** beside **Plan → Sprint**. Select **Post a verified milestone to Jira**, then **Reference**. Press **Escape** to return to the tour.
 
 ![The sample loop matches a prewritten reply about legacy clients. The second question needs its owner.](field-guide/images/tour-loops.png)
 
@@ -17,7 +19,7 @@ To try this on your own work, start in [Home → Loops](loop-runs.md) with **Mon
 
 ## Practice without connecting a tool
 
-Choose **Try sample workspace** in the walkthrough or from **Guide**. From Home, choose **Explore sample workspace**. If you have already set up Home, open **Customize** first. From source, `npm run demo` opens a separate, temporary profile after you install dependencies.
+Choose **Guide → Try sample workspace** to start at the sample Home screen. From Home, choose **Explore sample workspace**. If you have already set up Home, open **Customize** first. From source, `npm run demo` opens a separate, temporary profile after you install dependencies.
 
 ### Find the owner
 

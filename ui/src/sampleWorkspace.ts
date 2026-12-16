@@ -29,7 +29,7 @@ export const SAMPLE_PROJECTS = [
   { id: 'northstar', name: 'Northstar', description: 'A patch is ready to review', need: 'Null cursor patch passed its sample checks', count: '1 ready patch', tool: 'Cursor' },
 ];
 export const SAMPLE_THREADS = [
-  { id: 'compat', project: 'Harbor', tool: 'Codex', title: 'API compatibility migration', branch: 'feature/api-compat', checkout: '/sample/harbor/worktrees/api-compat', ticket: 'HARBOR-8', question: 'Should API v2 preserve the legacy error envelope for old clients, or require the new compatibility header?', action: 'queue' },
+  { id: 'compat', project: 'Harbor', tool: 'Codex', title: 'API compatibility migration', branch: 'feature/api-compat', checkout: '/sample/harbor/worktrees/api-compat', ticket: 'HARBOR-8', question: 'Should older clients keep the original error format in API v2?', action: 'queue' },
   { id: 'overlap', project: 'Spruce', tool: 'Claude', title: 'Flaky test review', branch: 'review/retry-tests', checkout: '/sample/spruce/worktrees/retry-tests', ticket: 'SPRUCE-14', question: 'The test migration and reviewer both touch tests/retry.test.ts. Review the overlapping assertions before landing either change.', action: 'review' },
   { id: 'cursor', project: 'Northstar', tool: 'Cursor', title: 'Null cursor patch', branch: 'fix/null-cursor', checkout: '/sample/northstar/worktrees/null-cursor', ticket: 'NORTH-6', question: 'The sample checks pass. Open the checkout and choose this conversation in Cursor to review the patch.', action: 'checkout' },
 ] as const;

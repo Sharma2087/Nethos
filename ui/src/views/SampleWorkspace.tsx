@@ -30,11 +30,16 @@ const STEPS = [
 ] as const;
 type Step = typeof STEPS[number]['id'];
 type Destination = 'map' | 'tracker' | 'workflow';
-const INITIAL_DRAFT = 'Keep the legacy error envelope for existing clients. Require the compatibility header only for API v2, and add a contract test for both paths.';
+const INITIAL_DRAFT = 'Yes. Keep the original error format unless the request includes the API v2 header. Test both cases.';
 type SampleRun = { id: number; phase: AskPhase; pending: boolean; startedAt: number; lastActivityAt: number; status?: string; answer: string; ms?: number };
 
 /** Offline fixture state. Copy briefing is an explicit clipboard action. */
-export function SampleWorkspace({ close, finish, initialStep = 'home' }: { close: () => void; finish?: (target: Destination) => void; initialStep?: Step }) {
+export function SampleWorkspace({ close, finish, initialStep = 'home', initialThread = 'compat' }: {
+  close: () => void;
+  finish?: (target: Destination) => void;
+  initialStep?: Step;
+  initialThread?: typeof HARBOR_THREADS[number]['id'];
+}) {
   const [step, setStep] = useState<Step>(initialStep);
   const [harborOnly, setHarborOnly] = useState(true);
   const [workflow, setWorkflow] = useState(() => sampleWorkflow(Date.now()));
@@ -42,7 +47,7 @@ export function SampleWorkspace({ close, finish, initialStep = 'home' }: { close
   const [briefThread, setBriefThread] = useState<string>();
   const [briefCopied, setBriefCopied] = useState(false);
   const [review, setReview] = useState<SampleReviewContext>();
-  const [threadId, setThreadId] = useState<string>('compat');
+  const [threadId, setThreadId] = useState<string>(initialThread);
   const [drafts, setDrafts] = useState<Record<string, string>>({ compat: INITIAL_DRAFT });
   const [receipts, setReceipts] = useState<Record<string, SampleReceipt | undefined>>({});
   const [opened, setOpened] = useState<Record<string, boolean>>({});
@@ -139,7 +144,7 @@ export function SampleWorkspace({ close, finish, initialStep = 'home' }: { close
       <header className="sample-header">
         <h2 id="sample-title">Sample workspace</h2>
         <span className="muted">Fictional projects · Offline</span>
-        <div className="sample-header-actions"><button className="btn small ghost" onClick={reset}>Reset sample</button><button className="btn small" onClick={close}>Exit sample</button></div>
+        <div className="sample-header-actions"><button className="btn small ghost" onClick={reset}>Reset sample</button><button className="btn small" onClick={close}>{finish ? 'Exit sample' : 'Back to tour'}</button></div>
       </header>
       <nav className="sample-steps" aria-label="Sample tour">{STEPS.map(item =>
         <button key={item.id} aria-current={step === item.id ? 'step' : undefined} onClick={() => setStep(item.id)}>{item.title}</button>)}
@@ -152,7 +157,7 @@ export function SampleWorkspace({ close, finish, initialStep = 'home' }: { close
         {step === 'home' && <>
           <section className="sample-priority">
             <div><ToolTag tool="codex"/> Harbor <code>HARBOR-8</code></div>
-            <h3>{delivery?.label ?? 'Should older clients keep the original error format?'}</h3>
+            <h3>{delivery?.label ?? HARBOR_THREADS[0].question}</h3>
             <p>{delivery?.reason ?? (testsFinished ? 'Claude’s tests passed. Codex still needs your decision on the error format.' : 'Codex needs your decision before the API v2 rollout. Claude is checking the older clients.')}</p>
             <button className="btn primary" onClick={() => openThread('compat',true)}>{delivery ? 'View Codex thread' : 'Open waiting question'} <Icon name="chevronRight" size={16}/></button>
           </section>
@@ -171,7 +176,7 @@ export function SampleWorkspace({ close, finish, initialStep = 'home' }: { close
             {thread.action === 'review' ? <div className="sample-evidence"><strong>Review evidence</strong><p><code>tests/retry.test.ts</code> appears in both <code>migration/retry-tests</code> and <code>review/retry-tests</code>. Compare the assertions. Editing the same file alone doesn’t prove a conflict.</p><button className="btn small" onClick={() => setOpened((previous) => ({ ...previous, [thread.id]: true }))}>Simulate opening the review</button>{opened[thread.id] && <p role="status">Sample review opened. No repository was opened.</p>}</div> : <>
               {thread.action === 'queue' && <label className="sample-message-label">Your sample message<textarea className="field" rows={3} maxLength={2000} value={draft} disabled={receipt === 'queued' || receipt === 'returned'} onChange={(event) => setDrafts((previous) => ({ ...previous, [thread.id]: event.target.value }))} /></label>}
               <div className="sample-message-actions">{thread.action === 'queue' ? <><button className="btn primary" hidden={receipt==='queued'||receipt==='returned'} disabled={!draft.trim() || draft.split('\n').length > 40 || receipt === 'queued' || receipt === 'returned'} onClick={() => act('queue')}>Queue sample answer</button>{receipt === 'queued' && <><button className="btn primary" onClick={() => act('check-in')}>Simulate check-in</button><button className="btn ghost" onClick={() => act('cancel')}>Cancel sample queue</button></>}</> : <button className="btn primary" onClick={() => setOpened((previous) => ({ ...previous, [thread.id]: true }))}>Open sample checkout</button>}</div>
-              <div className="sample-receipt" role="status">{receipt === 'queued' ? 'Queued in this sample. It is waiting for a simulated check-in.' : receipt === 'returned' ? 'Returned at check-in. The agent has yet to confirm it acted on your answer.' : receipt === 'canceled' ? 'Sample queue canceled. Your draft is kept.' : opened[thread.id] ? 'Sample checkout selected. Find this conversation by title in the original tool.' : thread.action === 'queue' ? 'A queued reply waits until this agent checks in.' : ''}</div>
+              <div className="sample-receipt" role="status">{receipt === 'queued' ? 'Queued. Simulate a check-in to see Codex pick up the reply.' : receipt === 'returned' ? 'Returned at check-in. Check the next turn to see what Codex did.' : receipt === 'canceled' ? 'Sample queue canceled. Your draft is kept.' : opened[thread.id] ? 'Sample checkout selected. Find this conversation by title in the original tool.' : thread.action === 'queue' ? 'Edit the draft and try the queue. No real message will be sent.' : ''}</div>
             </>}
           </section>
         </div>}
@@ -228,15 +233,17 @@ export function SampleWorkspace({ close, finish, initialStep = 'home' }: { close
       {noteEditor !== undefined && <MeetingNoteDialog initial={noteEditor ?? undefined} save={saveNote} close={() => setNoteEditor(undefined)} />}
       {briefThread && <BriefingDialog project={{ id: workflow.policy.project, name: 'Harbor' }} view={workflowPreview} thread={briefThread}
         stale={false} close={() => setBriefThread(undefined)} copied={() => setBriefCopied(true)} />}
-      {step!=='home' && <footer className="sample-footer">
-        <span className="muted">{stepIndex + 1} of {STEPS.length}</span>
+      {step!=='home' && (finish || step==='workflow') && <footer className="sample-footer">
+        {finish && <span className="muted">{stepIndex + 1} of {STEPS.length}</span>}
         {step === 'workflow' && <button className="btn small" disabled={testsFinished} onClick={() => setWorkflow(view => finishSampleTurn(view, Date.now()))}>{testsFinished ? 'Claude’s turn finished' : 'Simulate Claude’s turn ending'}</button>}
+        {finish && <>
         <span className="spacer" />
-        {step === 'workflow' && finish && <button className="btn small ghost" onClick={() => finishTour('workflow')}>Set up my project loop</button>}
+        {step === 'workflow' && <button className="btn small ghost" onClick={() => finishTour('workflow')}>Set up my project loop</button>}
         <button className="btn ghost" onClick={() => setStep(STEPS[stepIndex - 1].id)}>Back</button>
         {stepIndex < STEPS.length - 1
           ? <button className="btn" onClick={() => setStep(STEPS[stepIndex + 1].id)}>{current.next}</button>
           : <><button className="btn" onClick={() => finishTour('map')}>Map your folders</button><button className="btn" onClick={() => finishTour('tracker')}>Connect a tracker</button></>}
+        </>}
       </footer>}
     </div>
   </div>;

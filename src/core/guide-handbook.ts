@@ -524,7 +524,7 @@ export const guideTasks: GuideTask[] = [
   {topic:'ask',title:'Review project memory',path:'Project → Ask → Context and notes',match:/\b(?:memory|pinned notes)\b/i,
     steps:['Open Context and notes → Review memory updates.', 'Check the dated evidence under Needs review. Compare it with your existing note before accepting an update.']},
   {topic:'settings',title:'Replay the walkthrough',path:'Sidebar → Guide → Take a walkthrough',match:/\b(?:walkthrough|welcome|intro|tour|robot)\b/i,
-    steps:['Choose Guide → Take a walkthrough to see Threads, Overnight loops, Activity and Jira.', 'Choose Try sample workspace to practice in Harbor or Open workspace at the end to use your own projects. The circled i opens help for the current view.', 'If Guide is hidden, open Settings and choose Show guide.']},
+    steps:['Choose Guide → Take a walkthrough. If Guide is hidden, open Settings and choose Show guide.', 'With Codex selected, choose Try a sample reply. Edit the draft and choose Queue sample answer → Simulate check-in. No real agent receives it.', 'Choose Back to tour. Compare the two questions under Overnight loops, review Activity, then choose Jira → Open sample sprint. The circled i explains the current view.']},
 ];
 const requestedDestination = (question:string) => question.match(/\bfrom (?:here|(?:the )?(?:home|overview|threads|chats|coordinate|inbox|plan|work|branches|health|ask|settings|connected tools)(?: tab| page)?)\s+to\s+(.+)/i)?.[1] ?? question;
 export function guideTask(question:string, article?:GuideTopic) {
@@ -562,12 +562,10 @@ export function handbookAnswer(question: string, screen: string, article?: Guide
   const sources = handbookSources(question,screen,article);
   if (!article && asksAboutCapabilities(question)) {
     return { answer:[
-      'Nethos brings Claude Code, Codex and Cursor sessions together so you can see which work needs a decision.',
-      '- **Threads** · Read the question in context and check where your reply went.',
-      '- **Home → Loops** · Watch selected agents overnight. A reviewed rule can send an exact answer you wrote. Check Activity for decisions that still need you.',
-      '- **Plan → Sprint** · Follow a blocker to its Jira issue. Open the feature thread to preview a progress comment. Posting needs a write-enabled connection.',
-      '- **Branches** · Check whether a commit reached the target.',
-      '- **Widgets** · Save a chart that refreshes with your project data.',
+      'Nethos brings Claude Code, Codex and Cursor together by project. Find the thread that needs your answer without reopening every app.',
+      'Start in **Home → Waiting on you**. Open a question and check the thread and branch before replying.',
+      '**Home → Loops** can watch selected threads overnight. An exact match and a reviewer’s approval can trigger a saved answer. Check **Activity** for decisions left to you.',
+      'In **Plan → Sprint**, follow the blocked story to its Jira issue. With write access, you can let the linked thread post verified progress comments.',
     ].join('\n\n'), sources };
   }
   const topic = sources[0];

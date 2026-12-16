@@ -1,6 +1,8 @@
 # Nethos
 
-See which Claude Code, Codex or Cursor thread needs you, check its branch and answer in the right conversation. Leave a routine question to a time-limited rule, then review what happened alongside your sprint.
+**Find the thread that needs your answer without reopening every coding app.** Nethos groups Claude Code, Codex, and Cursor sessions by project on your Mac. Open the waiting question with its branch and linked ticket in view.
+
+Working overnight? Set a rule for a routine question. In the morning, check what Nethos answered, what still needs you, and which Jira story is waiting on that decision.
 
 ## Start on a Mac
 
@@ -12,7 +14,7 @@ This GitHub repository distributes **source code**. The commands below build **N
 
 | To start with | Run | What opens |
 | --- | --- | --- |
-| A fictional release | `npm run demo` | A disposable profile with local session readers and automatic tool discovery disabled. Choose **Try sample workspace**. |
+| A fictional release | `npm run demo` | A disposable profile with local session readers and automatic tool discovery disabled. Choose **Try a sample reply**. |
 | Your own work | `npm start` | Your regular profile. Nethos looks for local sessions, Git checkouts and services available through your installed coding tools. |
 
 Use **⌘Q** to quit the demo and discard the temporary profile. Run `npm start` from the same folder for your own work. Opening the sample inside the regular app still leaves your regular profile running.
@@ -21,7 +23,9 @@ Use **⌘Q** to quit the demo and discard the temporary profile. Run `npm start`
 
 ## First launch
 
-The tour follows one release through **Threads → Overnight loops → Activity → Jira**. Use **Skip tour** to start immediately or **Guide → Take a walkthrough** to replay it. [Practice with the Harbor sample](docs/harbor-walkthrough.md).
+Choose **Try a sample reply** to answer a Codex question about API compatibility. Edit the draft, choose **Queue sample answer**, then **Simulate check-in**. No real message is sent. Choose **Back to tour** to [follow the same decision through an overnight run and a Jira sprint](docs/harbor-walkthrough.md).
+
+Use **Skip tour** to go straight to your work. Replay it with **Guide → Take a walkthrough**.
 
 ![Harbor in the Nethos tour, showing where a release needs an engineer’s answer.](docs/field-guide/images/first-look.png)
 

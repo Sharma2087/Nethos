@@ -1,12 +1,12 @@
 # Nethos desktop manual
 
-Nethos brings Claude Code, Codex and Cursor sessions together by project on your Mac. Start with the conversation that needs your attention. Follow its branch or ticket when you need evidence before deciding.
+Find the thread that needs your answer without reopening every coding app. Nethos groups Claude Code, Codex, and Cursor sessions by project on your Mac. Open a question and check its branch or linked ticket before replying.
 
 ## Start with one task
 
 - **Resume a session.** Open your repository in the sidebar. In **Overview**, select a recent session. Check the thread title, tool and branch. Use **Threads** to search for older work.
 - **Find a decision across projects.** In **Home → Waiting on you**, open a request. If several agents need the answer, use the project’s **Coordinate → Review queue** to see which work depends on it.
-- **Try it first.** Choose **Try sample workspace** during the walkthrough or from **Guide**. You can also choose **Home → Explore sample workspace**. Look under **Customize** if it is hidden. [Practice with Harbor](../../docs/harbor-walkthrough.md) to follow one blocker through a conversation, three agents and a sprint.
+- **Try it first.** Choose **Try a sample reply** in the opening tour or **Guide → Try sample workspace** to start at the sample Home screen. [Practice with Harbor](../../docs/harbor-walkthrough.md) to follow one decision from the Codex thread to the rollout it blocks.
 
 Nethos reads local session records and groups related Git checkouts. A repository’s worktrees can appear under a single project. Use **Projects → + New** to group folders yourself. Check the selected base branch beside the project name before interpreting Git results.
 
@@ -64,14 +64,14 @@ For developers, `npm run serve` prints a private localhost URL, `npm run dev` st
 
 ## Welcome and desktop guide
 
-The first launch opens a fictional Harbor release. Select any heading or use the left and right arrow keys. **Try sample workspace** opens the larger practice project. **Skip tour** goes straight to Home. Replay from **Guide → Take a walkthrough** or **Help → Welcome tour**.
+The opening tour follows a fictional Harbor release. Select a heading or use the left and right arrow keys. **Back to tour** ends practice and returns to the same example. **Skip tour** or **Finish tour** returns to your workspace. Replay from **Guide → Take a walkthrough** or **Help → Welcome tour**.
 
 | Step | Try this |
 | --- | --- |
-| Threads | Select Claude, Codex and Cursor. Check which branch and ticket belong to the question. |
-| Overnight loops | Compare a routine fixture choice with a change to client support that needs the owner. |
-| Activity | Select a test, a reply and a waiting decision to see the evidence behind each. |
-| Jira | Preview a comment, then open the circled **i** to see how a blocked story relates to a bug. |
+| Threads | Choose **Try a sample reply** to open the Codex question on `feature/api-compat`. Edit the draft, then choose **Queue sample answer → Simulate check-in**. Selecting Claude or Cursor opens that sample thread with **Open sample thread**. |
+| Overnight loops | Compare the saved reply about a test fixture with the decision about API behavior that only you can make. |
+| Activity | Check the test result and the message that appeared in Claude. See why Nethos held the Codex question for you. |
+| Jira | Preview a comment, then choose **Open sample sprint**. Follow HARBOR-7 to HARBOR-8 and choose **Open Codex question**. |
 
 The examples never send messages, start a real loop or write to Jira. [See the opening screen](../../docs/field-guide/images/first-look.png) or [follow the illustrated example](../../docs/harbor-walkthrough.md).
 

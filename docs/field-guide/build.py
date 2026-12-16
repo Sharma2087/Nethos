@@ -31,23 +31,23 @@ def launch():
 
 def sample():
     page = "sample"
-    t = start(page, "Try one decision in Harbor",
-              "Codex needs to know how the new API should handle older clients. Follow the question from the conversation to a test before you change anything in a real project.")
+    t = start(page, "Find the thread that needs you",
+              "Claude is testing an API change and Cursor has the guide ready. Only Codex needs an answer. Find the question, branch, and ticket without reopening three apps.")
     left = shot(t, "first-look.png", "Find the Codex question while Claude continues the contract tests.", width=252, max_height=233)
     x, w = LEFT+274, WIDTH-274
-    y = group(t, "Open the sample",
-              "Select a thread in the tour. Choose <b>Try sample workspace</b> to practice or <b>Open workspace</b> on the last page to continue.",x,w)
-    y = group(y, "Read the original question",
-              "On Home, choose <b>Open waiting question</b>. In <b>Threads</b>, look for Codex, HARBOR-8 and <b>feature/api-compat</b>.",x,w)
-    y = group(y, "Try the sample reply",
-              "Try “Keep the old response for older clients.” Choose <b>Queue sample answer</b>, then <b>Simulate check-in</b>. No agent receives a message.",x,w)
+    y = group(t, "Go straight to the question",
+              "With Codex selected, choose <b>Try a sample reply</b>. Check the branch <b>feature/api-compat</b> and the issue HARBOR-8.",x,w)
+    y = group(y, "Edit the draft",
+              "Keep the original error format unless the request includes the API v2 header. Ask Codex to test both cases.",x,w)
+    y = group(y, "Check for pickup",
+              "Choose <b>Queue sample answer</b>, then <b>Simulate check-in</b>. Pickup tells you the reply reached the agent. You still need a test result.",x,w)
     t = max(y,left)+10
-    t = step(t,1,"Check who else needs the decision",
-             "In <b>Workflow</b>, open <b>Client compatibility review</b>. Compare the Codex migration with Claude’s contract tests and Cursor’s client guide. All three should describe the same response for a request without the new header.")
-    t = step(t,2,"Find the rollout that depends on this answer",
-             "In <b>Plan</b>, open HARBOR-8 and find the rollout it blocks. In <b>Ask</b>, try the sample question. The scripted answer points back to the conversation where a real decision would belong.")
-    t = group(t, "Replay the overnight example",
-              "Choose <b>Exit sample</b>, then <b>Guide → Take a walkthrough → Overnight loops</b>. Select each question. A rule can name the test fixture to use. Ending support for older clients needs a person. Open <b>Activity</b> to compare the evidence for both outcomes.")
+    t = step(t,1,"Compare the two overnight questions",
+             "Choose <b>Back to tour → See overnight rules</b>. A saved rule answers Claude’s question about the test fixture. Only you can decide which error format the API should return. In <b>Activity</b>, check why Nethos held the Codex reply.")
+    t = step(t,2,"Find the rollout that depends on your answer",
+             "In <b>Jira</b>, preview the comment for HARBOR-8. Choose <b>Open sample sprint</b> and expand HARBOR-7. Follow <b>Blocked by</b> to HARBOR-8. Choose <b>Open Codex question</b> to return to the conversation.")
+    t = group(t, "Practice at your own pace",
+              "Choose <b>Guide → Try sample workspace</b> to start from Home. The sample uses fictional projects. No real agent receives your reply and no Jira issue changes.")
     note(t, "Try it in your project",
          "Watch selected threads " + see("run") + "   ·   Review replies " + see("activity") + "   ·   Update Jira " + see("jira-updates"))
     foot(page)

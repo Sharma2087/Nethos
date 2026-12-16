@@ -92,11 +92,11 @@ app.whenReady().then(async () => {
   // Every example must work in a new profile with no tools or accounts.
   const capture = async (name,selector='.welcome-tour')=>{
     if(!process.env.NETHOS_TOUR_CAPTURES)return;
-    await run(async()=>{
+    await run(async selector=>{
       await document.fonts.ready;
-      await Promise.all(document.querySelector('.welcome-tour').getAnimations({subtree:true})
+      await Promise.all(document.querySelector(selector).getAnimations({subtree:true})
         .filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})));
-    });
+    },selector);
     await wait(120);
     const rect=await run(q=>{
       const {x,y,width,height}=document.querySelector(q).getBoundingClientRect();
@@ -109,20 +109,47 @@ app.whenReady().then(async () => {
   assert.ok(await run(()=>matchMedia('(prefers-color-scheme: dark)').matches));
   await scene('Threads');
   await has('.tour-detail','feature/api-compat');
+  const question=await run(()=>document.querySelector('.tour-detail p').textContent);
+  assert.match(question,/older clients.*error format/);
+  await checkSize('.tour-story h1,.tour-detail,.tour-actions');
   await capture('threads');
+  await button('Try a sample reply','.tour-actions');
+  await has('.sample-recipient',question);
+  await has('.sample-recipient','HARBOR-8');
+  await has('.sample-recipient','feature/api-compat');
+  assert.ok(await run(()=>document.querySelector('.sample-recipient textarea').value.includes('API v2 header')));
+  assert.equal(await run(()=>!!document.querySelector('.welcome-tour[open]')),false);
+  assert.equal(await run(()=>!!document.querySelector('.sample-footer')),false,'Practice has one route back');
+  await capture('reply','.sample-workspace');
+  await button('Queue sample answer','.sample-recipient');
+  await button('Simulate check-in','.sample-recipient');
+  await has('.sample-receipt','Returned at check-in');
+  await button('Back to tour','.sample-header');
+  await scene('Threads');
   await click('.tour-thread:nth-child(2)');
   await has('.tour-detail','test/legacy-contract');
+  await button('Open sample thread','.tour-actions');
+  await has('.sample-recipient','test/legacy-contract');
+  assert.equal(await run(()=>!!document.querySelector('.sample-recipient textarea')),false);
+  await key('Escape');
+  await has('.tour-detail','test/legacy-contract');
   await click('.tour-thread:nth-child(3)');
+  await has('.tour-detail','docs/client-migration');
+  await click('.tour-practice');
+  await has('.sample-recipient','docs/client-migration');
+  await button('Back to tour','.sample-header');
   await has('.tour-detail','docs/client-migration');
   await click('.tour-next');
   await scene('Overnight loops');
   await has('.tour-detail','Docker check passed');
   await capture('loops');
   await click('.tour-choice:nth-child(2)');
+  await has('.tour-choice:nth-child(2)',question);
   await has('.tour-detail','No reply');
   await capture('decision');
   await key('Right');
   await scene('Activity');
+  await has('.tour-detail',question);
   await capture('activity');
   await click('.tour-event:nth-child(2)');
   await has('.tour-detail','matching message');
@@ -164,6 +191,11 @@ app.whenReady().then(async () => {
   await scene('Activity');
   await click('.tour-next');
   await click('.tour-next');
+  await has('.sample-sprint','HARBOR-7');
+  await has('.sample-sprint','HARBOR-8');
+  await button('Back to tour','.sample-header');
+  await scene('Jira');
+  await button('Finish tour','.tour-top');
   await until(()=>!document.querySelector('.welcome-tour[open]'));
   await click('.guide-launch');
   await button('Take a walkthrough','.guide-choices');
@@ -184,7 +216,10 @@ app.whenReady().then(async () => {
   await wait(180);
   console.log('First launch, all four sample scenes, replay, keyboard and narrow layout passed');
   // Follow one decision across Home, Threads, Workflow, Plan and Ask.
-  await button('Try sample workspace','.welcome-tour');
+  await button('Threads','.tour-nav');
+  await button('Skip tour','.welcome-tour');
+  await click('.guide-launch');
+  await button('Try sample workspace','.guide-choices');
   await visible('.sample-workspace');
   await button('Open waiting question','.sample-workspace');
   await button('Queue sample answer','.sample-workspace');

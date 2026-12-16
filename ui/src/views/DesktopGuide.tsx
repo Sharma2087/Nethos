@@ -300,7 +300,7 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
   </button>;
   return <>
     {prefs.enabled && dock && !(blocked && detached) && createPortal(button,detached ? document.body : dock)}
-    {mode==='tour' && createPortal(<WelcomeTour close={close} explore={()=>{close();explore();}}/>,document.body)}
+    {mode==='tour' && createPortal(<WelcomeTour close={close}/>,document.body)}
     {(mode==='handbook' || mode==='tutorials') && createPortal(<GuideHandbook key={mode} startTutorial={mode==='tutorials'} section={section} selected={article} select={setArticle} question={referenceQuestion}
       close={()=>setMode(returnToPanel && prefs.enabled ? 'panel' : 'idle')} point={id=>show(id)} ask={startAsk}/>,document.body)}
     {mode==='panel' && !blocked && createPortal(<section ref={setCard} role="dialog" aria-labelledby={titleId} className="guide-panel" style={{top:position.top,left:position.left}}

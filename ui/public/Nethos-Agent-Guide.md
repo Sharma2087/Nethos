@@ -1,6 +1,17 @@
 # Nethos agent guide
 
-Nethos (formerly CrossOver) is a macOS workspace for following Claude Code, Codex and Cursor across local Git checkouts. It connects questions in coding sessions to the branches, decisions and checks that affect a release.
+**Find the thread that needs your answer without reopening every coding app.** Nethos groups Claude Code, Codex, and Cursor sessions by project on your Mac. The question, branch, and linked issue tell you where to pick up the work.
+
+## Where Nethos saves time
+
+Say you come back from a meeting. Claude is testing an API change, Cursor has the migration guide ready, and Codex needs to know whether older clients should keep the original error format. Start with that decision.
+
+| When | What the engineer can do | What stays in their hands |
+| --- | --- | --- |
+| Back at the desk | Open **Home → Waiting on you** and follow the question straight to its thread. | Check the recipient and branch before replying. Confirm inferred questions in the conversation. |
+| Before signing off | In **Home → Loops**, let a saved rule answer a repeated question about which test fixture to use. | Choose the threads, duration, and exact answer. Sending must be enabled. A reviewer and any required checks must approve. A change to API behavior needs a person. |
+| The next morning | Open **Activity → Only decisions and errors** to find what still needs attention. | Check whether the reply appeared, then verify the result. Delivery alone says nothing about whether the code works. |
+| Before the release | Trace the blocked rollout in **Plan → Sprint**. Preview a Jira comment from the linked thread instead of retyping the merge request and pipeline result. | Verify the issue. Automatic comments require a direct Jira connection with write access and a separate opt-in. Moving the issue to Done requires confirmation. |
 
 This is a static product reference. It contains no live project data and grants no access. Use it to explain Nethos even when you have no tools. If someone asks about their actual work, establish the project, branch, time of observation and available evidence before making a claim.
 
@@ -13,8 +24,9 @@ This is a static product reference. It contains no live project data and grants 
 
 ## First five minutes
 
-- **First launch.** The tour follows a conversation through **Threads**, **Overnight loops**, **Activity** and **Jira**. Choose **Try sample workspace** to practice, **Skip tour** to go straight to work or **Open workspace** at the end.
-- **Practice.** Return through **Home → Explore sample workspace**. Use **Customize** first if hidden. In Harbor, `HARBOR-8` blocks `HARBOR-7`. A simulated check-in demonstrates pickup. A separate contract test checks whether older clients still work.
+- **First launch.** In **Threads**, choose **Try a sample reply**. The editable draft opens in the Codex conversation on `feature/api-compat`. Use **Queue sample answer → Simulate check-in** to see pickup without sending anything. Choose **Back to tour** to return to the same example.
+- **Follow the decision.** Choose **See overnight rules**. Compare Claude’s routine question with the decision held for you in Codex. Check **Activity**, then **Jira → Open sample sprint** to see why `HARBOR-8` blocks `HARBOR-7`. **Finish tour** or **Skip tour** returns to your workspace.
+- **Practice later.** Choose **Guide → Try sample workspace** or **Home → Explore sample workspace**. Use **Customize** first if the Home shortcut is hidden.
 - **One agent.** Open a repository or choose **Projects → + New** to map folders. Confirm the target branch in the project header. Open **Threads**, search by branch and check the latest exchange. If a thread is missing, check the selected folder, scan range and filters.
 - **Several agents.** Start in **Home → Waiting on you**. In the project, inspect **Coordinate → Review queue**. Trace the original request to its exact thread before suggesting a reply.
 - **Teach a control.** Choose the circled **i** beside the project tabs. **Play** demonstrates the current section. Use **Next** to go at your pace and **Reference** for written steps. Press Escape to return. For a Jira example choose **Guide → Tutorials → Plan → Find the blocker behind a sprint story**.

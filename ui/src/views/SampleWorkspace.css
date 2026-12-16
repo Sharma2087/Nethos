@@ -7,17 +7,17 @@
 .sample-steps { display: flex; align-items:center; gap:4px 20px; padding: 0 24px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .sample-body { overflow: auto; min-height: 0; padding: 20px 24px; }
 .sample-priority { margin-bottom:16px; padding:8px 0 12px; }
-.sample-recipient h3 { margin: 10px 0; }
+.sample-recipient h3 { margin: 8px 0; font-size:17px; font-weight:600; }
 .sample-coordinate { display: grid; grid-template-columns: minmax(180px, .8fr) minmax(0, 2fr); gap: 16px; }
 .sample-thread-list { display: flex; flex-direction: column; gap: 8px; }
 .sample-thread-choice { display:grid; justify-items:start; gap:4px; padding:12px; color:inherit; background:none; border:1px solid transparent; border-radius:6px; text-align: left; cursor: pointer; }
 .sample-thread-choice > span:last-child { color: var(--ink-2); font-size: 12px; }
-.sample-identity { margin: 14px 0; }
-.sample-question { border-top: 1px solid var(--line); padding-top: 14px; line-height: 1.5; }
-.sample-message-label { display: grid; gap: 7px; margin: 14px 0; font-size: 12px; font-weight: 600; }
-.sample-message-label textarea { font-family:inherit; width: 100%; resize: vertical; font-weight: 400; }
+.sample-identity { margin: 12px 0; }
+.sample-question { border-top: 1px solid var(--line); padding-top: 16px; font-size:15px; line-height: 1.5; }
+.sample-message-label { display: grid; gap: 8px; margin: 16px 0; font-size: 13px; font-weight: 500; }
+.sample-message-label textarea { font:400 14px/1.5 var(--sans); width: 100%; resize: vertical; }
 .sample-message-actions, .sample-source-choices { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.sample-receipt { font-size: 12px; margin-top: 12px; line-height: 1.5; color: var(--ink-2); }
+.sample-receipt { font-size: 13px; margin-top: 12px; line-height: 1.5; color: var(--ink-2); }
 .sample-evidence { font-size: 13px; line-height: 1.5; }
 .sample-scope-path { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .sample-plan-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: 18px 0; }
