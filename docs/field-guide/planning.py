@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 from figures import choice_table, epic, progress
-from layout import foot, group, note, see, shot, start, step
+from layout import LEFT, WIDTH, foot, group, note, see, shot, start, step
 
 
 def sprint():
@@ -18,6 +18,30 @@ def sprint():
              "Choose <b>Plan → Trackers → Add source → Jira → Find projects in Codex</b>. Check the site, project, team board and issue count. Choose <b>Follow active sprints</b>, then open <b>Plan → Sprint</b>.")
     note(y, "When the sprint changes",
          "Nethos checks for the next active sprint automatically. Use <b>Refresh</b> after a board change. For release filters or other trackers, see " + see("scope"))
+    foot(page)
+
+
+def jira_updates():
+    page = "jira-updates"
+    y = start(page, "Share a verified milestone on Jira",
+              "A pipeline just passed for PAY-42. Post the result once or let Nethos report future milestones on this issue. You decide separately when to move it to Done.")
+    y = step(y, 1, "Allow updates on this project",
+             "Edit the direct Jira API connection under <b>Plan → Trackers</b>. Choose <b>Ticket actions → Create and update tickets</b>. Preview the scope and apply it. The Codex sprint connection is read-only. Local ticket documents stay local.")
+    y = step(y, 2, "Check where the comment will land",
+             "In the tracked thread, choose <b>… → Jira updates</b>. Verify the site, branch and issue title. Choose the correct issue if needed. In this sample the pipeline passed for the commit named in the comment.")
+    left = shot(y, "jira-progress-preview.png",
+                "Choose Post comment to send the exact preview to PAY-42.", width=272,
+                inset=158, trim_right=158, trim_top=194, trim_bottom=194)
+    x, w = LEFT+294, WIDTH-294
+    t = group(y, "Report future progress",
+              "Under <b>Automatic comments</b>, choose <b>Turn on</b>. Nethos skips existing milestones and reports each new type once while running. Additional commits and reruns stay quiet.", x, w)
+    t = group(t, "Check an uncertain post",
+              "Open the issue in Jira before retrying. After checking, choose <b>I checked Jira · Skip this update</b> to allow future milestones without repeating the uncertain one.", x, w)
+    y = max(left, t)+8
+    y = group(y, "Finish only when the work is ready",
+              "Under <b>Stop tracking</b>, choose <b>Stop tracking only</b> to leave Jira unchanged. If available, check <b>Move PAY-42 to Done</b> and confirm the named action to update Jira too. Nethos verifies the transition before stopping tracking. Moving the issue won’t merge the code.")
+    note(y, "What Jira receives",
+         "Milestone comments include verified events and short commit IDs. Thread text and code stay out of the comment. Turning off automatic comments stops future posts.")
     foot(page)
 
 

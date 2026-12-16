@@ -4,7 +4,8 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import { HANDBOOK } from '../../../src/core/guide-handbook';
 import { Icon } from '../icons';
-import { HelpMode, TutorialPlayer } from './Tutorial';
+import { ExampleReference, HelpMode, TutorialPlayer } from './Tutorial';
+import type { Tutorial } from './tutorials';
 import './view-help.css';
 
 type ProjectTab = 'home' | 'tools' | 'overview' | 'chats' | 'coord' | 'inbox' | 'plan' | 'work' | 'health' | 'ask';
@@ -16,20 +17,20 @@ function page(id: keyof typeof HANDBOOK, action: string, evidence: string): Topi
 }
 
 const pages: Record<ProjectTab, Topic> = {
-  home: page('home', 'Open Waiting on you. Pick a question and check the project, branch and agent before replying.',
-    'An inferred question is a lead. Read the last exchange to see whether someone already answered it.'),
+  home: page('home', 'Choose Waiting on you to find a request across projects. Open Loops to watch selected conversations while you’re away.',
+    'Read the latest exchange before answering an inferred question. For overnight runs, check Activity for the reply and any decisions left to you.'),
   tools: page('tools', 'Choose the project under Show for. After connecting a service in Claude or Codex, choose Check again.',
     'Discovery finds tools. Preview a read to confirm access to the right account and source before saving.'),
   overview: page('overview', 'Start with the latest activity. Open the thread behind a request or inspect the branch behind a change.',
     'Check the target and date range. A filtered session list can be empty even when merges reached the target.'),
-  chats: page('chats', 'Open the thread that asked the question. Check the branch and the delivery option beside Send.',
-    'Enable sending applies to all projects. Send requests a turn or queues a Codex follow-up. Queue for check-in needs a connected agent. Handle approvals in the original app.'),
-  coord: page('coordinate', 'Open Review queue for the next question. Use Workstreams to see who else is working on that feature.',
-    'A common ticket can explain why threads appear together. Confirm a dependency only when one answer blocks another thread.'),
+  chats: page('chats', 'Open the conversation that asked the question. Check its branch and delivery method. Enable sending applies to all projects.',
+    'Look for your message in the transcript before retrying. Queue for check-in waits for a connected agent. Handle permissions in the original app.'),
+  coord: page('coordinate', 'Open Review queue to decide what needs an answer now. Use Project loop → Open loops to watch for questions later.',
+    'Confirm a dependency only when one answer blocks another thread. A shared ticket alone is not enough.'),
   inbox: page('inbox', 'Open a matched message and check its channel, sender and surrounding conversation before following up.',
     'Manage sources shows which messages the project includes. A quiet inbox may reflect a narrow filter.'),
-  plan: page('plan', 'Open Sprint for current work or Features for the full release. Choose Trackers to change the source.',
-    'Sprint progress covers the selected sprint. The release may include earlier work and issues outside this sprint.'),
+  plan: page('plan', 'Open Sprint for current work. Use Features for the full release. Choose Trackers to check the source and last refresh.',
+    'Sprint totals cover the selected sprint. To post a verified milestone on one issue, open the linked thread and choose … → Jira updates.'),
   work: page('work', 'Select a branch and compare its latest commit with the target. Open a linked thread to see who owns the next step.',
     'Git can confirm that a commit reached the target through another branch. A matching patch with a different ID needs separate review.'),
   health: page('health', 'Open a comparison and check both branch names. Select a file to see the two changes side by side.',
@@ -49,9 +50,9 @@ const sections = {
   threads: section('coord','Review queue','Find the decision that would unblock the most work.',
     'Open a question and check which threads need the answer. Choose Review next to move it up.',
     'Prioritizing a question leaves it unanswered. Open its original thread to reply.'),
-  loop: section('coord','Project loop','Keep several agents working toward the same result.',
-    'Choose Set up with me. Describe what must keep working, name a test that would catch a regression and preview the selected threads.',
-    'Open Supporting evidence to inspect a recommendation. Save without starting keeps a new loop off. Building an integration checkout is a separate decision.'),
+  loop: section('coord','Project loop','Decide which questions can wait and which have a known answer.',
+    'Choose Open loops. Set a goal, threads and duration. Monitor records questions locally. Suggest answers asks your selected reviewer for advice.',
+    'Reply by rule can send your exact answer after review and any required test. A workflow preview only suggests replies. Check Activity for the outcome.'),
   workstreams: section('coord','Workstreams','See what changed on a feature since your last review.',
     'Find the feature or ticket and compare its linked branches, threads and checks. Choose Mark reviewed when you finish.',
     'This saves your place for the next comparison. It leaves code approvals unchanged.'),
@@ -64,9 +65,9 @@ const sections = {
   decisions: section('coord','Replies to questions','Find a previous answer before giving the same guidance again.',
     'Open the original exchange. If the decision applies more broadly, choose Share with project… and review the wording.',
     'Check the scope. One branch may need an exception that would be wrong for the rest of the project.'),
-  rules: section('coord','Rules','Give agents a repeatable answer for a recurring situation.',
+  rules: section('coord','Rules','Set guidance for reply drafts in this project.',
     'Describe the condition under When and the response under Then. Choose Add to draft, review the wording and Save rules.',
-    'Try a case where the rule should stay silent. Check drafting and sending settings separately.'),
+    'Saving guidance cannot send a reply. Send replies from Nethos applies across projects. A loop also requires a specific answer rule and your confirmation.'),
   lanes: section('plan','Feature lanes','Choose what deserves attention first.',
     'Open a feature to check its remaining tickets. Use Now for current priorities, Next for the following work and Later for the backlog.',
     'Changing priority in Nethos leaves the original ticket statuses alone. Check completed work in the source.'),
@@ -115,20 +116,27 @@ export function ViewHelp({ tab, selected, project }: { tab: ProjectTab; selected
   const topic = child && !parent ? child : primary;
   const lesson = selected && child && !parent ? selected : tab === 'coord' ? 'coordinate' : tab;
   const [tutorial, setTutorial] = useState<boolean | null>(null);
+  const [example, setExample] = useState<Tutorial>();
   const name = child?.title ?? primary.title;
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   function showParent(value: boolean) {
+    setExample(undefined);
     setParent(value);
-    heading.current?.focus();
+    requestAnimationFrame(() => heading.current?.focus());
   }
   const title = useId();
+  const helpId = useId();
   return <>
     <button type="button" className="view-info" aria-label={'About ' + name} title={'About ' + name + ' · Tutorial and reference'}
-      aria-haspopup="dialog" onClick={() => { setParent(false); setTutorial(true); dialog.current?.showModal(); }}>
+      aria-haspopup="dialog" aria-controls={helpId} onClick={() => {
+        setParent(false); setExample(undefined); setTutorial(true);
+        dialog.current?.showModal();
+        dialog.current?.scrollTo(0,0);
+      }}>
       <Icon name="info" size={17} />
     </button>
-    <dialog ref={dialog} className="view-help-dialog" aria-labelledby={title} onClose={() => setTutorial(null)}
+    <dialog ref={dialog} id={helpId} className="view-help-dialog" aria-labelledby={title} onClose={() => setTutorial(null)}
       onKeyDown={event => {
         // Dismiss just this layer when help is opened inside the welcome tour.
         if (event.key === 'Escape') {
@@ -144,15 +152,15 @@ export function ViewHelp({ tab, selected, project }: { tab: ProjectTab; selected
         </div>
         <button autoFocus className="view-info" aria-label="Close view help" onClick={() => dialog.current?.close()}><Icon name="close" /></button></header>
         <h2 id={title} ref={heading} tabIndex={-1}>{topic.title}</h2>
-        {!tutorial && <p>{topic.description}</p>}
+        {tutorial === false && !example && <p>{topic.description}</p>}
         {tutorial !== null && <>
           <HelpMode tutorial={tutorial} change={setTutorial}/>
-          <TutorialPlayer id={lesson} active={tutorial}/>
+          <TutorialPlayer id={lesson} active={tutorial} onExample={setExample}/>
         </>}
-        {tutorial === false && <dl className="view-help-reference">
+        {tutorial === false && (example ? <ExampleReference lesson={example}/> : <dl className="view-help-reference">
           <dt>What to do</dt><dd>{topic.action}</dd>
           <dt>What to check</dt><dd>{topic.evidence}</dd>
-        </dl>}
+        </dl>)}
         {child && parent && <button className="link-quiet view-help-return" onClick={() => showParent(false)}>About {child.title} <Icon name="chevronRight" size={13}/></button>}
       </div>
     </dialog>

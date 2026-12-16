@@ -1,0 +1,109 @@
+// Copyright (c) 2026 Rahul Sharma and Nethos contributors
+// SPDX-License-Identifier: MIT
+
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import { runInNewContext } from 'node:vm';
+
+// Exercise the desktop entry point with a fake Mac shell and no real windows, profile or server.
+const esbuild = createRequire(path.resolve('package.json'))('esbuild') as typeof import('esbuild');
+const entry = esbuild.transformSync(readFileSync('src/desktop/main.ts','utf8'), {loader:'ts',format:'cjs'}).code;
+
+function launch(ownsProfile: boolean, fail = false) {
+  const state = { name:'', servers:0, created:0, shown:0, quits:0, closes:0, error:'' };
+  const app = Object.assign(new EventEmitter(), {
+    setName: (name:string) => { state.name = name; },
+    setAboutPanelOptions: () => {},
+    requestSingleInstanceLock: () => ownsProfile,
+    whenReady: async () => {},
+    quit: () => { state.quits++; },
+  });
+  class Window {
+    static windows: Window[] = [];
+    static getAllWindows() { return Window.windows; }
+    webContents = Object.assign(new EventEmitter(), {setWindowOpenHandler() {}});
+    constructor(public options: {title:string;show:boolean}) {
+      state.created++;
+      Window.windows.push(this);
+    }
+    isDestroyed() { return false; }
+    destroy() { Window.windows = []; }
+    isMinimized() { return false; }
+    async loadURL(url:string) { if (fail) throw Error(url); }
+    show() { state.shown++; }
+    focus() {}
+  }
+  const imports: Record<string,unknown> = {
+    'electron': { app, BrowserWindow:Window, powerMonitor:new EventEmitter(), nativeTheme:{},
+      Menu:{buildFromTemplate() {},setApplicationMenu() {}}, Notification:{isSupported:()=>false},
+      dialog:{showErrorBox:(title:string, message:string)=>{ state.error = title + message; }} },
+    'node:fs': {existsSync:()=>false},
+    'node:path':path,
+    '../../package.json':JSON.parse(readFileSync('package.json','utf8')),
+    '../core/profile':{PROFILE:{}},
+    '../core/appearance':{loadAppearance:()=>({theme:'system'})},
+    '../server':{startServer:async()=>{ state.servers++; return {
+      url:'http://127.0.0.1:4319/#token=private-fixture',
+      close:async()=>{ state.closes++; },
+    }; }},
+    './phone-launcher':{},
+  };
+  runInNewContext(entry, {require:(id:string)=>imports[id], __dirname:'.',
+    process:{platform:'darwin', argv:[]}, setTimeout:()=>{}, setInterval:()=>{}, setImmediate:globalThis.setImmediate});
+  return {state, app, Window};
+}
+
+test('a second launch reopens one branded desktop without starting another profile writer',async()=>{
+  const secondary = launch(false);
+  const {state,app,Window} = launch(true);
+  await Promise.resolve();
+  app.emit('activate');
+  app.emit('second-instance');
+  await setImmediate();
+  assert.equal(secondary.state.quits,1);
+  assert.equal(secondary.state.servers,0);
+  assert.equal(state.name,'Nethos');
+  assert.equal(state.created,1);
+  assert.equal(Window.windows[0].options.title,'Nethos');
+  assert.ok(state.shown>0);
+  Window.windows[0].destroy();
+  app.emit('second-instance');
+  await setImmediate();
+  assert.equal(state.created,2);
+  assert.equal(state.servers,1);
+});
+
+test('quit waits a turn for native cancellation and ignores Dock activation during cleanup',async()=>{
+  const {state,app,Window} = launch(true);
+  await setImmediate();
+  let prevented = 0;
+  const event = {preventDefault(){ prevented++; }};
+  app.emit('before-quit',event);
+  app.emit('before-quit',event);
+  Window.windows[0].destroy();
+  app.emit('activate');
+  app.emit('second-instance');
+  await Promise.resolve();
+  assert.equal(state.quits,0);
+  await setImmediate();
+  assert.equal(state.closes,1);
+  assert.equal(state.created,1);
+  assert.equal(state.quits,1);
+  assert.equal(state.error,'');
+  app.emit('before-quit',event);
+  assert.equal(prevented,2);
+});
+
+test('a failed launch leaves no hidden window or private launch URL in the error dialog',async()=>{
+  const {state,Window} = launch(true,true);
+  await setImmediate();
+  assert.equal(state.quits,1);
+  assert.equal(Window.windows.length,0);
+  assert.match(state.error,/Nethos/);
+  assert.doesNotMatch(state.error,/token|private-fixture|127\.0\.0\.1/);
+});

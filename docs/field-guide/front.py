@@ -36,8 +36,8 @@ def cover():
     label(LEFT+286,452,"What should an older",20,PAPER,DISPLAY)
     label(LEFT+286,477,"client receive?",20,PAPER,DISPLAY)
     for x, w, key, title in [
-            (LEFT,152,"sample","Try the sample"),
-            (211,162,"map","Set up a project"),
+            (LEFT,152,"launch","Run Nethos"),
+            (211,162,"sample","Try the sample"),
             (394,172,"contents","All topics")]:
         line(x,676,x+w-8,"#515551")
         label(x,695,f"Page {page_of(key):02d}",10,"#b8beb9",MONO)
@@ -55,21 +55,22 @@ def contents():
     line(LEFT,57,RIGHT)
     label(LEFT,70,"Find a task",37,INK,DISPLAY)
     label(LEFT,120,"Choose a task, or start with Harbor to practice without connecting any accounts.",12.6,MUTED,SANS)
-    y = 154
+    y = 150
     for i,(section,ink,tint,entries) in enumerate(SECTIONS):
         line(LEFT,y,RIGHT)
         line(LEFT,y,LEFT+28,ink,2.5)
-        label(LEFT,y+8,f"{i+1:02d}",9.4,ink,MONO)
-        label(LEFT+29,y+4,section,14,ink,DISPLAY)
-        link(entries[0][0],LEFT,y+1,182,21)
+        label(LEFT,y+6,f"{i+1:02d}",9.4,ink,MONO)
+        label(LEFT+29,y+2,section,14,ink,DISPLAY)
+        link(entries[0][0],LEFT,y,182,18)
         for j,(key,topic) in enumerate(entries):
             if j:
                 line(246,y,RIGHT,"#e3e5e6",.42)
-            label(246,y+6,topic,11.6,INK,BOLD)
-            label(RIGHT,y+7,f"{page_of(key):02d}   ↗",9.8,ink,MONO,right=True)
-            link(key,236,y,RIGHT-236,21)
-            y += 21
+            label(246,y+3,topic,11.2,INK,BOLD)
+            label(RIGHT,y+4,f"{page_of(key):02d}   ↗",9.8,ink,MONO,right=True)
+            link(key,236,y,RIGHT-236,18)
+            y += 18
         y += 10
+    assert y <= 691, "The task index overlaps the help link"
     rect(LEFT,691,WIDTH,39,"#edf2ee",7)
     label(LEFT+13,703,"In the app",11,INK,BOLD)
     label(LEFT+93,703,"Open the info button beside the project tabs for a tutorial on that view.",11,MUTED,SANS)

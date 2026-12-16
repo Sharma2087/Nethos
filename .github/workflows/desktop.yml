@@ -43,8 +43,18 @@ jobs:
       - name: Check the packaged Mac app
         if: matrix.node == '24'
         run: |
-          node scripts/package.mjs
-          app="release/Nethos-darwin-$(node -p process.arch)/Nethos.app"
+          node --input-type=module <<'JS'
+          import { desktop } from './scripts/launch.mjs';
+          import { statSync } from 'node:fs';
+          import assert from 'node:assert/strict';
+          const build = desktop();
+          assert.ok(build.binary.endsWith('/Nethos.app/Contents/MacOS/Nethos'));
+          const existing = statSync(build.binary);
+          const reused = desktop();
+          assert.equal(reused.binary, build.binary);
+          assert.equal(statSync(reused.binary).ino, existing.ino);
+          JS
+          app="release/desktop/Nethos-darwin-$(node -p process.arch)/Nethos.app"
           codesign --verify --deep --strict "$app"
           node scripts/check-guides.mjs "$app/Contents/Resources/app/dist/ui"
           "$app/Contents/Resources/app/bin/nethos" guide | cmp - ui/public/Nethos-Agent-Guide.md

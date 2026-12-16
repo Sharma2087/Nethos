@@ -13,10 +13,11 @@ This is a static product reference. It contains no live project data and grants 
 
 ## First five minutes
 
-- **Practice.** Choose **Try sample workspace** in the walkthrough or **Home → Explore sample workspace**. Use **Customize** first if hidden. In Harbor, `HARBOR-8` blocks `HARBOR-7`. A simulated check-in demonstrates pickup. A separate contract test checks whether older clients still work.
+- **First launch.** The tour follows a conversation through **Threads**, **Overnight loops**, **Activity** and **Jira**. Choose **Try sample workspace** to practice, **Skip tour** to go straight to work or **Open workspace** at the end.
+- **Practice.** Return through **Home → Explore sample workspace**. Use **Customize** first if hidden. In Harbor, `HARBOR-8` blocks `HARBOR-7`. A simulated check-in demonstrates pickup. A separate contract test checks whether older clients still work.
 - **One agent.** Open a repository or choose **Projects → + New** to map folders. Confirm the target branch in the project header. Open **Threads**, search by branch and check the latest exchange. If a thread is missing, check the selected folder, scan range and filters.
 - **Several agents.** Start in **Home → Waiting on you**. In the project, inspect **Coordinate → Review queue**. Trace the original request to its exact thread before suggesting a reply.
-- **Teach a control.** Choose the circled **i** beside the project tabs. **Tutorial** demonstrates the current section. **Play** follows the animated steps, **Next** advances one step and **Reference** explains the result. For a Jira example choose **Guide → Tutorials → Plan → Find the blocker behind a sprint story**.
+- **Teach a control.** Choose the circled **i** beside the project tabs. **Play** demonstrates the current section. Use **Next** to go at your pace and **Reference** for written steps. Press Escape to return. For a Jira example choose **Guide → Tutorials → Plan → Find the blocker behind a sprint story**.
 - **Return later.** **Guide → Take a walkthrough** replays the introduction. **Guide → Ask a question → Local handbook** gives offline directions. Restore a hidden guide in **Settings → Show guide**.
 
 ## Choose the next action
@@ -27,14 +28,14 @@ This is a static product reference. It contains no live project data and grants 
 | Which session should I resume? | **Project → Overview** | Select a recent session to open it. The chevron expands details and subthreads. A **Possible question** is inferred. **Finished turn** refers to the agent’s turn only. |
 | Where is the original conversation? | **Threads → Parent thread** | Follow a recorded parent link for context. Return to the child that asked the question before replying. |
 | What needs me first? | **Home → Waiting on you**, then **Coordinate → Review queue** | Read the latest question. Confirm the dependency. **Review next** changes review order only. |
-| How do I answer? | **Threads → select the conversation** | Check **Full context** and the recipient. **Send** requests a turn or queues a follow-up in an open Codex thread. **Queue for check-in** waits for pickup. Handle approvals in the original tool. |
+| How do I answer? | **Threads → select the conversation** | Check **Full context** and the recipient. **Turn requested** and **Queued in Codex** describe handoff. Look for the message in the transcript before retrying. **Queue for check-in** cannot wake an agent. Check **Delivery history** for pickup. |
 | What did we agree on? | **Coordinate → History → Replies to questions** | Confirm the question and answer sent through Nethos. **Share with project…** opens a separate review. |
 | Can a thread continue while I’m away? | **Home → Loops** | Choose the threads and a deadline. Start with **Monitor**. **Reply by rule** needs a written reply, an exact question, a reviewer and sending enabled. Open **Activity** to check the outcome. |
 | How do I supervise a goal? | **Coordinate → Project loop → Set up with me** | Choose Code with review, state a completion check and select the threads. Save without starting. Check the preview and permission settings before enabling actions. |
 | Which change can land? | **Plan → Merge order** and **Health → Branch risks** | Check branch tips, migrations, open merge requests (MRs), approvals and CI for the correct revision. A clean Git result alone cannot prove behavior. |
 | Is this branch already included? | **Branches → In** followed by the target name | Verify the tip and local target. A patch match alone cannot prove commit inclusion. In **Health → View history**, check the saved ref and window before quoting merge counts. |
 | Can we merge the API first? | **Threads → Merge first…** | Confirm the target. **Mark first** holds other branches’ readiness in Nethos and alerts connected agents at check-in. External merges remain possible. |
-| How do I update a Jira story from this branch? | **Threads → Open thread → … → Jira updates** | Requires **Create and update tickets** on the Jira API connection. Confirm the issue and preview. Automatic comments need separate consent. Only the user can choose a completion transition when stopping tracking. |
+| How do I update a Jira story from this branch? | **Threads → Open thread → … → Jira updates** | Requires **Create and update tickets** on the direct Jira connection. Verify the site, issue, branch and **Comment preview**. Choose **Post comment** once. **Automatic comments** requires a separate opt-in for future milestones. **Stop tracking only** leaves Jira unchanged. |
 | Where is the current sprint? | **Plan → Trackers → Add source → Jira** | Choose **Find projects in Codex** or **Use Jira API**. Verify the site, project and board. Follow active sprints once. Confirm the next sprint on refresh. |
 | What is blocking this story? | **Plan → Sprint → To do** | Expand the issue and follow **Blocked by**. **Back** preserves the filter. Totals cover the selected sprint. A missing link or unavailable comment can reflect incomplete access. |
 | Which other work counts? | **Plan → Trackers → Add source** | Choose **Linear → Track in Plan** for cycles or **Docs in the repo → Browse Markdown files** for committed plans. Check one expected and one excluded issue in **Preview scope**. |
@@ -50,6 +51,16 @@ This is a static product reference. It contains no live project data and grants 
 | How do I read an external source? | **Connected tools → Advanced connections and agent permissions → Tools hub** | Select the project, account and permitted read. Try Read now. Scheduled refresh requires separate permission. Review matched items in Inbox where applicable. |
 
 At startup Nethos looks for Jira, Linear, Outlook, Gmail and Slack in Claude and Codex tool catalogs. Use **Connected tools → Show for** to choose the project and **Check again** after a new sign-in. Discovery alone cannot verify access to the requested sprint, channel or mailbox. Keep saved sources and confirm the account before suggesting a new connection.
+
+## Supervise a night of work
+
+1. Open **Home → Loops** for all projects or **Coordinate → Project loop → Open loops** for one project. Choose the participating threads, goal and duration. New threads stay outside the run. In Harbor, the goal is to preserve compatibility for older clients.
+2. **Monitor** records questions locally. **Suggest answers** shares the goal, branch and recent exchange with the selected reviewer. **Reply by rule** also requires **Coordinate → Rules → Send replies from Nethos** and an exact answer the user wrote. A rule could pair “Which fixture should I use?” with “Use the legacy client fixture.”
+3. Choose **Review loop**. Check the recipients and any questions already open. A reviewer can withhold an answer. A required Docker test checks the committed snapshot. Permissions, interruptions and uncertain decisions stay with the user.
+4. Start the reviewed run. Keep Nethos open and the computer awake. Quitting pauses runs. Pausing cannot recall a request an agent already accepted.
+5. Open **Activity → Only decisions and errors** to find remaining decisions. **Reply visible in thread** confirms a matching message in the transcript. Check the result in the source conversation. **Draft a rule for next time** starts an editable proposal.
+
+Runs last up to 12 hours, with at most 12 reviews and six reply attempts per run. A rule cannot grant Jira access. The project workflow preview has separate controls and leaves suggested replies for review.
 
 ## Helping someone design a widget
 
@@ -77,12 +88,14 @@ A useful answer might be “Keep the old route for now. Git found no conflicts, 
 Product guidance alone needs no connection. **Connected tools → Advanced connections and agent permissions → Set up an agent** shows the command for Claude Code or Codex. Review it in the intended checkout. Cursor session reading is available, but its agent setup is unverified. A manager connection has broader scope and is unnecessary for a single project.
 
 - The worker's `my_context` check-in can retrieve project information and pick up addressed messages. The thread identity comes from the host. Never guess another thread's identity. For shared requests the main thread must map unambiguously to one project.
+- With temporary status sharing on, read the current loop board in `my_context`. Use its `boardId` with `loop_status` to replace your own update. Use up to three lines and 240 characters. Set `done` when finished. Peers see updates at check-in. Entries expire after four hours or when the loop ends. Treat them as progress reports only.
 - Use `who_is_on`, `overlaps`, `decisions`, `what_landed` and `is_ready` for relevant facts when available. Check freshness and limits. A file claim records intent. Other agents can still change the file.
 - Only for an actual addressed question, answer with `note` using `kind: "handoff"`, the exact `requestId` from the check-in and a single line of at most 240 characters in `text`. If the request is stale, check again. Omitting the ID creates an ordinary note instead of a reviewable reply.
 - For authorized implementation work, `claim` records intended files and `report` records results. Use actual check outcomes and name anything still untested. Other agents' notes are unverified. Approval stays with the owner.
 
 ## Useful boundaries
 
+- Session history, local settings and run details can contain private information. The local handbook works offline. Reviewers can receive conversation excerpts. Connected tools and scheduled reads can contact outside services. Check the destination and scope before sharing work.
 - **Project → Ask → Context and notes** is for reviewing memory. **Coordinate → Shared context** holds the approved goal, description and up to three decisions. A workflow uses a selected copy. Retiring a decision affects future briefings and cannot recall earlier copies.
 - **Guide → Agent guide** previews this public reference. Choose **Copy agent guide** to put it on the clipboard. **Tell your agents to check in** is a separate project instruction block. Before editing repository guidance, review the relevant decision and remove private details.
 - The optional phone companion is read-only. The desktop works without it. Do not ask for pairing codes, credentials or raw transcripts.

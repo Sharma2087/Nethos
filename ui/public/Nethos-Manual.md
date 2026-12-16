@@ -50,28 +50,37 @@ In **Sources**, click the weekly balance under Claude or Codex. The same account
 
 ## Run it
 
-The source build needs macOS, Node 22.12 or later, and git. The packaged Mac app includes its runtime. Install at least one of Claude Code, Codex or Cursor to see local coding threads.
+Download the [GitHub source](https://github.com/Sharma2087/Nethos) with **Code → Download ZIP**, unzip and open Terminal in the folder containing `package.json`. Use macOS 13 or later, Node 24 with npm (minimum Node 22.12), Git 2.38 or later for merge checks and the system `sqlite3`. The first install and build require an internet connection.
 
-```bash
-npm ci
-npm run app        # build and open the desktop app
-npm run package    # build and verify a locally signed Mac app in release/Nethos-darwin-<arch>/
-npm run serve      # headless: prints a private localhost URL for a browser
-npm run dev        # API on :4317 + hot-reloading UI on :5173
-npm run scan       # one-off scan summary in the terminal
-npm test           # fixture and integration tests
-```
+1. Run `npm ci` to install the locked dependencies.
+2. Choose `npm run demo` for a temporary sample profile, or `npm start` to read your local projects. Both prepare **Nethos.app**. You can try the sample without accounts or an agent plugin.
+3. Quit with **⌘Q**. To use your regular profile next time, open **Nethos.app** under `release/desktop/Nethos-darwin-arm64/` on Apple silicon or `release/desktop/Nethos-darwin-x64/` on Intel. Run `npm start` again to build updated source.
+
+**What to allow.** Grant folder access only for projects you want to include. Notifications are optional. The regular app reads supported local sessions and Git history. Installed coding tools can contact their providers during connection discovery. Model requests, connected services and enabled background updates can send context to the selected services. Check the destination and scope before enabling them. Opening the sample in your regular profile leaves existing connections running. The separate demo profile disables session readers and startup service discovery.
+
+**If launch fails.** Check `node -v`, `npm -v`, `git --version` and `sqlite3 --version`. Quit the old build before restarting. The local Mac build has an ad hoc signature. It lacks Apple notarization. Follow your organization’s app policy and keep system protections enabled. See [Security and privacy](../../SECURITY.md).
+
+For developers, `npm run serve` prints a private localhost URL, `npm run dev` starts the development servers, `npm run scan` prints a one-time summary and `npm test` runs the fixture tests.
 
 ## Welcome and desktop guide
 
-The walkthrough opens with Harbor’s three sessions. Choose **See the decision** to find out why Codex is waiting, then **Find help**. Try the circled **i** on the sample project before selecting **Open workspace**. At any point, choose **Try sample workspace** to practice or **Skip tour** to go straight to your work. Replay it with **Guide → Take a walkthrough**. [See the opening screen](../../docs/field-guide/images/first-look.png).
+The first launch opens a fictional Harbor release. Select any heading or use the left and right arrow keys. **Try sample workspace** opens the larger practice project. **Skip tour** goes straight to Home. Replay from **Guide → Take a walkthrough** or **Help → Welcome tour**.
+
+| Step | Try this |
+| --- | --- |
+| Threads | Select Claude, Codex and Cursor. Check which branch and ticket belong to the question. |
+| Overnight loops | Compare a routine fixture choice with a change to client support that needs the owner. |
+| Activity | Select a test, a reply and a waiting decision to see the evidence behind each. |
+| Jira | Preview a comment, then open the circled **i** to see how a blocked story relates to a bug. |
+
+The examples never send messages, start a real loop or write to Jira. [See the opening screen](../../docs/field-guide/images/first-look.png) or [follow the illustrated example](../../docs/harbor-walkthrough.md).
 
 ### Use the info button
 
 The circled **i** explains the current section. Look beside the project tabs, or in the header on Home and Connected tools. For example, open **Plan → Sprint** and select **Info**. The tutorial shows how to find a blocker even when the issue list only shows stories in **To do**.
 
 - **Tutorial** shows an example. **Play** moves the highlight automatically. Use **Back** and **Next** at your own pace. Selecting a step pauses playback. With a step focused, use the left and right arrow keys.
-- **Reference** separates **What to do** from **What to check**. **Escape** returns to your project. The sample controls leave your accounts, threads and branches alone.
+- **Reference** gives written instructions for the selected example. The main reference separates **What to do** from **What to check**. **Escape** returns to your project. The sample controls leave your accounts, threads and branches alone.
 - **Guide → Tutorials** lets you choose another page. Under **Plan**, try **Find the blocker behind a sprint story**. For real setup, see [Follow your Jira sprint](#follow-your-jira-sprint).
 
 ### Choose the right kind of help

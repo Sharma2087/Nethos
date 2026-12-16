@@ -8,14 +8,35 @@ from front import cover, contents
 from figures import choice_table, info_icon, project, sequence, ledger
 
 
+def launch():
+    page = "launch"
+    t = start(page, "Run Nethos on your Mac",
+              "Try the sample in a temporary profile or bring your own coding sessions together. You can start without a Nethos account.")
+    t = group(t, "Before you start",
+              "Use macOS 13 or later, Node.js 24 with npm, Git 2.38 or later for merge checks and the system sqlite3 command. Installation and the first build need internet access.")
+    t = step(t, 1, "Download the source",
+             "At <link href='https://github.com/Sharma2087/Nethos' color='#156553'><b>github.com/Sharma2087/Nethos ↗</b></link>, choose <b>Code → Download ZIP</b>. Unzip it. In Terminal type <b>cd</b> and a space, drag in the extracted folder and press Return. Check that it contains package.json. Review the source before continuing.")
+    t = step(t, 2, "Install the dependencies",
+             "Run <b>npm ci</b> once. Wait for it to finish, then choose one of the commands below. Both build a local Nethos.app. This build has a local signature and no Apple notarization.")
+    t = choice_table(t, ("Run in Terminal", "Which workspace opens"), [
+        ("npm run demo", "Try the fictional release with local readers and tool discovery off. Quit Nethos to discard the temporary profile before switching to your own projects. " + see("sample")),
+        ("npm start", "Open your regular profile. Nethos looks for local Claude Code, Codex and Cursor histories and Git checkouts. Allow access only to folders you want to inspect. " + see("map")),
+    ])
+    t = group(t, "Know what stays on the Mac",
+              "Settings, drafts and activity stay in a local profile. Keep the data folder and launch URL private. Opening the sample inside your regular workspace still leaves that profile running.")
+    note(t, "What can leave your Mac",
+         "On regular launch, installed coding tools may contact their providers during discovery. Model requests and connected services can send project context or issue updates. Check the account and scope before allowing access. Notifications are optional.")
+    foot(page)
+
+
 def sample():
     page = "sample"
     t = start(page, "Try one decision in Harbor",
               "Codex needs to know how the new API should handle older clients. Follow the question from the conversation to a test before you change anything in a real project.")
-    left = shot(t, "first-look.png", "Start with <b>Needs you</b>. Claude can keep testing while you answer Codex.", width=252, max_height=233)
+    left = shot(t, "first-look.png", "Find the Codex question while Claude continues the contract tests.", width=252, max_height=233)
     x, w = LEFT+274, WIDTH-274
-    y = group(t, "Start offline",
-              "Choose <b>Try sample workspace</b> in the walkthrough or from <b>Guide</b>.",x,w)
+    y = group(t, "Open the sample",
+              "Select a thread in the tour. Choose <b>Try sample workspace</b> to practice or <b>Open workspace</b> on the last page to continue.",x,w)
     y = group(y, "Read the original question",
               "On Home, choose <b>Open waiting question</b>. In <b>Threads</b>, look for Codex, HARBOR-8 and <b>feature/api-compat</b>.",x,w)
     y = group(y, "Try the sample reply",
@@ -23,10 +44,12 @@ def sample():
     t = max(y,left)+10
     t = step(t,1,"Check who else needs the decision",
              "In <b>Workflow</b>, open <b>Client compatibility review</b>. Compare the Codex migration with Claude’s contract tests and Cursor’s client guide. All three should describe the same response for a request without the new header.")
-    t = step(t,2,"Follow the work this answer unlocks",
+    t = step(t,2,"Find the rollout that depends on this answer",
              "In <b>Plan</b>, open HARBOR-8 and find the rollout it blocks. In <b>Ask</b>, try the sample question. The scripted answer points back to the conversation where a real decision would belong.")
-    note(t, "Try a different kind of handoff",
-         "Return to the sample’s <b>Home</b>. In Spruce, two branches edit the same test. In Northstar, a patch passed its checks. Decide which needs a comparison and which needs a reviewer.")
+    t = group(t, "Replay the overnight example",
+              "Choose <b>Exit sample</b>, then <b>Guide → Take a walkthrough → Overnight loops</b>. Select each question. A rule can name the test fixture to use. Ending support for older clients needs a person. Open <b>Activity</b> to compare the evidence for both outcomes.")
+    note(t, "Try it in your project",
+         "Watch selected threads " + see("run") + "   ·   Review replies " + see("activity") + "   ·   Update Jira " + see("jira-updates"))
     foot(page)
 
 
@@ -37,7 +60,7 @@ def info():
     left = shot(t, "guide-info.png", "The tutorial uses a fictional example. Follow the highlight one step at a time.", width=252, max_height=324)
     x, w = LEFT+276, WIDTH-276
     y = group(t, "For a quick explanation",
-              "Choose <b>Reference</b>. Read what the view covers and which control opens the evidence behind a result.",x,w)
+              "Choose <b>Reference</b>. Read what the view covers or review the selected tutorial as written steps.",x,w)
     y = group(y, "To see the steps",
               "Choose <b>Tutorial</b>. If a list appears, pick a task. Choose <b>Play</b> to watch or <b>Next</b> to move at your own pace.",x,w)
     y = group(y, "To inspect one step",
@@ -47,7 +70,7 @@ def info():
     t = max(y,left)+12
     info_icon(LEFT, t-1)
     t = group(t, "Try it on a blocked story",
-              "In the walkthrough, choose <b>See the decision → Find help</b>. Select the circled <b>i</b> next to Plan. Practice finding the bug that blocks the rollout, then try it in your own sprint. " + see("sprint"), LEFT+34, WIDTH-34)
+              "In the opening tour, choose <b>Jira</b>. Select the circled <b>i</b> beside <b>Plan → Sprint</b>. Follow HARBOR-7 to its blocker. Then choose <b>Post a verified milestone to Jira</b> from the tutorial list. The example sends nothing to Jira. " + see("jira-updates"), LEFT+34, WIDTH-34)
     note(t, "If you don’t have a project yet",
          "Choose <b>Guide → Tutorials</b> from the main window. For a specific how-to question, choose <b>Guide → Ask a question → Local handbook</b>. " + see("guide-and-usage"))
     foot(page)
@@ -72,14 +95,14 @@ def reply():
     t = group(t, "Read the action beside your draft",
               "Choose <b>Enable sending</b> once for all projects. Check the delivery option beside <b>Send</b>. Enabling this setting leaves the draft unsent.")
     t = choice_table(t, ("If the button says", "What happens"), [
-        ("Send", "Direct reply starts an idle Claude or Codex turn. Next turn in Codex queues a follow-up. Look for your message in the thread."),
+        ("Send", "<b>Turn requested</b> starts a background turn. <b>Queued in Codex</b> means Codex accepted the follow-up. Check the transcript before retrying."),
         ("Check again", "Checks whether Send is available. If Claude has the chat open, reply there or close the chat before checking again."),
-        ("Queue for check-in", "Leaves a message in Nethos until the agent calls <b>my_context</b> or <b>inbox</b>. Check <b>Delivery history</b> for pickup or cancel a waiting message."),
+        ("Queue for check-in", "Holds the message locally for up to seven days. The agent must call <b>my_context</b> or <b>inbox</b>. Check <b>Delivery history</b> for a receipt or cancel a waiting message."),
     ])
     t = sequence(t, [
-        ("Queued", "Waiting in Nethos."),
-        ("Picked up", "The tool returned the text."),
-        ("Replied", "Read the agent’s new answer."),
+        ("Waiting for check-in", "The queue won’t wake an agent."),
+        ("Returned at check-in", "The tool returned the text."),
+        ("Check the outcome", "Read the agent’s new answer."),
     ])
     t = note(t, "An approval is still open",
              "Handle the approval in the original tool. If the link opens only the app or checkout, find the conversation by title and verify the branch before replying.")
@@ -135,15 +158,16 @@ def guide_and_usage():
     y = group(y, "Check the observation time", "For Codex, select <b>Refresh usage</b>. For Claude, open <b>/usage</b> in Claude Code and choose <b>Reread snapshot</b> in Nethos. A badge marked <b>Last known</b> can be out of date. Branch and thread badges use the same account balance.", x, width)
     y = group(y, "Quiet a notification", "Open the sidebar bell and select <b>Notification preferences</b>. Turn off <b>In-app pop-ups</b> to keep new items in the bell. A waiting-thread item opens its conversation.", x, width)
     t = max(y,left)+10
-    note(t, "Give an agent the product guide", "Choose <b>Guide → Agent guide → Copy agent guide</b> to copy public instructions without project data. Replay the introduction under <b>Guide → Take a walkthrough</b>. If hidden, restore it with <b>Settings → Show guide</b>.")
+    note(t, "Give an agent the product guide", "Choose <b>Guide → Agent guide → Copy agent guide</b> to copy public instructions without project data. If Guide is hidden, restore it with <b>Settings → Show guide</b>. To replay the tour directly on a Mac, choose <b>Help → Welcome tour</b>.")
     foot(page)
 
 
 if __name__ == "__main__":
-    from planning import sprint, scope, estimate
+    from planning import sprint, jira_updates, scope, estimate
     from harbor import setup, queue, evidence, explorer
-    from tasks import tickets, ask, loop, triage, workflow_map, tool_widget, conflict_intent
-    for page in (cover, contents, sample, info, mapping, reply, guide_and_usage, sprint, scope, estimate,
+    from tasks import tickets, ask, run, activity, loop, triage, workflow_map, tool_widget, conflict_intent
+    for page in (cover, contents, launch, sample, info, mapping, reply, guide_and_usage,
+                 run, activity, sprint, jira_updates, scope, estimate,
                  tickets, sources, loop, triage, workflow_map, linked_evidence, shared_context,
                  conflict_intent, ask, tool_widget, setup, queue, evidence, explorer):
         page()

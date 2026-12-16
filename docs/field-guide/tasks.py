@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """Walkthroughs for tracker writes, scoped questions and supervised project work."""
-from layout import HERE, LEFT, W, foot, group, note, see, shot, start, step
+from layout import HERE, LEFT, W, WIDTH, foot, group, note, see, shot, start, step
 from figures import release, sequence, status_table, RUST
 
 
@@ -49,10 +49,53 @@ def ask():
     foot(page)
 
 
+def run():
+    page = "run"
+    y = start(page, "Watch threads overnight",
+              "Two agents are testing a billing change. You know which fixture to use, but only you can decide how long a renewal should wait. Start at <b>Home → Loops</b>.")
+    left = shot(y, "loop-setup.png", "Harbor is set to watch two threads for eight hours. Monitor records questions locally.", width=272)
+    x, w = LEFT+294, WIDTH-294
+    t = group(y, "Choose who participates",
+              "Enter a goal. Select threads, a whole project or <b>All projects</b>. Check the recipients in <b>Review loop</b>. New threads stay out of this run.", x, w)
+    t = group(t, "Start with Monitor",
+              "Choose a duration from five minutes to 12 hours. Keep Nethos running and your Mac awake with the lid open. Quitting pauses the run.", x, w)
+    t = group(t, "Ask for advice",
+              "<b>Suggest answers</b> sends the goal, branch and recent exchange to Codex or Claude Code. You decide what to send. Reviews use your account.", x, w)
+    y = max(t, left) + 10
+    y = group(y, "Write one answer for a routine question",
+              "Enable <b>Coordinate → Rules → Send replies from Nethos</b>. In the loop, choose <b>Reply by rule</b>. Pair “Which fixture should I run?” with “Run the legacy retry fixture.” An exact match still needs the reviewer’s agreement. Permission requests and uncertain decisions stay with you.")
+    y = group(y, "Require a test if it matters",
+              "Select <b>Require a passing Docker test</b>. Supply a trusted local image pinned by digest, then enter the executable path and one argument per line. Nethos checks disk and memory, then runs one isolated test at a time against committed files without network access. A failed check holds the reply.")
+    note(y, "Check the scope before starting",
+         "Rules apply to every selected thread, including open questions. Choose <b>Review loop → Start automatic replies</b> only if the answer fits all of them. Each run allows up to 12 reviews and six reply attempts. A reply can resume work with the agent’s existing permissions.")
+    foot(page)
+
+
+def activity():
+    page = "activity"
+    y = start(page, "What happened while you were away?",
+              "In <b>Home → Loops</b>, select the run and open <b>Activity</b>. Harbor’s retry check passed, but a renewal policy still needs a decision.")
+    left = shot(y, HERE.parents[1] / "ui/public/handbook/loop-timeline.png",
+                "Expand an event to inspect the original question, branch and commit.", width=255, inset=7, trim_right=7, trim_top=7, trim_bottom=7)
+    x, w = LEFT+276, WIDTH-276
+    t = group(y, "Start with the exception",
+              "Select <b>Only decisions and errors</b>. Expand the renewal question. The current rule covers test fixtures. It says nothing about cancelling a customer’s renewal.", x, w)
+    t = group(t, "Check the source",
+              "Choose <b>Open thread</b> to read the full exchange. If the product policy is unclear, ask the owner before replying.", x, w)
+    t = group(t, "Verify a delivery",
+              "<b>Turn requested</b> or <b>Queued in Codex</b> records a handoff. <b>Reply visible in thread</b> means the new message appeared. Look for the agent’s answer or test result to verify the outcome.", x, w)
+    y = max(t, left) + 10
+    y = group(y, "Improve one rule for next time",
+              "For a recurring, routine question, choose <b>Draft a rule for next time</b> and write the exact answer. To change a goal or test, choose <b>Use as template</b>. Check the recipients before starting a new run. <b>Pause loop</b> stops new actions but cannot recall a queued reply.")
+    note(y, "Separate temporary updates from history",
+         "Enable sharing for agents connected through Nethos MCP. Threads see project updates at check-in. Entries expire after four hours or when the loop ends. <b>Clear finished updates</b> removes completed entries. The activity timeline remains available locally.")
+    foot(page)
+
+
 def loop():
     page = "loop"
-    y = start(page, "Set up a project loop",
-              "Use Threads to answer one agent. When sessions from several tools share a deliverable, open Coordinate → Project loop → Set up workflow manually.")
+    y = start(page, "Preview a project workflow",
+              "To inspect dependencies and branch evidence, choose <b>Coordinate → Project loop → Set up workflow manually</b>. For automatic replies, use <b>Open loops</b> instead. " + see("run"))
     y = sequence(y, [
         ("Define the goal", "Name the acceptance check."),
         ("Select the threads", "Check each tool and branch."),

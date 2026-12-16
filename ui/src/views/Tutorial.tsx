@@ -16,14 +16,33 @@ export function HelpMode({ tutorial, change }: { tutorial: boolean; change: (val
   </div>;
 }
 
-export function TutorialPlayer({ id, preferred, active }: { id: TutorialId; preferred?: ViewSection; active: boolean }) {
+type OnExample = (lesson?: Tutorial) => void;
+
+export function TutorialPlayer({ id, preferred, active, onExample }: {
+  id: TutorialId; preferred?: ViewSection; active: boolean; onExample?: OnExample;
+}) {
   const lessons = tutorialsFor(id);
-  return <LessonPicker key={id} lessons={lessons} active={active} initial={preferredLesson(lessons, preferred)}/>;
+  return <LessonPicker key={id} lessons={lessons} active={active} initial={preferredLesson(lessons, preferred)} onExample={onExample}/>;
 }
 
-function LessonPicker({ lessons, initial, active }: { lessons: Tutorial[]; initial: number; active: boolean }) {
+export function ExampleReference({ lesson }: { lesson: Tutorial }) {
+  return <section className="tutorial-reference">
+    <strong>{lesson.title}</strong>
+    <p className="tutorial-path">{tutorialPath(lesson)}</p>
+    <ol>{lesson.steps.map(([,label,,instruction]) => <li key={label}>{instruction}</li>)}</ol>
+  </section>;
+}
+
+function LessonPicker({ lessons, initial, active, onExample }: {
+  lessons: Tutorial[]; initial: number; active: boolean; onExample?: OnExample;
+}) {
   const [index, setIndex] = useState(initial);
   const item = lessons[index];
+  // The first lesson uses the view’s reference. Keep a specific example selected
+  // when switching formats, including when opening from a project subview.
+  useEffect(() => {
+    if (active) onExample?.(index === 0 ? undefined : item);
+  }, [active, index, item, onExample]);
   return <section hidden={!active} className="tutorial" aria-label="Guided sample">
     {lessons.length > 1
       ? <select className="field" aria-label="Choose tutorial" value={index} onChange={event => setIndex(Number(event.target.value))}>

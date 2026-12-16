@@ -13,13 +13,14 @@
 .view-help-dialog {
   box-sizing: border-box; width: min(480px,calc(100vw - 28px)); max-height: calc(100dvh - 32px);
   padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r-card);
-  color: var(--ink); background: var(--bg); box-shadow: var(--shadow); overflow: auto;
+  color: var(--ink); background: var(--bg); box-shadow: var(--shadow); overflow: auto; overscroll-behavior: contain;
 }
-.view-help-dialog::backdrop { background: rgb(12 14 24 / 34%); }
+.view-help-dialog::backdrop { background: rgb(0 0 0 / 34%); }
 .view-help-sheet { padding: 16px 20px 20px; }
 .view-help-sheet header, .view-help-location, .view-help-return { display: flex; align-items: center; gap: 6px; }
 .view-help-sheet header { justify-content: space-between; gap: 12px; }
-.view-help-location { min-width: 0; color: var(--ink-3); font-size: 12px; }
+.view-help-location { min-width: 0; color: var(--ink-2); font-size: 12px; }
+.view-help-location :is(.icon,button) { flex:none; }
 .view-help-location span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .view-help-location button, .view-help-return { color: var(--ink); background: transparent; cursor: pointer; border: 0; padding: 4px 0; font: inherit; }
 .view-help-location button:hover, .view-help-return:hover { text-decoration: underline; }
@@ -29,5 +30,15 @@
 .view-help-reference { margin:16px 0 0; font-size:14px; line-height:1.5; }
 .view-help-reference dt { font-weight:600; margin:14px 0 4px; }
 .view-help-reference dd { margin:0; color:var(--ink-2); }
+.tutorial-reference { margin:16px 0; font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
+.tutorial-reference > strong { font-size:15px; font-weight:600; }
+.tutorial-reference .tutorial-path { margin:4px 0 12px; font-size:12px; }
+.tutorial-reference ol { margin:0; padding-inline-start:20px; }
+.tutorial-reference li + li { margin-top:8px; }
+.tutorial-reference li::marker { color:var(--ink-2); font-variant-numeric:tabular-nums; }
+@media(max-width:420px) {
+  .view-help-sheet { padding:12px 16px 16px; }
+  .view-help-sheet .tutorial-controls { flex-wrap:wrap; }
+}
 .filter-toggle { flex:none; }
 .filter-toggle[aria-expanded=true] { color:var(--ink);background:var(--hover); }

@@ -93,10 +93,10 @@ const sections = {
     ['message','Review queue','Codex · Keep the old error format?','Read the question, then check which other work is waiting on the answer.'],
     ['branch','Confirm a dependency','Mobile rollout needs the API decision','Confirm only if that thread needs this exact answer. Two threads can share a feature and still work independently.'],
     ['check','Review next','API decision first','Move the question up for review. Open Threads when you’re ready to reply.'])),
-  loop: detail('coordinate','Project loop',lesson('Prepare a loop without starting it',
-    ['layers','Set up with me','Keep older clients working','Give the loop one goal and a way to disprove it, such as an older client receiving the new error format.'],
-    ['branch','Show threads','API v2 · mobile compatibility','Select the feature or checkout and review the matching threads. Leave unrelated work out.'],
-    ['check','Save without starting','Draft · 2 threads','Save the draft. Review the map and completion check before starting a preview.'])),
+  loop: detail('coordinate','Project loop → Open loops',lesson('Let a routine question unblock a thread',
+    ['message','Exact question','“Which fixture should I use?”','Enable Send replies from Nethos under Coordinate → Rules. Choose Reply by rule and a reviewer. Use the exact question from the waiting thread.'],
+    ['document','Reply to send','Use the legacy client fixture.','Write the answer yourself. The reviewer checks it against your goal. Require a passing Docker test if the answer depends on a check.'],
+    ['check','Review loop','1 thread · 8 hours','Check the recipients and any open questions. Choose Start automatic replies to allow a routine match. Permissions and uncertain decisions stay with you.'])),
   workstreams: detail('coordinate','Workstreams',lesson('Catch changes since your last review',
     ['search','Workstreams','HARBOR-8','Search for a ticket, feature or branch to narrow the workstreams.'],
     ['branch','API compatibility','2 branches · 2 threads','Compare the feature’s branches and checks with the conversations doing the work.'],
@@ -156,6 +156,26 @@ const sections = {
 } satisfies Record<ViewSection, ReturnType<typeof detail>>;
 
 const extras = {
+  overnight: detail('home','Loops',lesson('Watch selected threads overnight',
+    ['layers','Choose threads','API migration · Mobile compatibility','Choose specific conversations, a whole project or All projects. Check the branches. Threads created later stay outside this run.'],
+    ['message','When a thread asks','Keep older clients working','Monitor records questions locally. Suggest answers shares the latest exchange with your reviewer. Reply by rule can send an answer you wrote.'],
+    ['check','Review loop','Monitor · 8 hours','Check the goal, duration and recipients. Choose Start loop to monitor. Keep Nethos open and the computer awake. Reopening the app leaves runs paused.'])),
+  activity: detail('home','Loops → Activity',lesson('Check what happened overnight',
+    ['terminal','Command exited successfully','12:18 AM · Legacy client test','Expand the event to check the command and commit. This result covers the selected check. The release may still need other tests.'],
+    ['check','Reply visible in thread','12:20 AM · Use the legacy client fixture.','Nethos saw the reply in the transcript. Queued in Codex only confirms a handoff. Open the thread to see what the agent did next.'],
+    ['message','Only decisions and errors','1:04 AM · Can we retire the old format?','Open the question to decide. For a recurring routine choice, use Draft a rule for next time. Review it before starting a new run.'])),
+  delivery: detail('chats','Select a conversation',lesson('Check a reply before you retry',
+    ['arrowUpRight','Direct reply','Turn requested','Send can start a turn in an eligible idle session. Look for your message in the original conversation before retrying. Handle approvals there.'],
+    ['message','Next turn in Codex','Queued in Codex','An open Codex thread can queue the message for later. Check the transcript for pickup and the next response for the result.'],
+    ['activity','Queue for check-in','Delivery history · Returned at check-in','This route waits for a connected agent to check in. It cannot wake a session. A returned message alone cannot confirm the agent acted on it.'])),
+  jiraUpdates: detail('chats','Open thread → … → Jira updates',lesson('Post a verified milestone to Jira',
+    ['plug','Ticket actions','Create and update tickets','To post updates, select Create and update tickets on the direct Jira connection in Plan → Trackers. Sprint tracking through Codex is read-only.'],
+    ['document','Comment preview','HARBOR-8 · Pipeline passed','Check the site, issue, branch and evidence. Choose Post comment to send this update once. Look for Jira’s confirmation.'],
+    ['check','Automatic comments','Future milestones on HARBOR-8','Turn on automatic comments only for future milestones you want shared. Moving an issue to Done requires a separate confirmation. Stop tracking only leaves Jira unchanged.'])),
+  preview: detail('coordinate','Project loop',lesson('Prepare a workflow without starting it',
+    ['layers','Set up with me','Keep older clients working','Give the workflow one goal and a way to disprove it, such as an older client receiving the new error format.'],
+    ['branch','Show threads','API v2 · mobile compatibility','Select the feature or checkout and review the matching threads. Leave unrelated work out.'],
+    ['check','Save without starting','Draft · 2 threads','Save the draft. Review the map and completion check before starting a preview.'])),
   help: detail('home','',lesson('Use the info icon while you work',
     ['info','Info','Harbor · Plan → Sprint','In a project, choose the circled i beside the tabs. It explains the view you are using, including what its numbers count.'],
     ['play','Tutorial','Follow a blocker in three steps','Choose Play or follow one step at a time with Next. The examples use fictional work and leave your project unchanged.'],
@@ -175,7 +195,7 @@ const extras = {
   jira: detail('plan','Trackers → Jira',lesson('Track a Jira epic in active sprints',
     ['folder','Find projects in Codex','Harbor · HARBOR','Use the Atlassian account signed in through Codex. Check the suggested site and project.'],
     ['layers','Follow active sprints from','Mobile board · Sprint 14','Choose your team’s board if the project spans several teams. Check the sprint and issue count.'],
-    ['check','Follow active sprints','1 of 3 issues done','Open Sprint to review the blocking issue and its epic. When Jira starts the next sprint, Plan follows it automatically.'])),
+    ['check','Follow active sprints','1 of 3 issues done','Open Sprint to review the blocking issue and its epic. Plan follows the next sprint on a successful refresh.'])),
   linear: detail('plan','Trackers → Linear',lesson('Follow a Linear cycle',
     ['folder','Find projects and teams','Harbor · Mobile','Choose Track in Plan and select the project and team. Keep Track only for read access.'],
     ['activity','Browse cycles & issues','Follow current cycles on refresh','Follow the current cycle or pin a specific one. Selecting issues narrows the results further.'],
@@ -198,6 +218,9 @@ export type TutorialId = GuideTopic | ViewSection;
 export function tutorialsFor(id: TutorialId) {
   if (Object.hasOwn(sections, id)) {
     const current = sections[id as ViewSection];
+    if (id === 'loop') return [current, extras.activity, extras.preview, extras.integration];
+    if (id === 'rules') return [current, sections.loop];
+    if (id === 'sprint') return [current, extras.jira, extras.jiraUpdates];
     if (id === 'trackers') return [current, extras.jira, extras.linear, extras.markdown];
     if (id === 'decisions') return [current, extras.context];
     return [current];

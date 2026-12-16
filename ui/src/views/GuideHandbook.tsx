@@ -4,7 +4,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { HANDBOOK, handbookOrder, screenshotPath, handbookPaths, guideTasks, guideTask, askGuideReference } from '../../../src/core/guide-handbook';
 import type { ViewSection } from './ViewHelp';
-import { HelpMode, TutorialPlayer } from './Tutorial';
+import { ExampleReference, HelpMode, TutorialPlayer } from './Tutorial';
+import type { Tutorial } from './tutorials';
 import { type GuideTopic, GUIDE_TOPICS } from '../../../src/core/guide-topics';
 
 interface Props {
@@ -22,6 +23,7 @@ export function GuideHandbook({ selected, select, close, point, ask, question, s
   const dialog = useRef<HTMLDialogElement>(null);
   const reader = useRef<HTMLElement>(null);
   const [tutorial, setTutorial] = useState(startTutorial);
+  const [example, setExample] = useState<Tutorial>();
   const [expanded,setExpanded] = useState(false);
   const [figure,setFigure]=useState<{file:string;caption:string}>();
   const previousFigure=useRef<HTMLButtonElement|null>(null);
@@ -38,10 +40,10 @@ export function GuideHandbook({ selected, select, close, point, ask, question, s
     };
   }, []);
   useEffect(() => {
-    const task = reader.current?.querySelector('details[open]');
+    const task = !example && reader.current?.querySelector('details[open]');
     if (!expanded && task) task.scrollIntoView({block:'nearest'});
     else reader.current?.scrollTo(0,0);
-  }, [selected,expanded,question,tutorial]);
+  }, [selected,expanded,question,tutorial,example]);
   const toggleImage = () => {
     if (expanded && figure) {
       setFigure(undefined);
@@ -59,13 +61,18 @@ export function GuideHandbook({ selected, select, close, point, ask, question, s
       <button className="btn icon-btn" aria-label={tutorial ? 'Close tutorials' : 'Close handbook'} onClick={close}>×</button></header>
     <div className="handbook-content">
       {!expanded && <nav aria-label="Handbook pages">{handbookOrder.map(id =>
-        <button key={id} aria-current={id===selected?'page':undefined} onClick={()=>select(id)}>{HANDBOOK[id].name}</button>)}</nav>}
+        <button key={id} aria-current={id===selected?'page':undefined} onClick={()=>{
+          if (id!==selected) setExample(undefined);
+          select(id);
+        }}>{HANDBOOK[id].name}</button>)}</nav>}
       <article ref={reader}>
         <h3>{article.name}</h3>
         {!expanded && <HelpMode tutorial={tutorial} change={setTutorial}/>}
-        <TutorialPlayer id={selected} preferred={section} active={tutorial}/>
+        <TutorialPlayer id={selected} preferred={section} active={tutorial} onExample={setExample}/>
         {!tutorial && <>
-          <div hidden={expanded}><p className="handbook-path">{handbookPaths[selected]}</p><p>{article.summary}</p><ol>{article.steps.map(step=><li key={step}>{step}</li>)}</ol>
+          <div hidden={expanded}>
+            {example ? <ExampleReference lesson={example}/> :
+              <><p className="handbook-path">{handbookPaths[selected]}</p><p>{article.summary}</p><ol>{article.steps.map(step=><li key={step}>{step}</li>)}</ol></>}
             {guideTasks.filter(task=>task.topic === selected).map(task=><details className="handbook-task" key={task.title} open={task === selectedTask}>
               <summary>{task.title}</summary>{task.why && <p>{task.why}</p>}<p className="handbook-path">{task.path}</p>
               <ol>{task.steps.map(step=><li key={step}>{step}</li>)}</ol>

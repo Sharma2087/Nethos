@@ -13,15 +13,12 @@ declare const NETHOS_ADDON_DIGEST: string;
 
 let handle: ServerHandle | undefined;
 let startingServer: Promise<ServerHandle> | undefined;
+let opening: Promise<BrowserWindow> | undefined;
 
 // The operating system only receives fixed text. The destination stays in this process.
 let nativeNotice: { notice: Notification; ids: string[] } | undefined;
 async function revealNotice(ids: string[]) {
-  let win = BrowserWindow.getAllWindows()[0];
-  if (!win) win = await openWindow();
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
+  const win = await showWorkspace();
   const target = ids.length === 1 ? ids[0] : 'center';
   if (target !== 'center' && !/^[0-9a-f-]{36}$/i.test(target)) return;
   if (!handle || new URL(win.webContents.getURL()).origin !== new URL(handle.url).origin) return;
@@ -78,11 +75,12 @@ async function openWindow(): Promise<BrowserWindow> {
   handle = await startingServer;
   nativeTheme.themeSource = loadAppearance().theme;
   const win = new BrowserWindow({
+    show: false,
     width: 1480,
     height: 940,
     minWidth: 1040,
     minHeight: 640,
-    title: 'Nethos',
+    title: pkg.productName,
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 10, y: 19 },
     backgroundColor: solid(),
@@ -112,8 +110,37 @@ async function openWindow(): Promise<BrowserWindow> {
   win.webContents.on('will-navigate', (e, url) => {
     if (!url.startsWith(`http://127.0.0.1:${handle!.port}/`)) e.preventDefault();
   });
-  await win.loadURL(handle.url);
+  try {
+    await win.loadURL(handle.url);
+  } catch (error) {
+    if (!win.isDestroyed()) win.destroy();
+    throw error;
+  }
   return win;
+}
+
+/** Launch, Dock activation and a second Terminal invocation can arrive together. */
+async function showWorkspace() {
+  if (quitting) throw new Error('Nethos is closing.');
+  if (!opening && !BrowserWindow.getAllWindows().length)
+    opening = openWindow().finally(() => { opening = undefined; });
+  const win = opening ? await opening : BrowserWindow.getAllWindows()[0];
+  if (quitting) throw new Error('Nethos is closing.');
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  return win;
+}
+
+function launchError(error: unknown) {
+  if (quitting) return;
+  // A load failure can include the private launch URL. Never put that URL in a dialog.
+  const code = (error as NodeJS.ErrnoException)?.code;
+  const advice = code === 'ENOSPC' ? 'Free some disk space and reopen Nethos.' :
+    code === 'EACCES' || code === 'EPERM' ? 'Check that your account can read and write the Nethos profile, then reopen the app.' :
+    'Reopen Nethos. If it still won’t start, quit the app and run npm ci and npm start in the source folder.';
+  dialog.showErrorBox('Nethos couldn’t open', advice);
+  app.quit();
 }
 
 /** The dock shows how many things wait on you, so you see it without opening the window. */
@@ -141,12 +168,12 @@ function openHelpView(event: 'nethos-welcome' | 'nethos-handbook') {
   void window?.webContents.executeJavaScript(`window.dispatchEvent(new Event('${event}')); void 0`).catch(() => {});
 }
 
-app.setName('Nethos');
+app.setName(pkg.productName);
 // Preserve the local preferences of upgrades without overriding a caller's isolated profile.
 if (PROFILE.reuseDesktop && !app.commandLine.hasSwitch('user-data-dir')) {
   app.setPath('userData', PROFILE.support);
 }
-app.whenReady().then(() => {
+function startDesktop() {
   app.setAboutPanelOptions({
     applicationName: pkg.productName,
     applicationVersion: pkg.version,
@@ -154,7 +181,7 @@ app.whenReady().then(() => {
     credits: `Created by ${pkg.author}\n${pkg.license} License`,
   });
   powerMonitor.on('resume', () => handle?.resume());
-  // Packaged builds get their icon from the bundle; `npm run app` borrows the source asset.
+  // Packaged builds get their icon from the bundle. Only app:dev uses the source asset.
   const devIcon = path.join(__dirname, '..', 'assets', 'icon.png');
   if (existsSync(devIcon)) app.dock?.setIcon(devIcon);
   Menu.setApplicationMenu(
@@ -174,11 +201,9 @@ app.whenReady().then(() => {
     ]),
   );
   badge();
-  return openWindow();
-});
-app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) openWindow();
-});
+  app.on('activate', () => { void showWorkspace().catch(launchError); });
+  return showWorkspace();
+}
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
@@ -189,8 +214,18 @@ app.on('before-quit', event => {
   event.preventDefault();
   if (quitting) return;
   quitting = true;
-  void handle.close().finally(() => {
+  // With no container running, cleanup can finish inside the original
+  // before-quit event. Let Electron finish cancelling it before quitting again.
+  void handle.close().finally(() => setImmediate(() => {
     handle = undefined;
     app.quit();
-  });
+  }));
 });
+
+// Keep one desktop writer per browser profile. The demo supplies a separate user-data-dir.
+if (app.requestSingleInstanceLock()) {
+  app.on('second-instance', () => { void showWorkspace().catch(launchError); });
+  void app.whenReady().then(startDesktop).catch(launchError);
+} else {
+  app.quit();
+}

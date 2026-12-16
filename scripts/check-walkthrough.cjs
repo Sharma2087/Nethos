@@ -9,13 +9,19 @@ if (!process.versions.electron) {
   const {spawnSync} = require('node:child_process');
   const home = fs.realpathSync(fs.mkdtempSync(path.join(require('node:os').tmpdir(),'nethos-walkthrough-')));
   try {
+    const captures = process.env.NETHOS_TOUR_CAPTURES;
     const child = spawnSync(require('electron'), ['--user-data-dir='+path.join(home,'browser'), __filename], {
       stdio:'inherit',
       cwd:path.resolve(__dirname,'..'),
-      env:{HOME:home,TMPDIR:home,PATH:'/usr/bin:/bin',LANG:'en_US.UTF-8'},
+      env:{HOME:home,TMPDIR:home,...(captures && {NETHOS_TOUR_CAPTURES:'1'}),PATH:'/usr/bin:/bin',LANG:'en_US.UTF-8'},
       timeout:180000,
     });
     if (child.error) throw child.error;
+    if (captures) {
+      fs.mkdirSync(captures,{recursive:true});
+      for (const name of fs.readdirSync(home).filter(n=>/^tour-[a-z-]+\.png$/.test(n)))
+        fs.copyFileSync(path.join(home,name),path.resolve(captures,name));
+    }
     process.exitCode = child.status ?? 1;
   } finally {
     fs.rmSync(home,{recursive:true,force:true});
@@ -83,21 +89,100 @@ app.whenReady().then(async () => {
     const widths = await run(q=>[...document.querySelectorAll(q)].filter(n=>n.getClientRects().length).map(n=>[n.className,n.scrollWidth,n.clientWidth]).filter(([n,s,w])=>s>w+1),selector);
     assert.deepEqual(widths,[]);
   };
-  // Welcome and nested keyboard navigation.
+  // Every example must work in a new profile with no tools or accounts.
+  const capture = async (name,selector='.welcome-tour')=>{
+    if(!process.env.NETHOS_TOUR_CAPTURES)return;
+    await run(async()=>{
+      await document.fonts.ready;
+      await Promise.all(document.querySelector('.welcome-tour').getAnimations({subtree:true})
+        .filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})));
+    });
+    await wait(120);
+    const rect=await run(q=>{
+      const {x,y,width,height}=document.querySelector(q).getBoundingClientRect();
+      return {x:Math.floor(x),y:Math.floor(y),width:Math.ceil(width),height:Math.ceil(height)};
+    },selector);
+    const image=await web.capturePage(rect);
+    fs.writeFileSync(path.join(dir,'tour-'+name+'.png'),image.toPNG());
+  };
+  const scene = label=>has('.tour-nav [aria-current]',label);
   assert.ok(await run(()=>matchMedia('(prefers-color-scheme: dark)').matches));
+  await scene('Threads');
+  await has('.tour-detail','feature/api-compat');
+  await capture('threads');
+  await click('.tour-thread:nth-child(2)');
+  await has('.tour-detail','test/legacy-contract');
+  await click('.tour-thread:nth-child(3)');
+  await has('.tour-detail','docs/client-migration');
   await click('.tour-next');
-  await click('.tour-next');
+  await scene('Overnight loops');
+  await has('.tour-detail','Docker check passed');
+  await capture('loops');
+  await click('.tour-choice:nth-child(2)');
+  await has('.tour-detail','No reply');
+  await capture('decision');
+  await key('Right');
+  await scene('Activity');
+  await capture('activity');
+  await click('.tour-event:nth-child(2)');
+  await has('.tour-detail','matching message');
+  await click('.tour-event:nth-child(3)');
+  await has('.tour-detail','Exit code 0');
+  await key('Left');
+  await scene('Overnight loops');
+  await button('Jira','.tour-nav');
+  await scene('Jira');
+  await capture('jira');
+  await click('.tour-preview');
+  await has('.tour-detail','pipeline passed');
   await click('.tour-example-tabs > .view-info');
   await visible('.view-help-dialog[open] .tutorial');
+  await capture('info','.view-help-dialog[open]');
   await click('.view-help-dialog[open] .tutorial-rows button');
   await run(()=>document.querySelector('.view-help-dialog[open] .tutorial-rows button').focus());
   await key('Right');
   await has('.view-help-dialog[open] .tutorial-instruction','Step 2 of 3');
   await button('Reference','.view-help-dialog[open]');
   await has('.view-help-dialog[open] .view-help-reference','What to check');
+  await button('Tutorial','.view-help-dialog[open] .help-mode');
+  assert.ok(await run(()=>{
+    const pick=document.querySelector('.view-help-dialog[open] select[aria-label="Choose tutorial"]');
+    const lesson=Array.from(pick.options).find(o=>o.text==='Post a verified milestone to Jira');
+    if(!lesson)return false;
+    pick.value=lesson.value;
+    pick.dispatchEvent(new Event('change',{bubbles:true}));
+    return true;
+  }));
+  await has('.view-help-dialog[open] .tutorial-path','Jira updates');
+  await button('Reference','.view-help-dialog[open] .help-mode');
+  await has('.view-help-dialog[open] .tutorial-reference','Post comment');
   await key('Escape');
   assert.equal(await run(()=>!!document.querySelector('.view-help-dialog[open]')),false,'escape closes nested help');
   await visible('.welcome-tour[open]');
+  await scene('Jira');
+  await button('Back','.tour-actions');
+  await scene('Activity');
+  await click('.tour-next');
+  await click('.tour-next');
+  await until(()=>!document.querySelector('.welcome-tour[open]'));
+  await click('.guide-launch');
+  await button('Take a walkthrough','.guide-choices');
+  await scene('Threads');
+  nativeTheme.themeSource='light';
+  await until(()=>document.documentElement.dataset.scheme==='light');
+  await capture('light');
+  win.setContentSize(378,680);
+  await wait(200);
+  for(const label of ['Threads','Overnight loops','Activity','Jira']) {
+    await button(label,'.tour-nav');
+    await scene(label);
+    await checkSize('.welcome-tour,.tour-nav,.tour-body,.tour-example,.tour-list button,.tour-actions');
+    if(label==='Overnight loops')await capture('narrow');
+  }
+  win.setContentSize(1160,830);
+  nativeTheme.themeSource='dark';
+  await wait(180);
+  console.log('First launch, all four sample scenes, replay, keyboard and narrow layout passed');
   // Follow one decision across Home, Threads, Workflow, Plan and Ask.
   await button('Try sample workspace','.welcome-tour');
   await visible('.sample-workspace');

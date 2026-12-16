@@ -36,19 +36,24 @@ pdfmetrics.registerFontFamily(SANS, normal=SANS, bold=BOLD)
 # Order, destination, ink and paper tint are shared by the index and running heads.
 SECTIONS = [
     ("Workspace", "#3f514c", "#eff3ef", [
+        ("launch", "Run Nethos on your Mac"),
         ("sample", "Try the sample workspace"),
         ("info", "Use the info button"),
         ("map", "Set up a project"),
         ("reply", "Choose how to reply"),
         ("guide-and-usage", "Ask the guide and check usage")]),
+    ("Thread loops", "#764635", "#fbf0e6", [
+        ("run", "Watch threads overnight"),
+        ("activity", "Review replies and exceptions")]),
     ("Planning", "#156553", "#eaf5ef", [
         ("sprint", "Follow a sprint and trace a blocker"),
+        ("jira-updates", "Share progress on a Jira issue"),
         ("scope", "Choose what counts"),
         ("estimate", "Read a forecast"),
         ("ticket", "Trace a ticket and route mail"),
         ("sources", "Bring an existing plan")]),
     ("Coordination", "#944128", "#faf0e9", [
-        ("loop", "Set up a project loop"),
+        ("loop", "Preview a project workflow"),
         ("triage", "Triage a working day"),
         ("workflow-map", "Follow an agent through a release"),
         ("linked-evidence", "Trace a blocker across tools"),
@@ -136,25 +141,26 @@ def note(top, title, body):
     return end+14
 
 
-def shot(top, name, caption, width=WIDTH, x=LEFT, inset=0, trim_top=0, max_height=None):
+def shot(top, name, caption, width=WIDTH, x=LEFT, inset=0, trim_top=0, max_height=None, trim_right=0, trim_bottom=0):
     global figure
     figure += 1
     f = HERE / "images" / (name if Path(name).suffix else name + ".jpg")
     with Image.open(f) as im:
         iw, ih = im.size
+    visible_w, visible_h = iw - inset - trim_right, ih - trim_top - trim_bottom
     if max_height is not None:
-        fitted = min(width, max_height * (iw - inset) / (ih - trim_top))
+        fitted = min(width, max_height * visible_w / visible_h)
         x += (width - fitted) / 2
         width = fitted
-    scale = width / (iw - inset)
-    h = scale * (ih - trim_top)
+    scale = width / visible_w
+    h = scale * visible_h
     rect(x,top+1.4,width,h,"#ebebea",5)
     rect(x-.65,top-.65,width+1.3,h+1.3,"#c8cdd2",5)
     pdf.saveState()
     clip = pdf.beginPath()
     clip.roundRect(x,H-top-h,width,h,4.5)
     pdf.clipPath(clip,stroke=0)
-    pdf.drawImage(str(f),x-inset*scale,H-top-h,width=iw*scale,height=ih*scale,mask="auto")
+    pdf.drawImage(str(f),x-inset*scale,H-top-h-trim_bottom*scale,width=iw*scale,height=ih*scale,mask="auto")
     pdf.restoreState()
     label(x,top+h+7.3,f"FIG {figure:02d}",8.2,ACCENT,MONO)
     return para(x+41,top+h+6,width-41,caption,9.65,12.7,color=MUTED)+15

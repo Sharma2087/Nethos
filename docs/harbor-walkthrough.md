@@ -2,6 +2,19 @@
 
 **Can older clients still read errors after the API update?** Codex needs a decision about the response format. Claude is checking compatibility. Cursor has the migration guide ready. Follow the one question that matters to all three.
 
+## Try the opening tour
+
+Choose **Guide → Take a walkthrough** to replay the first launch. Jump to any heading or use the left and right arrow keys. These examples use fictional records.
+
+1. In **Threads**, select Claude to see the branch testing compatibility. Select Codex to see which conversation needs your decision.
+2. In **Overnight loops**, select the fixture question. The saved answer matches and the required test passes. Now select the question about dropping support for older clients. The release owner needs to decide.
+3. In **Activity**, inspect the test result and the reply. A message appearing in Claude confirms delivery. Check the next turn for actual progress.
+4. In **Jira**, preview the update to HARBOR-8. Try the circled **i** beside **Plan → Sprint**, choose **Post a verified milestone to Jira**, then switch to **Reference** for the written steps. Press **Escape** to return to the tour.
+
+![The sample loop matches a prewritten reply about legacy clients. The second question needs its owner.](field-guide/images/tour-loops.png)
+
+To try this on your own work, start in [Home → Loops](loop-runs.md) with **Monitor**. Automatic replies require sending to be enabled, a reviewed scope, an exact rule and a successful review. You can require an isolated test. For [Jira updates](../ui/public/Nethos-Manual.md#update-jira-from-a-thread), enable writes on the direct Jira connection and confirm the issue. Posting future milestones and moving a ticket to Done are separate choices.
+
 ## Practice without connecting a tool
 
 Choose **Try sample workspace** in the walkthrough or from **Guide**. From Home, choose **Explore sample workspace**. If you have already set up Home, open **Customize** first. From source, `npm run demo` opens a separate, temporary profile after you install dependencies.
@@ -38,7 +51,7 @@ Choose **Try sample workspace** in the walkthrough or from **Guide**. From Home,
 In a project, choose the **Info** button (the circled **i**) beside the tabs. It follows the section you have open. For example, in **Plan → Sprint**, use **Tutorial** to see how a story can wait on an issue hidden by a filter.
 
 1. Choose **Play** to follow the animated example, or **Next** to pause at each step.
-2. Choose **Reference** for **What to do** and **What to check**. Press **Escape** to return to your work.
+2. Choose **Reference** for the written steps. The main reference includes **What to do** and **What to check**. Press **Escape** to return to your work.
 3. To rehearse a different task, open **Guide → Tutorials → Plan** and select **Land the API before the mobile update**. Follow the first branch through the running pipeline before deciding whether the next branch can land.
 
 ![The tutorial opened from the circled i beside the project tabs.](field-guide/images/guide-info.png)

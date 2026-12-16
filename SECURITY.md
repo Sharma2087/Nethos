@@ -2,16 +2,26 @@
 
 Nethos is a local macOS developer tool. Treat your working profile like a private repository. Review a change with synthetic projects before giving it access to real work. The current source is the maintenance target. Older snapshots may not receive fixes.
 
+## Choose a first launch
+
+- **Try the sample** with `npm run demo`. It starts a temporary profile with session readers and startup service discovery disabled. Stay in the fictional workspace. This profile does not sandbox the entire Mac. Quit with **⌘Q** to discard it.
+- **Use your projects** with `npm start`. The regular profile reads supported local histories and checks which services the installed Claude Code and Codex tools report. These tools can contact their providers during discovery. The discovery request lists services without asking for message or issue contents. Opening the sample in this profile leaves normal scans and configured background work active.
+- **Choose permissions** for the features you use. Review **Settings → Scanning → Sources**, then check **Connected tools** and the scope of any scheduled reads. Grant folder access only for the projects you intend to read. Desktop alerts are optional. Keep macOS protections enabled and check [Apple’s guidance](https://support.apple.com/en-us/102445) if the locally signed build is blocked.
+
 ## What stays on the Mac
 
 The desktop reads local coding-tool histories and Git checkouts. A normal launch may discover projects automatically. Settings, indexes, decisions, notes, drafts and widget state can contain personal or company data. Fresh installs use `~/Library/Application Support/Nethos/data`. Upgrades can reuse a legacy profile. See [profile locations](ui/public/Nethos-Manual.md#upgrading-from-crossover).
 
 The local server listens on loopback. Keep its launch URL, data directory and `run.json` private. Other programs running as your OS user may have access to your files. Never forward the desktop port, share its token, commit a workspace profile or expose a development server.
 
+Thread loops keep local history including goals, recipients, exact rules, questions, answers and test details. Keep sensitive data out of rules and commands. Optional status sharing makes short updates available through Nethos MCP to enrolled threads in the same project and run. The temporary board expires independently of history. Connected agents may retain the updates they read.
+
 ## What can leave the Mac or change files
 
 - Installing dependencies downloads code. Review lockfile changes and scripts before installing.
 - Requests to a model or a connected tool can send selected prompts, code, branch information and thread excerpts. Check the provider, signed-in account, requested scope and any scheduled reads. Third-party services have their own terms and retention policies.
+- **Monitor** in a thread loop makes no reviewer calls. **Suggest answers** and **Reply by rule** send the goal, current exchange, branch, available commit and any matching answer to your chosen reviewer. A rule can resume an agent with its current permissions. Pausing prevents new requests but cannot recall an accepted or queued reply. Use trusted local images and commands for optional Docker tests. They receive a read-only copy of the committed files, including any sensitive files in Git.
+- Jira milestone updates require separate opt-in for the linked issue. Review the proposed comment. When stopping tracking, check the separate completion option before changing the Jira status.
 - Widget chat sends your message, selected definition fields and column names to the chosen provider. Ask includes rows and source notes by default. Both modes can include recent answers containing earlier data. Visual filters do not limit this context. Inspect it above the composer before sending. A rejected proposal can be retried once with validation feedback. Completed messages, cited excerpts, pending views and previous designs are private profile data in `widgets.json`. Clear chat removes local turns. Permanent widget deletion also removes the saved designs. Neither action erases provider records.
 - Nethos uses macOS Keychain for supported saved credentials. Environment overrides and coding-tool sign-ins are separate. Remove access at the provider if needed.
 - A reply can launch a coding agent. Creating a ticket can write to a tracker. Preparing an integration can create local files and run project code. Review those actions and only run trusted projects and tests. A successful merge check does not prove the combined product is correct.

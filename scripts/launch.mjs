@@ -5,11 +5,13 @@
 import { spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
-import electron from 'electron';
 
 export function desktop() {
-  if (process.platform !== 'darwin') return { binary: electron, args: ['.'] };
+  // Importing the development runtime can download an extra copy on first use.
+  // A Mac should only build or reopen the branded application.
+  if (process.platform !== 'darwin') return { binary: createRequire(import.meta.url)('electron'), args: ['.'] };
   const out = path.resolve(process.env.NETHOS_PACKAGE_OUT || 'release/desktop');
   const app = path.join(out, 'Nethos-darwin-' + process.arch, 'Nethos.app');
   const binary = path.join(app, 'Contents/MacOS/Nethos');
@@ -22,17 +24,28 @@ export function desktop() {
   }
   const digest = hash.digest('hex');
   if (!existsSync(binary) || !existsSync(stamp) || readFileSync(stamp,'utf8') !== digest) {
-    if (existsSync(binary) && execFileSync('/bin/ps',['-axo','comm='],{encoding:'utf8'}).split('\n').includes(binary))
-      throw new Error('Quit the running Nethos build and try again to load the update.');
+    if (existsSync(binary)) {
+      // Check just this executable. Avoid replacing a bundle under a running window.
+      const use = spawnSync('/usr/sbin/lsof', ['-t', '--', binary], {encoding:'utf8'});
+      if (use.error || use.status !== 1 || use.stdout || use.stderr)
+        throw new Error('Could not confirm that Nethos is closed. Choose Nethos → Quit Nethos, then try again.');
+    }
+    console.log('Preparing Nethos.app for this Mac…');
     execFileSync(process.execPath,['scripts/package.mjs'],{stdio:'inherit',env:{...process.env,NETHOS_PACKAGE_OUT:out}});
     writeFileSync(stamp,digest);
   }
-  return { binary, args: [] };
+  return { app, binary, args: [] };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
-  const {binary,args} = desktop();
-  const result = spawnSync(binary,[...args,...process.argv.slice(2)],{stdio:'inherit'});
-  if (result.error) throw result.error;
-  process.exitCode = result.status ?? 1;
+  try {
+    const {app,binary,args} = desktop();
+    if (app) console.log('Opening', app);
+    const result = spawnSync(binary,[...args,...process.argv.slice(2)],{stdio:'inherit'});
+    if (result.error) throw result.error;
+    process.exitCode = result.status ?? 1;
+  } catch (error) {
+    console.error('Nethos could not start.', error.message);
+    process.exitCode = 1;
+  }
 }

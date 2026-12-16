@@ -18,8 +18,7 @@ try {
     sources: {claude:false, codex:false, cursor:false},
     agent: {provider:'anthropic-api', claudePath:join(home,'disabled'), codexPath:join(home,'disabled')},
   }));
-  writeFileSync(join(data,'desktop-guide.json'), JSON.stringify({seen:true,enabled:true}));
-  console.log('Temporary workspace. On Home, choose Explore sample workspace. Quit Nethos to discard the profile.');
+  console.log('Temporary workspace. Choose Try sample workspace in the opening tour. Quit Nethos to discard the profile.');
   const {binary,args} = desktop();
   const result = spawnSync(binary, [...args, '--port=0', '--user-data-dir='+join(home,'desktop')], {
     stdio:'inherit', env:{
