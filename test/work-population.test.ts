@@ -202,7 +202,7 @@ test('source reconciliation: partial remote history or conflicting copies cannot
 });
 
 let serial = 0;
-async function assemblyFixture(features: (TrackerFeature & { tracker?: string })[], branches: Branch[] = [], mappings: Record<string, string> = {}) {
+async function assemblyFixture(features: (TrackerFeature & { tracker?: string })[], branches: Branch[] = [], mappings: Record<string, string> = {}, sprint?: string) {
   const [{ buildWork, writePlan }, { TRACKERS }, { DEFAULT_SETTINGS }] = await Promise.all([import('../src/core/work'), import('../src/core/work/trackers'), import('../src/core/settings')]);
   const id = `population-test-${++serial}`;
   const root = path.join(DATA, id); mkdirSync(root);
@@ -210,7 +210,8 @@ async function assemblyFixture(features: (TrackerFeature & { tracker?: string })
   // One stand-in per source lets the real assembler exercise canonical source precedence.
   const added: Tracker[] = [...new Set(features.map((f) => f.tracker ?? id))].map((source) => ({ id: source, label: source, description: 'Scratch population fixture', defaultEnabled: true, ttlMs: 0, fields: [], collect: async () => features.filter((f) => (f.tracker ?? id) === source) }));
   const previous = TRACKERS.splice(0, TRACKERS.length, ...added);
-  writePlan(project, { version: 1, order: [], features: Object.fromEntries(features.map((f) => [f.id, { lane: f.id === 'unrelated' ? 'parked' : 'now' }])), custom: [], branches: mappings });
+  writePlan(project, { version: 1, order: [], features: sprint ? { unrelated: { lane: 'parked' } } : Object.fromEntries(features.map((f) => [f.id, { lane: f.id === 'unrelated' ? 'parked' : 'now' }])), custom: [], branches: mappings,
+    ...(sprint && {trackers: { jira: { enabled:true, periods:sprint } }}) });
   try { return await buildWork(project, new Map(), structuredClone(DEFAULT_SETTINGS), NOW); }
   finally { TRACKERS.splice(0, TRACKERS.length, ...previous); }
 }
@@ -259,6 +260,14 @@ test('branch associations disclose whether Plan, a tracker, ticket identity or n
   ]);
 });
 
+test('included branches require a strong link and stay out of the open feature count', async () => {
+  const names = ['manual-choice', 'tracker-choice', 'feature/ENG-2-change', 'feature/compatibility-layer', 'unmatched'];
+  const branches: Branch[] = names.map(name => ({ name, state: 'merged', activity: 'active', exists: true, isBase: false, dirty: 0, sessionIds: [], worktrees: [], features: [], tools: [], lastActivityAt: NOW, head:'b'.repeat(40), ahead:0 }));
+  const work = await assemblyFixture([{ ...feature('compat', history('ENG')), key: 'CORE', title: 'Compatibility layer', branchHint: 'tracker-choice' }], branches, { 'manual-choice': 'compat' });
+  assert.deepEqual(work.features[0].includedBranches?.sort(),names.slice(0,3).sort());
+  assert.deepEqual(work.features[0].branches,[]);
+});
+
 test('cross-feature blockers retain ticket evidence in their own tracker and disclose unknown targets', async () => {
   const group = (id: string, tracker: string, tickets: TrackerTicket[]) => ({ ...feature(id, tickets, { tracker }), key: id, title: id });
   const work = await assemblyFixture([
@@ -290,4 +299,23 @@ test('dependency stages handle diamonds and leave a cycle and its downstream unr
   const loop = [...items, {id:'x',depends:['y']}, {id:'y',depends:['x']}, {id:'z',depends:['y']}];
   assert.deepEqual([...waves(loop).keys()].sort(), ['a','b','last','root']);
   assert.deepEqual(criticalPath(loop), []);
+});
+
+test('unstarted sprint commitments count in Now without changing Jira status or overriding an explicit lane', async () => {
+  const story = (key:string, id:string, extra:Partial<TrackerTicket> = {}) => ({
+    ...feature(key,[ticket(id,extra)],{tracker:'jira'}), key, title:key, liveStatus:true,
+  });
+  const rows = [story('APP-1','APP-9',{sp:3}), story('unrelated','APP-10',{sp:1})];
+  const work=await assemblyFixture(rows,[],{},'current');
+  const active=work.features.find(f=>f.id==='APP-1')!;
+  assert.equal(active.lane,'now');
+  assert.equal(active.tickets[0].status,'todo');
+  assert.equal(work.features.find(f=>f.id==='unrelated')?.lane,'parked');
+  assert.equal(work.velocity.remaining.tickets,1);
+  const pinned=await assemblyFixture([
+    story('APP-2','APP-11',{jiraSprints:[{id:'2',state:'future',name:'Next'}]}),
+    story('APP-3','APP-12',{jiraSprints:[{id:'3',state:'active',name:'Current'}]}),
+  ],[],{},'2,3');
+  assert.equal(pinned.features.find(f=>f.id==='APP-2')?.lane,'later');
+  assert.equal(pinned.features.find(f=>f.id==='APP-3')?.lane,'now');
 });

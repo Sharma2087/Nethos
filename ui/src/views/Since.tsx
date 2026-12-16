@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { populationOf } from '../../../src/core/work/population';
+import { threadsForReview } from '../coordinateThreads';
+import { Icon } from '../icons';
 import type { BaseHealth, CoordView, WorkView } from '../api';
 import { ago } from '../format';
 
@@ -26,46 +29,36 @@ export function SinceStrip({
   goto: (tab: string) => void;
   dismiss: () => void;
 }) {
-  const from = Math.max(since, Date.now() - WEEK);
-  const byFeature = new Map<string, number>();
-  for (const f of work?.features ?? []) {
-    const n = f.tickets.filter((t) => t.status === 'done' && (t.doneAt ?? 0) > from).length;
-    if (n) byFeature.set(f.key, n);
-  }
-  const done = [...byFeature.values()].reduce((a, b) => a + b, 0);
-  const top = [...byFeature].sort((a, b) => b[1] - a[1]).slice(0, 3);
-  const landed = health?.landings.filter((l) => l.at > from).length ?? 0;
+  const now = Date.now();
+  const from = Math.max(since, now - WEEK);
+  const population = work && !work.progress.incomplete && populationOf(work.features);
+  const done = population && !population.conflicts ? population.items.filter(({ticket:t, statusKnown}) =>
+    statusKnown && t.status === 'done' && t.doneAt && t.doneAt > from && t.doneAt <= now).length : 0;
+  const history = health?.history;
+  const landed = history?.entries.filter(l => l.at > from).length ?? 0;
   const events = coord?.events.filter((e) => e.at > from) ?? [];
   // Threads, not events: a thread that hits five permission prompts asked once as far as you're concerned.
   const threads = (...kinds: string[]) => new Set(events.filter((e) => kinds.includes(e.kind)).map((e) => e.threadId ?? e.text)).size;
   const handedBack = threads('finished', 'stopped');
-  const asked = threads('asked', 'approval');
-  const waiting = coord?.items.filter((i) => i.status === 'open').length ?? 0;
+  const requested = new Set(events.filter(e => e.kind === 'asked' || e.kind === 'approval').map(e => e.threadId));
+  const asked = coord ? threadsForReview(coord.threads, now, coord.items).filter(t => requested.has(t.id)).length : 0;
   const finished = events.filter((e) => e.kind === 'feature-done').length;
 
-  const parts: { text: string; tab: string; title?: string }[] = [];
-  if (done) parts.push({ text: `${done} ticket${done === 1 ? '' : 's'} done (${top.map(([k, n]) => `${k} ${n}`).join(', ')}${byFeature.size > 3 ? ', …' : ''})`, tab: 'plan' });
+  const parts: { text: string; tab: string }[] = [];
+  if (done) parts.push({ text: `${done} ticket${done === 1 ? '' : 's'} done`, tab: 'plan' });
   if (finished) parts.push({ text: `${finished} feature${finished === 1 ? '' : 's'} finished`, tab: 'plan' });
-  if (landed) parts.push({ text: `${landed} landed on base`, tab: 'health' });
+  if (history && landed) parts.push({ text: `${landed} ${history.kind === 'gitlab' ? 'merged MR' : 'merge commit'}${landed === 1 ? '' : 's'} on ${history.ref}`, tab: 'health' });
   if (handedBack) parts.push({ text: `${handedBack} thread${handedBack === 1 ? '' : 's'} handed back`, tab: 'coord' });
-  if (asked) parts.push({ text: `${asked} thread${asked === 1 ? '' : 's'} asked you something${waiting ? ` (${waiting} still waiting)` : ''}`, tab: 'coord' });
+  if (asked) parts.push({ text: `${asked} thread${asked === 1 ? '' : 's'} awaiting input`, tab: 'coord' });
+  if (!parts.length) return null;
 
   return (
-    <div className="since">
-      <span className="since-when">Since you looked {from > since ? 'in the last week' : `${ago(since)} ago`}</span>
-      {parts.length ? (
-        parts.map((p, i) => (
-          <button key={i} className="link-btn" onClick={() => goto(p.tab)}>
-            {p.text}
-          </button>
-        ))
-      ) : (
-        <span className="muted">nothing new</span>
-      )}
-      <span className="spacer" />
-      <button className="btn ghost small" onClick={dismiss} aria-label="Hide until next time">
-        ✕
-      </button>
-    </div>
+    <details className="since">
+      <summary><Icon name="chevronRight" size={14}/>{from > since ? 'Changes in the last week' : `Changes since your visit ${ago(since)} ago`}</summary>
+      <div>
+        {parts.map(p => <button key={p.text} className="link-btn" onClick={() => goto(p.tab)}>{p.text}</button>)}
+        <button className="btn ghost small" onClick={dismiss}>Dismiss</button>
+      </div>
+    </details>
   );
 }

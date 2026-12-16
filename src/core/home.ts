@@ -6,6 +6,9 @@ import path from 'node:path';
 import type { Engine } from './engine';
 import type { Coordinator } from './coord';
 import { EVERYWHERE, type Follower, type FollowSource, type SourceStatus } from './follow';
+import { STATUS_LIMITS, workingAt } from './status';
+import { confirmedRequest, waitingStatus } from './coord/request-state';
+import { sessionHierarchy } from './session-hierarchy';
 import { knownHealth } from './health';
 import { locateRepo } from './git';
 import { DATA_DIR } from './settings';
@@ -14,11 +17,12 @@ import { comparePriority, reviewPriorities, type Priority } from './coord/priori
 
 /**
  * Home: every project at once. What needs you (agents waiting on an answer, and Slack, email or
- * tracker threads waiting on a reply) merged into one list, and a card per project with its numbers.
+ * tracker conversations) merged into one list, with activity for each project.
  * Cheap by design: it only reads what the scanner, coordinator and followers already hold.
  */
 
 export interface HomeItem {
+  jira?: import('./follow/types').JiraIssue;
   type: 'agent' | 'message';
   id: string;
   projectId: string;
@@ -33,11 +37,14 @@ export interface HomeItem {
   /** Someone is waiting on you (an agent's question, a mention, a reply after yours). */
   ask: boolean;
   why?: string;
+  approval?: boolean;
   /** Set only if the waiting item still resolves to a unique, open session in this project. */
   threadId?: string;
   branch?: string;
   reportedBranch?: string;
   checkoutBranch?: string;
+  /** Slack has activity newer than the available preview. */
+  newerReply?: boolean;
   /** Messages: the source that found it. */
   sourceId?: string;
   /** Messages: the thread, the same whichever source found it. */
@@ -97,6 +104,7 @@ export interface HomeSource extends FollowSource {
 }
 
 export interface HomeProject extends ProjectSummary {
+  workingThreads?: {id:string; title:string; tool:ToolId; seenAt:number}[];
   /** Agent questions waiting on you. */
   waiting: number;
   /** Messages waiting on your reply, and of those, the ones where someone asked you. */
@@ -108,8 +116,40 @@ export interface HomeProject extends ProjectSummary {
   health?: 'healthy' | 'failing' | 'running' | 'unknown';
 }
 
+interface RecentSession {
+  id: string;
+  title: string;
+  project: string;
+  tool: ToolId;
+  at: number;
+  first?: boolean;
+  parentId?: string;
+  parentTitle?: string;
+}
+
+/** Keep the most recent conversation as the entry point. Don't collapse
+ * another reply destination or the branch marked to merge first. */
+function recentGroups(recent: RecentSession[], available: Map<string, Session>, needs: HomeItem[]) {
+  const { nested } = sessionHierarchy(available, available);
+  const pending = new Set(needs.filter(item => item.type === 'agent').map(item => item.threadId));
+  type Group = RecentSession & { related?: RecentSession[] };
+  const leads = new Map<string, Group>();
+  const groups: Group[] = [];
+  for (const session of recent) {
+    let root = available.get(session.id)!;
+    const row = nested.has(root.id) ? { ...session, parentId: root.parentId, parentTitle: available.get(root.parentId!)?.title } : session;
+    while (nested.has(root.id)) root = available.get(root.parentId!)!;
+    const lead = leads.get(root.id);
+    if (!lead) leads.set(root.id, row);
+    if (!lead || row.first || pending.has(row.id)) groups.push(row);
+    else (lead.related ??= []).push(row);
+  }
+  return groups;
+}
+
 export interface HomeView {
   generatedAt: number;
+  recentSessions?: (RecentSession & { related?: RecentSession[] })[];
   projects: HomeProject[];
   needs: HomeItem[];
   branches: HomeBranch[];
@@ -189,10 +229,19 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
   const waiting = new Map<string, (WaitingItem & { snippet: string })[]>();
   const priorities = new Map<WaitingItem,Priority>();
   const ranks = new Map<HomeItem,Priority>();
+  const sessions = new Map<string, Session | undefined>();
+  for (const session of snap.sessions) sessions.set(session.id, sessions.has(session.id) ? undefined : session);
   for (const w of await coord.waitingEverywhere(snap)) {
+    const now = Date.now();
+    if (!(now - snap.generatedAt < STATUS_LIMITS.unseenMs)) continue;
     const ownerId = own(w.projectId);
     const turns = new Map(w.threads.map(thread => [thread.item, thread]));
-    const items = w.items.map(item => ({
+    const items = w.items.filter(item => {
+      const turn = turns.get(item.id);
+      if (!turn || !confirmedRequest(turn, now, item)) return false;
+      const status = sessions.get(item.threadId)?.status;
+      return !status || waitingStatus(status, now);
+    }).map(item => ({
       ...item,
       snippet: item.kind === 'asked'
         ? decisionSnippet(item.question, item.options ?? [], turns.get(item.id)?.reply)
@@ -209,12 +258,34 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
     follows.set(own(f.projectId), prev ? { ...f, items: [...prev.items, ...f.items], sources: prev.sources + f.sources, errors: prev.errors + f.errors } : f);
   }
 
+  const observed = Date.now();
+  const projectById = new Map(snap.projects.map(project => [project.id, project]));
+  const membership = new Map(snap.projects.map(p => [p.id, new Set(p.sessionIds)]));
+  const recentMs = Math.min(snap.windowDays || Infinity, coord.settings?.lookbackDays || 3) * 86_400_000;
+  // An older parent can link recent siblings without appearing as active itself.
+  const available = new Map<string, Session>();
+  for (const s of sessions.values()) {
+    if (s?.projectId && !s.closed && s.kind === 'main' && membership.get(s.projectId)?.has(s.id)) available.set(s.id, s);
+  }
+  const recentSessions = [...available.values()].flatMap(s => {
+    if (!Number.isFinite(s.updatedAt) || s.updatedAt <= 0 || s.updatedAt > observed ||
+      !(s.tracking === 'kept' || workingAt(s.status,observed) || observed - s.updatedAt < recentMs)) return [];
+    const project = projectById.get(s.projectId!)!;
+    return [{id:s.id, title:s.title, project:names.get(own(project.id)) ?? project.name, tool:s.tool,
+      at:s.updatedAt, first:project.mergePriority?.thread === s.id && project.mergePriority.branch === s.branch}];
+  }).sort((a,b) => b.at - a.at || a.id.localeCompare(b.id)).slice(0,24);
+  const recentProjects = new Set(recentSessions.map(s=>own(sessions.get(s.id)!.projectId!)));
   const projects: HomeProject[] = summaries
     .filter((s) => !s.group)
     .map((s) => {
       const f = follows.get(s.id);
       return {
         ...s,
+        workingThreads: (projectById.get(s.id)?.sessionIds ?? []).flatMap(id=>{
+          const thread = sessions.get(id);
+          if (!thread || thread.closed || thread.kind!=='main' || !workingAt(thread.status,observed)) return [];
+          return [{id, title:thread.title, tool:thread.tool, seenAt:thread.status!.seenAt}];
+        }),
         waiting: waiting.get(s.id)?.length ?? 0,
         replies: f?.items.length ?? 0,
         asks: f?.items.filter((i) => i.kind === 'ask').length ?? 0,
@@ -224,13 +295,10 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
       };
     })
     // Keep explicitly pinned repositories available even between agent sessions.
-    .filter((p) => p.def || pinned.has(p.id) || p.counts.active > 0 || p.waiting > 0 || p.replies > 0 || p.following > 0)
+    .filter((p) => p.def || pinned.has(p.id) || recentProjects.has(p.id) || p.counts.active > 0 || p.waiting > 0 || p.replies > 0 || p.following > 0)
     .sort((a, b) => Number(!!b.def) - Number(!!a.def) || b.waiting + b.asks - (a.waiting + a.asks) || b.lastActivityAt - a.lastActivityAt);
 
   const needs: HomeItem[] = [];
-  const sessions = new Map<string, Session | undefined>();
-  for (const session of snap.sessions) sessions.set(session.id, sessions.has(session.id) ? undefined : session);
-  const projectById = new Map(snap.projects.map(project => [project.id, project]));
   for (const [projectId, items] of waiting) {
     for (const i of items) {
       const candidate = sessions.get(i.threadId);
@@ -246,6 +314,7 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
         title: i.title,
         where: i.tool,
         snippet: i.snippet,
+        ...(i.kind === 'approval' ? {approval:true} : {}),
         at: i.at,
         ask: true,
         why: held ? rank!.reason : i.kind === 'approval' ? 'waiting for your approval' : 'asked you a question',
@@ -258,32 +327,36 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
       if(rank) ranks.set(needs[needs.length-1],rank);
     }
   }
-  // A thread two sources both find (a channel you follow, and mentions anywhere) counts once: under its project first.
+  // Keep each source's original project for Inbox navigation. Newest activity
+  // wins in the combined list. Prefer a project over a shared copy on ties.
   const seen = new Set<string>();
-  const ordered = [...follows].sort(([a], [b]) => Number(a === EVERYWHERE) - Number(b === EVERYWHERE));
-  for (const [projectId, f] of ordered) {
-    for (const i of f.items) {
-      const thread = i.id.startsWith(`${i.sourceId}:`) ? i.id.slice(i.sourceId.length + 1) : i.id;
-      const also = seen.has(thread);
-      seen.add(thread);
-      needs.push({
-        type: 'message',
-        id: i.id,
-        projectId,
-        project: names.get(projectId) ?? '',
-        title: i.title,
-        where: i.where,
-        from: i.from,
-        snippet: i.snippet,
-        url: i.url,
-        at: i.at,
-        ask: i.kind === 'ask',
-        why: i.why,
-        sourceId: i.sourceId,
-        thread,
-        ...(also ? { also } : {}),
-      });
-    }
+  const ordered = followed.flatMap(f => f.items.map(i => ({projectId:f.projectId,i})))
+    .sort((a,b) => b.i.at - a.i.at || Number(a.i.newerReply ?? false) - Number(b.i.newerReply ?? false)
+      || Number(b.i.kind==='ask') - Number(a.i.kind==='ask')
+      || Number(a.projectId===EVERYWHERE) - Number(b.projectId===EVERYWHERE));
+  for (const {projectId, i} of ordered) {
+    const thread = i.id.startsWith(`${i.sourceId}:`) ? i.id.slice(i.sourceId.length + 1) : i.id;
+    const also = seen.has(thread);
+    seen.add(thread);
+    needs.push({
+      type: 'message',
+      id: i.id,
+      projectId,
+      project: names.get(own(projectId)) ?? '',
+      title: i.title,
+      where: i.where,
+      ...(i.newerReply && {newerReply:true}),
+      ...(i.jira && {jira:i.jira}),
+      from: i.from,
+      snippet: i.snippet,
+      url: i.url,
+      at: i.at,
+      ask: i.kind === 'ask',
+      why: i.why,
+      sourceId: i.sourceId,
+      thread,
+      ...(also ? { also } : {}),
+    });
   }
   // What holds up other work first; then asks, the longest wait on top; then unanswered threads, newest first.
   // Give inbox items and unmapped asks the same tie-break rules so the
@@ -346,16 +419,18 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
   return {
     generatedAt: Date.now(),
     projects,
+    recentSessions: recentGroups(recentSessions, available, needs),
     needs,
     branches: branches.slice(0, 200),
     sources,
     threadCoverage: enabled.some(source => source.ok) ? undefined : snap.sources.length && !enabled.length ? 'off' : 'unavailable',
-    trouble: snap.sources
-      .filter((s) => (!s.ok && /format may have changed/i.test(s.detail)) || s.degraded?.length)
-      .map((s) => (s.ok ? `${s.label}: could not read ${s.degraded!.join(' or ')} on the last scan, so some threads may show an older state.` : `${s.label}: ${s.detail} Its threads may be missing until Nethos is updated.`)),
+    trouble: enabled
+      .filter((s) => (!s.ok && /format may have changed|^sqlite3 /i.test(s.detail)) || s.degraded?.length)
+      .map(s => s.ok ? `${s.label} couldn’t refresh ${s.degraded!.join(' or ')}.`
+        : `${s.label} couldn’t finish scanning. Some threads may be missing.`),
     timeline: timeline.slice(0, 300),
     totals: {
-      waiting: sum((p) => p.waiting),
+      waiting: needs.filter(x=>x.type==='agent' && x.ask).length,
       replies: messages.length,
       asks: messages.filter((x) => x.ask).length,
       following: sum((p) => p.following) + (anywhere?.sources ?? 0),
@@ -404,17 +479,16 @@ export interface HomeLayout {
 
 export const DEFAULT_LAYOUT: HomeLayout = {
   sections: [
-    { id: 'needs', type: 'needs', cols: 7 },
-    { id: 'projects', type: 'projects', cols: 5 },
-    { id: 'timeline', type: 'timeline', cols: 12, height: 360 },
     { id: 'numbers', type: 'numbers', cols: 12 },
+    { id: 'projects', type: 'projects', cols: 12 },
+    { id: 'timeline', type: 'timeline', cols: 12, height: 360 },
   ],
 };
 
 const LAYOUT = () => path.join(DATA_DIR, 'home-layout.json');
 export const MAX_HOME_SECTIONS = 24;
 const TYPES = new Set<SectionType>(['numbers', 'needs', 'projects', 'branches', 'timeline', 'source', 'widget']);
-const PRESETS = new Set(['slack-mentions', 'slack-waiting', 'jira', 'drive', 'gmail', 'custom']);
+const PRESETS = new Set(['slack-mentions', 'slack-waiting', 'jira', 'drive', 'gmail', 'outlook', 'custom']);
 const str = (v: unknown, max: number, re?: RegExp) => (typeof v === 'string' && v.length <= max && (!re || re.test(v)) ? v : undefined);
 
 export function cleanLayout(raw: unknown): HomeLayout {

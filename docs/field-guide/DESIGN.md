@@ -1,12 +1,10 @@
-# Crossings
+# Harbor
 
-Three paths pass through one another. A reader should be able to follow each from edge to edge. At a crossing, the direction of the line and the light on its surface tell the eye which path comes forward. The mark in the app icon supplies the geometry and the three colors.
+The cover diagrams a decision from the offline sample. Codex, Claude and Cursor each have a task. Their three lines meet at HARBOR-8, the question that determines what an older API client receives. The desktop mark remains at the top of the cover and in the running head.
 
-The cover uses the entire sheet as a drawing surface. Its strands are individual vector curves, gathered tightly at a turn and spaced out along an open sweep. A dark ground keeps the luminous edges distinct. The small silhouette in the running head carries that movement onto paper.
+A warm charcoal cover and quiet, printed pages keep the focus on the work. Section names, numbers and links remain legible in monochrome. The Harbor walkthrough ends the guide with a four-step sequence. Each segment of the small progress line links to a step.
 
-Inside, the emphasis shifts to reading. Broad, closely set headings carry the question. A quieter sans serif holds the instructions. Fixed-width type sets off file names, page references and the small markers that help a reader return to the same place. The margins and baselines stay steady as the size of a figure changes.
-
-Color helps the reader find a section again. Each section also has a name and number. The captions explain what to look for in the screenshots. In the diagrams the labels sit next to the evidence they explain. A reader can still follow the sequence in a monochrome print.
+Screenshots use fictional projects. Captions point out the evidence behind the next decision. Short text sits beside narrow screenshots, while wide screenshots and diagrams fill the reading column. The new walkthrough, view help and sprint screenshots should be captured with the corresponding controls visible.
 
 ## Rebuild
 

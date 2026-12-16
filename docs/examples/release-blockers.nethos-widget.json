@@ -1,0 +1,46 @@
+{
+  "format": "nethos.widget",
+  "version": 3,
+  "html": "<widget-canvas group=\"feature\" measure=\"count\" split=\"status\" view=\"bars\"/>",
+  "scope": "portfolio",
+  "title": "Release blockers",
+  "kind": "query",
+  "cols": 12,
+  "chart": {
+    "version": 1,
+    "dimensions": [
+      "feature",
+      "status",
+      "assignee"
+    ],
+    "measures": [
+      "count"
+    ],
+    "layers": [
+      {
+        "mark": "bar",
+        "x": "feature",
+        "y": "count",
+        "color": "status"
+      }
+    ]
+  },
+  "view": "table",
+  "query": {
+    "source": "tickets",
+    "measure": "count",
+    "groupBy": "feature",
+    "filters": [
+      {
+        "field": "status",
+        "op": "neq",
+        "value": "done"
+      },
+      {
+        "field": "status",
+        "op": "neq",
+        "value": "dropped"
+      }
+    ]
+  }
+}

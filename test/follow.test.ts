@@ -109,6 +109,8 @@ test('Claude Code checks: no built-in tools, dontAsk, writers denied, and the pr
     structured_output: {
       items: [
         { id: 't-1', where: 'Gmail', title: 'Invoice question', from: 'Ana', at: '2026-11-03T10:00:00Z', url: 'javascript:alert(1)', kind: 'ask', why: 'asked you about the invoice' },
+        { id: 't-1', where: 'Gmail', title: 'Original', at: '2026-11-02T10:00:00Z', kind: 'new' },
+        { id: 'old', where: 'Gmail', title: 'Old mail', at: '2026-10-01T10:00:00Z', kind: 'new' },
         { id: 't-2', where: '', title: 'Release notes', at: 'not a date', url: 'https://mail.example.com/t-2', kind: 'urgent' },
       ],
     },
@@ -124,6 +126,9 @@ test('Claude Code checks: no built-in tools, dontAsk, writers denied, and the pr
   assert.ok(given.some((a) => a.startsWith('--settings=') && a.includes('PreToolUse')), 'the gate is always on');
   assert.match(given[given.length - 1], /billing mail[\s\S]*since 2026-11-01[\s\S]*Never send/);
 
+  assert.equal(items.length,2);
+  assert.match(given[given.length-1], /replies on older threads/);
+  assert.equal(items[0].title,'Invoice question');
   assert.equal(items[0].id, 's1:t-1');
   assert.equal(items[0].url, undefined, 'only http(s) links are kept');
   assert.equal(items[0].at, Date.parse('2026-11-03T10:00:00Z'));

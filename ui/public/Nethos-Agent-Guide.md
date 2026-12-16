@@ -13,42 +13,61 @@ This is a static product reference. It contains no live project data and grants 
 
 ## First five minutes
 
-- To practice, choose **Home → Explore sample workspace**. Choose **Customize** first if the option is hidden. Harbor is fictional. Follow a waiting question to see the difference between an answer and a release check. The example screens in the handbook illustrate additional workflows.
-- For real work, choose **Projects → + New**. Map related folders and confirm the base branch in the project header. Use **Rescan** after changes. If a conversation is missing, check its checkout, scan range and filters before assuming it finished.
-- To teach a specific task, use the **info** button beside the project tabs, or **Guide → Tutorials** and select a page. Some pages offer several tasks. For example, select **Plan → Track a Jira epic in active sprints**. **Play** or **Next** highlights each step in a fictional example. **Reference** gives full directions. Examples cannot verify a real account, change a project or send a message.
-- Open **Guide → Take a walkthrough** to replay the introduction. **Guide → Ask a question → Local handbook** gives offline directions. The info button beside the project tabs explains the selected view. Restore a hidden guide in **Settings → Show guide**.
+- **Practice.** Choose **Try sample workspace** in the walkthrough or **Home → Explore sample workspace**. Use **Customize** first if hidden. In Harbor, `HARBOR-8` blocks `HARBOR-7`. A simulated check-in demonstrates pickup. A separate contract test checks whether older clients still work.
+- **One agent.** Open a repository or choose **Projects → + New** to map folders. Confirm the target branch in the project header. Open **Threads**, search by branch and check the latest exchange. If a thread is missing, check the selected folder, scan range and filters.
+- **Several agents.** Start in **Home → Waiting on you**. In the project, inspect **Coordinate → Review queue**. Trace the original request to its exact thread before suggesting a reply.
+- **Teach a control.** Choose the circled **i** beside the project tabs. **Tutorial** demonstrates the current section. **Play** follows the animated steps, **Next** advances one step and **Reference** explains the result. For a Jira example choose **Guide → Tutorials → Plan → Find the blocker behind a sprint story**.
+- **Return later.** **Guide → Take a walkthrough** replays the introduction. **Guide → Ask a question → Local handbook** gives offline directions. Restore a hidden guide in **Settings → Show guide**.
 
 ## Choose the next action
 
 | Question | Start here | Check before continuing |
 | --- | --- | --- |
-| What needs me first? | **Home → Needs you**, then **Coordinate → Threads** | Read the latest question. Confirm an actual dependency before prioritizing it. Review next changes ordering only. |
-| How do I answer? | **Chats → select the conversation** | Confirm the tool, branch and recipient. Start next turn can run an eligible agent. Queue for check-in leaves a message for later pickup. Otherwise reply in the original tool. |
-| What did we agree on? | **Coordinate → Decisions** | Read the question and answer. Agent notes are unverified. Share with project opens a separate review. Copy for AGENTS.md only fills the clipboard. |
+| Which branch is the reference? | **Project → branch name** | Use **This project** to save a local branch or **This session** until Nethos quits. **Use project setting** restores the saved choice. The Git checkout stays unchanged. Local history alone cannot confirm CI passed. |
+| Which session should I resume? | **Project → Overview** | Select a recent session to open it. The chevron expands details and subthreads. A **Possible question** is inferred. **Finished turn** refers to the agent’s turn only. |
+| Where is the original conversation? | **Threads → Parent thread** | Follow a recorded parent link for context. Return to the child that asked the question before replying. |
+| What needs me first? | **Home → Waiting on you**, then **Coordinate → Review queue** | Read the latest question. Confirm the dependency. **Review next** changes review order only. |
+| How do I answer? | **Threads → select the conversation** | Check **Full context** and the recipient. **Send** requests a turn. **Queue in Codex** submits a follow-up. **Queue for check-in** waits for pickup. Handle approvals in the original tool. |
+| What did we agree on? | **Coordinate → History → Replies to questions** | Confirm the question and answer sent through Nethos. **Share with project…** opens a separate review. |
 | How do I supervise a goal? | **Coordinate → Project loop → Set up with me** | Choose Code with review, state a completion check and select the threads. Save without starting. Check the preview and permission settings before enabling actions. |
 | Which change can land? | **Plan → Merge order** and **Health → Branch risks** | Check branch tips, migrations, open merge requests (MRs), approvals and CI for the correct revision. A clean Git result alone cannot prove behavior. |
-| Which work counts? | **Plan → Trackers → Add source** or **Edit scope**. Choose **Track work for forecasts** for Jira or Linear. Find Jira projects and epics or Linear teams and projects. Follow the current sprint or cycle, pin one, or include or exclude specific issues. For a local plan, choose **Docs in the repo → Browse Markdown files**. Check **Preview scope** against a known ticket, its points and one expected exclusion before **Apply to project**. **Track only** disables ticket creation in the tracker. Removing work from scope leaves the source intact. |
+| Is this branch already included? | **Branches → In** followed by the target name | Verify the tip and local target. A patch match alone cannot prove commit inclusion. In **Health → View history**, check the saved ref and window before quoting merge counts. |
+| Can we merge the API first? | **Threads → Merge first…** | Confirm the target. **Mark first** holds other branches’ readiness in Nethos and alerts connected agents at check-in. External merges remain possible. |
+| How do I update a Jira story from this branch? | **Threads → Open thread → … → Jira updates** | Requires **Create and update tickets** on the Jira API connection. Confirm the issue and preview. Automatic comments need separate consent. Only the user can choose a completion transition when stopping tracking. |
+| Where is the current sprint? | **Plan → Trackers → Add source → Jira** | Choose **Find projects in Codex** or **Use Jira API**. Verify the site, project and board. Follow active sprints once. Confirm the next sprint on refresh. |
+| What is blocking this story? | **Plan → Sprint → To do** | Expand the issue and follow **Blocked by**. **Back** preserves the filter. Totals cover the selected sprint. A missing link or unavailable comment can reflect incomplete access. |
+| Which other work counts? | **Plan → Trackers → Add source** | Choose **Linear → Track in Plan** for cycles or **Docs in the repo → Browse Markdown files** for committed plans. Check one expected and one excluded issue in **Preview scope**. |
 | Can I trust a date? | **Plan → Trackers**, then **Features** and **Forecast** | Verify ticket scope and dependencies. Explain assumptions and missing data. A forecast is an estimate. |
-| What changed on this branch? | **Work → select the branch** | Compare the checkout, commits and linked sessions. Uncommitted edits can be outside the review. |
+| What changed on this branch? | **Branches → select the branch** | Compare the checkout, commits and linked sessions. Uncommitted edits can be outside the review. |
 | How do I ask about current work? | **Project → Ask** | Check the provider and scope. Quick uses a digest. Deep can inspect additional sources. Inspect what will be shared first. |
 | Can I ask about a chart or redesign it? | **Saved widget → Expand widget → Chat** | In **Ask**, check the provider, outgoing rows and recent turns before sending. Check citations against the source. **Edit view → Preview → Compare saved → Show preview → Apply** saves the design. **Versions → Preview undo** uses current data. |
 | How do I keep a view? | **Home or project Overview → Ask for a widget** | Preview the scope and values. Save, expand, edit or refresh. Removed widgets can be restored. Delete permanently discards a widget. |
 | How do I follow Slack or email? | **Connected tools → Show for → Set up for Home** or **Project → Inbox** | Check Read through. For Slack via Codex, find a joined channel or paste its ID. Only Direct Slack needs a token. Preview read, check coverage and Save source. |
 | Can I read a message and prepare a reply? | **Inbox → select message → Draft reply** | Track keeps an open item in Tracking. Explain when only an excerpt is available. Summarize uses up to 20 visible excerpts. Auto drafts start off. Full text and the project brief require separate choices for manual drafts. Copy draft leaves sending to the user. |
 | Why did a read fail? | **Inbox → select source** | Check the provider, account, scope and last success. Retry read uses the same route. Never presume empty results or switch providers without asking. |
-| Where can I reuse it? | **Inbox → select source → Pin to Overview** | Pinning reuses saved results. In Ask, review the draft and destination before sending anything. |
+| Where can I reuse it? | **Inbox → Manage sources → Source details → Pin to Overview** | Pinning reuses saved results. In Ask, review the draft and destination before sending anything. |
 | How do I read an external source? | **Connected tools → Advanced connections and agent permissions → Tools hub** | Select the project, account and permitted read. Try Read now. Scheduled refresh requires separate permission. Review matched items in Inbox where applicable. |
+
+At startup Nethos looks for Jira, Linear, Outlook, Gmail and Slack in Claude and Codex tool catalogs. Use **Connected tools → Show for** to choose the project and **Check again** after a new sign-in. Discovery alone cannot verify access to the requested sprint, channel or mailbox. Keep saved sources and confirm the account before suggesting a new connection.
+
+## Helping someone design a widget
+
+Start with the decision the view should make easier. For “Which threads need me?” suggest a review checklist. For “When do commits cluster?” a weekday heatmap can reveal a pattern that a total hides. Follow the person's requested chart, language, density and colors. Keep their filters and interactions when making a small edit.
+
+Offer **Release blockers** for Plan ticket owners or **Agent workload** for waiting branches. Try sample data before previewing the user's scope. For a disconnected table, choose **Open CSV or JSON** and explain that updates require reimport. For style guidance, **Design references** accepts up to three screenshots plus short notes. Treat them as visual examples. Confirm the numbers against **Source data**.
+
+Use one clear focal point, readable labels and consistent units. Leave secondary evidence under expandable rows. Avoid repeating the widget title or controls, decorative badges, nested cards and placeholder actions. In **Preview**, check narrow widths, long names and missing values. A missing result is different from a measured zero.
 
 ## One decision across two agents
 
-**Fictional example.** Claude is maintaining an older client. Codex is changing the API. Both branches pass their own tests. The developer needs to know whether older clients can still sign in.
+**Fictional example.** Claude is testing an older client. Codex is changing the API. Both branches pass their own tests. The developer needs to know whether older clients can still sign in.
 
-1. In **Coordinate → Shared context → Set goal**, record “Old clients must still sign in.” In **Decisions**, use **Share with project…** to select a relevant answer. Review the wording and choose **Share decision**.
+1. In **Coordinate → Shared context → Set goal**, record “Old clients must still sign in.” In **History → Replies to questions**, expand a relevant answer and choose **Share with project…**. Review the wording and choose **Share decision**.
 2. Use **Ask a thread** to ask the API owner “Which test checks the old client?” Verify the thread and branch, then choose **Queue question**. This starts no turn. A connected agent can collect the request at its next named check-in.
 3. In **Shared context → Requests**, distinguish **Queued** from **Waiting for reply**. Open **Review reply**, verify the evidence and edit or dismiss the suggestion. If the brief changed, compare the versions or ask again. A check-in records delivery only.
-4. In **Health → Branch risks → Branch overlap**, inspect the files and choose **Review both branches**. Check the sampled paths, linked excerpts and gaps. **Include shared project context** is optional. This sends a snapshot to a fresh reviewer. It does not resume either thread.
-5. If the two behaviors compete, ask the owner to choose. In **Settings → Background checks**, select the project and both branches. Choose **Check readiness → Follow new commits → Watch for 1 hour** for local conflict updates. **Prepare one local branch** requires separate one-time permission for two finished commits that merge cleanly. The result is untested. **Intelligent integration → Auto-integrate** has separate permissions for review and tests. A local candidate needs tests for both behaviors and independent CI evidence before landing.
-6. In **Plan → Merge order**, put prerequisites first. Inspect **Evidence** at the first unresolved step. Approve and merge in GitLab. Update the local base and choose **Check now**. If waiting for base CI, verify the pipeline for the resulting commit before advancing.
+4. In **Health → Branch risks → Branch overlap**, choose **Review** beside a pair. To inspect a file first, expand the count and open a file. Check **Preview review inputs** for sampled paths, linked excerpts and gaps. A pairwise conflict count applies to those two commits. Inspect each feature against the target separately. **Include shared project context** is optional. Starting a review sends a snapshot of the displayed range to a fresh reviewer. Neither original thread resumes. Use **Back** to return.
+5. If the two behaviors compete, ask the owner to choose. In **Settings → Background checks**, select the project and both branches. Choose **Check readiness → Follow new commits → Start watching** for local conflict updates. **Prepare one local branch** requires separate one-time permission for two finished commits that merge cleanly. The result is untested. **Intelligent integration → Build and test locally** has separate permissions for review and tests. A local candidate needs tests for both behaviors and independent CI evidence before landing.
+6. In **Plan → Merge order**, put prerequisites first. Inspect **Evidence** at the first unresolved step. A draft needs separate confirmation in Preview draft request. Approve and merge on the host. Update the local base and choose **Check now**. If waiting for base CI, verify the pipeline for the resulting commit before advancing.
 
 A useful answer might be “Keep the old route for now. Git found no conflicts, but the legacy sign-in test failed on the combined tree. Open Plan → Merge order → Combined checks and compare the same request on base and combined.” Use this only as an example.
 
@@ -64,6 +83,6 @@ Product guidance alone needs no connection. **Connected tools → Advanced conne
 ## Useful boundaries
 
 - **Project → Ask → Context and notes** is for reviewing memory. **Coordinate → Shared context** holds the approved goal, description and up to three decisions. A workflow uses a selected copy. Retiring a decision affects future briefings and cannot recall earlier copies.
-- **Guide → Agent guide** previews this public reference. Choose **Copy agent guide** to put it on the clipboard. **Tell your agents to check in** is a separate project instruction block. **Copy for AGENTS.md** contains selected project material. Review private content before sharing any of it.
+- **Guide → Agent guide** previews this public reference. Choose **Copy agent guide** to put it on the clipboard. **Tell your agents to check in** is a separate project instruction block. Before editing repository guidance, review the relevant decision and remove private details.
 - The optional phone companion is read-only. The desktop works without it. Do not ask for pairing codes, credentials or raw transcripts.
 - With the command installed, `nethos guide` prints this guide offline. For authorized live work in a mapped checkout, `nethos status`, `nethos threads`, `nethos workflow`, `nethos overlaps` and `nethos ready` require the running app. When unavailable, explain the UI route and state what you cannot confirm.

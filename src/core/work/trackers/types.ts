@@ -19,7 +19,21 @@ import type { TrackerCreateOptions, TrackerCreateSelection, TrackerEstimateField
  * Add one by implementing Tracker and listing it in TRACKERS (./index.ts).
  */
 
+export interface JiraSprint {
+  id: string;
+  name: string;
+  state: 'active' | 'future' | 'closed' | 'unknown';
+  goal?: string;
+  startAt?: number;
+  endAt?: number;
+}
+
 export interface TrackerTicket extends Ticket {
+  /** Direct Jira updates must follow this immutable numeric ID as well as the display key. */
+  jiraIssueId?: string;
+  /** Display metadata for sprint memberships selected by Jira JQL. */
+  jiraSprints?: JiraSprint[];
+  jiraFlagged?: boolean;
   /** Immutable source identity. Matching display keys alone do not join different services. */
   canonicalId?: string;
   /** Parent identity (canonical when available), for a leaf-work counting policy. */
@@ -117,6 +131,8 @@ export interface TrackerContext {
   warn?(message: string): void;
   /** Source-level incompleteness, including a partial read that returned no features. */
   scopeIncomplete?(message: string): void;
+  /** Return board choices on explicit preview only. */
+  previewBoards?(boards: NonNullable<TrackerSetupOptions['boards']>): void;
   ticketTransport?: TrackerTicketTransport;
 }
 

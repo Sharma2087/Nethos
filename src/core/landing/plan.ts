@@ -9,6 +9,7 @@ import { forgeTargets, observeGitLab, type ForgeObservation } from './gitlab';
 import { localHeads, rehearse, withPreview, type Rehearsal } from './git';
 import { baseRevisions, migrationConcerns, migrationDiff, type MigrationDiff } from './migrations';
 import { pool } from '../util';
+import { inspectOrder, type Ordering } from './order';
 import { completed, nextForRequest } from './progress';
 import type { RequestLink } from './requests';
 
@@ -40,6 +41,7 @@ export interface LandingRow {
   rehearsal: Rehearsal;
   migrations: MigrationDiff;
   concerns: string[];
+  after?: string[];
   threads: {
     id: string;
     tool: string;
@@ -62,6 +64,7 @@ export interface Observation {
   promotion?: Rehearsal;
   rows: LandingRow[];
   forge?: ForgeObservation;
+  ordering?: Ordering;
   next: string;
   nextUntil?: number;
   focusBranch?: string;
@@ -251,8 +254,9 @@ export async function observeLanding(
         }
       }
       if (b?.dirty) concerns.push('Uncommitted work is outside this rehearsal.');
-      if (step.head && b?.head === step.head)
-        for (const dep of known.find((r) => r.branch === step.branch)?.after ?? []) {
+      const after = step.head && b?.head === step.head
+        ? known.find((r) => r.branch === step.branch)?.after ?? [] : [];
+      for (const dep of after) {
           const earlier = policy.order.indexOf(dep);
           if (earlier < 0 || earlier > index) concerns.push('Review the merge-order dependency on ' + dep + '.');
         }
@@ -280,10 +284,12 @@ export async function observeLanding(
         rehearsal: rehearsals[index],
         migrations: data[index],
         concerns,
+        after,
         threads,
       });
     }
-    return { rows, productionDrift: prod, pendingPromotion: pending, promotion };
+    const ordering = await inspectOrder(read, project.commonDir, baseHead, rows, forge);
+    return { rows, ordering, productionDrift: prod, pendingPromotion: pending, promotion };
   });
   const current = await localHeads(project);
   for (const name of [base, policy.production, ...policy.order])
@@ -321,6 +327,9 @@ export async function observeLanding(
       next = 'Resolve the conflict on ' + row.branch + ' in an integration checkout.';
     else if (row.rehearsal.state === 'unknown')
       next = 'Refresh the incomplete Git rehearsal for ' + row.branch + '.';
+    else if (local.ordering.issue) next = local.ordering.issue;
+    else if (local.ordering.proposal && local.ordering.proposal.order[local.rows.indexOf(row)] !== row.branch)
+      next = 'Review the suggested order. ' + local.ordering.proposal.reason;
     else if (row.concerns.length) next = row.branch + ' · ' + row.concerns[0];
     else if (row.threads.some((t) => t.phase === 'needs-you' || t.working)) {
       const waiting = row.threads.filter((t) => t.phase === 'needs-you');
@@ -330,11 +339,15 @@ export async function observeLanding(
         ? 'Open the waiting thread on ' + row.branch + ' and review its question.'
         : 'Confirm the active work on ' + row.branch + ' is finished before landing.';
     } else if (forge) next = nextForRequest(row, forge, gate);
-    else next = 'Check combined CI for ' + row.branch + ' before landing it.';
+    else next = 'Test ' + row.branch + ' with ' + base + ' in a separate checkout before merging.';
   }
   const facts: Record<string, string> = Object.create(null);
   if (!work || work.comparison?.branch !== base || work.comparison.head !== baseHead)
     facts['Dependency suggestions'] = 'Unavailable';
+  if (local.ordering.issue) facts['Order to review'] = local.ordering.issue;
+  if (local.ordering.proposal) facts['Suggested order'] = JSON.stringify(local.ordering.proposal);
+  if (local.ordering.conflicts.length) facts['Pair conflicts'] = JSON.stringify(local.ordering.conflicts);
+  if (local.ordering.unchecked) facts['Unchecked pairs'] = String(local.ordering.unchecked);
   facts['Goal'] = policy.goal;
   facts['Order'] = policy.order.join(' → ');
   facts['Integration base'] = base + ' ' + baseHead;

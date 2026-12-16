@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import { mkdtemp, rm } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
+import { rm } from 'node:fs/promises';
+import { mergeResult, openPreview } from '../landing/git';
 import { run, type RunResult } from '../util';
 import { mergeCommitCache } from '../commit-cache';
 
@@ -19,21 +18,14 @@ export interface Sandbox {
   done(): Promise<void>;
 }
 
-const IDENTITY = {
-  GIT_AUTHOR_NAME: 'Nethos',
-  GIT_AUTHOR_EMAIL: 'nethos@localhost',
-  GIT_COMMITTER_NAME: 'Nethos',
-  GIT_COMMITTER_EMAIL: 'nethos@localhost',
-  GIT_AUTHOR_DATE: '1700000000 +0000',
-  GIT_COMMITTER_DATE: '1700000000 +0000',
-};
-
-export async function sandbox(root: string, commonDir: string): Promise<Sandbox> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'nethos-merge-'));
-  const env = { ...process.env, ...IDENTITY, GIT_OBJECT_DIRECTORY: dir, GIT_ALTERNATE_OBJECT_DIRECTORIES: path.join(commonDir, 'objects') };
+// Use the same isolated Git configuration as the full review so a local
+// merge driver cannot change a cached verdict for another checkout.
+export async function sandbox(commonDir: string, base: string): Promise<Sandbox | undefined> {
+  const preview = await openPreview(commonDir, base).catch(() => undefined);
+  if (!preview) return;
   return {
-    git: (args, timeoutMs = 30_000) => run('git', ['-C', root, '--no-optional-locks', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args], { env, timeoutMs }),
-    done: () => rm(dir, { recursive: true, force: true }),
+    git: preview.read,
+    done: () => rm(preview.dir, { recursive: true, force: true }),
   };
 }
 
@@ -42,10 +34,9 @@ type Merge = { tree?: string; files: string[] };
 
 async function mergeTree(sb: Pick<Sandbox, 'git'>, a: string, b: string): Promise<Merge | null> {
   const res = await sb.git(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', a, b]);
-  if (res.code !== 0 && res.code !== 1) return null;
-  const [tree, ...files] = res.stdout.split('\0').filter(Boolean);
-  if (!tree || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree)) return null;
-  return res.code === 0 ? { tree, files: [] } : { files };
+  const merge = mergeResult(res);
+  if (!merge) return null;
+  return merge.paths.length ? { files: merge.paths } : { tree: merge.tree, files: [] };
 }
 
 /** Files that conflict when b is merged into a; [] when clean, undefined when git can't tell. */

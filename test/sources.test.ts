@@ -193,6 +193,144 @@ test('Cursor reader: chats, a subagent, and a stale approval flag', async () => 
   assert.deepEqual(cursor.report!(), { found: 6, parsed: 6, degraded: [] });
 });
 
+test('each reader can retain one chosen inactive conversation without widening the scan', async () => {
+  const { by, ctx } = await load();
+  for (const [tool,id] of [['claude',C(2)],['codex','x2'],['cursor','u2']]) {
+    const source = by(tool);
+    const future = { ...ctx, since: NOW + DAY };
+    const before = map(await source.collect(future));
+    assert.ok(!before.has(id), tool + ' thread falls outside the cutoff');
+    const after = map(await source.collect({...future, retained:new Set([id])}));
+    assert.deepEqual([...after.keys()].filter(k => !before.has(k)),[id],tool);
+    assert.equal(after.get(id)?.id,tool + ':' + id);
+    assert.ok(!map(await source.collect(future)).has(id),tool + ' forgets the exception when removed');
+  }
+});
+
+test('child logs get independent read-only identities even if they repeat their parent session ID', async t => {
+  const { by, ctx } = await load();
+  const childDir = path.join(CLAUDE, 'projects', '-work-alpha', C(1), 'subagents');
+  mkdirSync(childDir, {recursive:true});
+  t.after(() => rmSync(childDir, {recursive:true,force:true}));
+  const event = {sessionId:C(1), cwd:path.join(ROOT,'work','alpha'), type:'user', message:{role:'user', content:'Check the mobile importer.'}};
+  writeFileSync(path.join(childDir,'agent-a012345.jsonl'),JSON.stringify(event)+'\n');
+  const rows = await by('claude').collect(ctx);
+  const child = rows.find(s => s.parentId === 'claude:' + C(1) && s.kind === 'subagent');
+  assert.ok(child);
+  assert.notEqual(child.nativeId,C(1));
+  assert.ok(!child.live && !child.busy);
+  assert.equal(rows.filter(s => s.id === 'claude:' + C(1)).length,1);
+  assert.equal((await by('claude').messages!(child))[0].text, 'Check the mobile importer.');
+});
+
+test('Claude sidechain turns appear only in the matching dedicated child log', async t => {
+  const { by, ctx } = await load();
+  const source = by('claude');
+  const dir = path.join(CLAUDE, 'projects', 'dedicated-child');
+  const children = path.join(dir, C(8), 'subagents');
+  mkdirSync(children, { recursive: true });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const base = { sessionId: C(8), cwd: path.join(ROOT, 'work', 'alpha') };
+  const parent = { ...base, type: 'user', message: { content: 'Review the importer.' } };
+  const task = { ...base, isSidechain: true, type: 'user', message: { content: 'Check mobile support.' } };
+  const reply = { ...base, isSidechain: true, agentId: 'a012345', type: 'assistant', timestamp: new Date(NOW - 5000).toISOString(),
+    message: { content: [{ type: 'text', text: 'Mobile support is ready.' }] } };
+  const sibling = { ...reply, agentId: 'b012345', timestamp: new Date(NOW).toISOString(),
+    message: { content: [{ type: 'text', text: 'Another task.' }] } };
+  const records = [task, reply, sibling].map(r => JSON.stringify(r)).join('\n') + '\n';
+  writeFileSync(path.join(dir, C(8) + '.jsonl'), JSON.stringify(parent) + '\n' + records);
+  writeFileSync(path.join(children, 'agent-a012345.jsonl'), records);
+
+  const rows = map(await source.collect(ctx));
+  const main = rows.get(C(8))!;
+  const child = rows.get(C(8) + '-agent-a012345')!;
+  assert.equal(child.parentId, main.id);
+  assert.equal(child.kind, 'subagent');
+  assert.equal(child.updatedAt, NOW - 5000);
+  assert.ok(!child.live && !child.busy);
+  assert.equal(child.title, 'Check mobile support.');
+  assert.deepEqual((await source.messages!(child)).map(m => m.text), ['Check mobile support.', 'Mobile support is ready.']);
+  assert.equal((await source.turn!(child))?.reply, 'Mobile support is ready.');
+  assert.equal(main.lastPrompt, 'Review the importer.');
+  assert.deepEqual((await source.messages!(main)).map(m => m.text), ['Review the importer.']);
+  assert.equal((await source.turn!(main))?.reply, undefined);
+});
+
+test('Desktop spawn links resolve current CLI IDs within one organization, independent of title or branch', async t => {
+  const { by, ctx } = await load();
+  const source = by('claude');
+  const records = path.join(CLAUDE, 'desktop-sessions', 'family');
+  const logs = path.join(CLAUDE, 'projects', 'demo');
+  mkdirSync(logs);
+  t.after(() => { for (const dir of [logs, records]) rmSync(dir, {recursive:true, force:true}); });
+  const record = (org: string, key: string, n: number, parent?: string) => {
+    const dir = path.join(records, org);
+    mkdirSync(dir, {recursive:true});
+    const sessionId = 'local_' + key;
+    const cliSessionId = 'aaaaaaaa-aaaa-4aaa-8aaa-' + String(n).padStart(12, '0');
+    writeFileSync(path.join(dir, sessionId + '.json'), JSON.stringify({ sessionId, cliSessionId,
+      spawnedFrom: parent && {sessionId: 'local_' + parent, sideSession:true},
+      priorCliSessionIds: key === 'parent' ? ['aaaaaaaa-aaaa-4aaa-8aaa-000000000009'] : [] }));
+    const base = { sessionId:cliSessionId, cwd:logs, type:'user', entrypoint:'desktop', gitBranch:'change/' + n };
+    writeFileSync(path.join(logs, cliSessionId + '.jsonl'), [
+      {...base, message:{ content:'Same title' }},
+      {...base, isMeta:true, message:{ content:'A message from another session. <cross-session-message>Update</cross-session-message>' }},
+      {...base, type:'assistant', message:{content:[{type:'tool_use', name:'AskUserQuestion', id:'choice',
+        input:{ questions:[{question:'Which mode?', options:[{label:'Fast (Recommended)',description:'Skip the cache.'},{label:'Full'}]}] }}]}},
+    ].map(e => JSON.stringify(e)).join('\n')+'\n');
+    return 'claude:' + cliSessionId;
+  };
+  const parent = record('one','parent',1, 'root');
+  const root = record('one','root',2);
+  const lanes = ['a','b','c'].map((name,i) => record('one',name,i+3,'parent'));
+  const wrong = record('two','d',6,'parent');
+  const loop = record('one','x',7,'y');
+  record('one','y',8,'x');
+  const previous = record('one','old',9);
+  rmSync(path.join(records,'one','local_old.json'));
+  const rows = new Map((await source.collect(ctx)).map(s => [s.id, s]));
+  assert.equal(rows.get(parent)?.parentId,root);
+  for (const [i,id] of lanes.entries()) {
+    const s = rows.get(id)!;
+    assert.deepEqual([s.parentId,s.meta?.desktopSpawn,s.kind,s.reportedBranch],[parent,true,'main','change/'+(i+3)]);
+  }
+  assert.equal(rows.get(previous)?.meta?.previousFor,parent);
+  assert.equal(rows.get(wrong)?.parentId,undefined);
+  assert.equal(rows.get(loop)?.parentId,undefined);
+  assert.deepEqual(await source.messages!(rows.get(parent)!),[{who:'you',text:'Same title'}]);
+  assert.deepEqual((await source.turn!(rows.get(parent)!))?.pending?.question, {
+    text:'Which mode?',options:['Fast (Recommended)','Full'], descriptions:['Skip the cache.',''] });
+  rmSync(path.join(records,'one','local_parent.json'));
+  assert.equal((await source.collect(ctx)).find(s => s.id === lanes[0])?.parentId,undefined);
+});
+
+test('Codex parent edges work when no parent is attached to the review row', async t => {
+  const {by,ctx} = await load();
+  const query = (sql: string) => execFileSync('sqlite3',[path.join(CODEX,'state_5.sqlite'),sql]);
+  query("create table thread_spawn_edges (parent_thread_id text, child_thread_id text primary key); insert into thread_spawn_edges values ('x2','x5'); update threads set attached_thread_parent_id=null where id='x5';");
+  t.after(() => { query("drop table thread_spawn_edges; update threads set attached_thread_parent_id='x1' where id='x5';"); });
+  const s = map(await by('codex').collect(ctx));
+  assert.equal(s.get('x5')?.parentId,'codex:x2');
+  assert.equal(s.get('x5')?.kind,'review');
+});
+
+test('Codex reads a large unindexed spawn table once, ignoring ambiguous parents', async t=>{
+  const {by,ctx}=await load();
+  const query=(sql:string)=>execFileSync('sqlite3',[path.join(CODEX,'state_5.sqlite'),sql]);
+  query(`create table thread_spawn_edges(parent_thread_id text,child_thread_id text);
+    with recursive ids(n) as (values(1) union all select n+1 from ids where n<10000)
+    insert into threads(id,rollout_path,created_at,updated_at,source,cwd,title,archived,thread_source)
+    select 'bulk-'||n,rollout_path,created_at,updated_at,source,cwd,title,archived,thread_source from ids,threads where id='x5';
+    insert into thread_spawn_edges select 'x1',id from threads where id like 'bulk-%';
+    insert into thread_spawn_edges values ('x2','bulk-1'),('x2','x5');`);
+  t.after(()=>{query("drop table thread_spawn_edges; delete from threads where id like 'bulk-%';");});
+  const s=map(await by('codex').collect(ctx));
+  assert.equal(s.size,10006);
+  assert.equal(s.get('bulk-1')?.parentId,undefined);
+  assert.equal(s.get('bulk-10000')?.parentId,'codex:x1');
+  assert.equal(s.get('x5')?.parentId,'codex:x1');
+});
+
 test('readers say which part they could not read', async () => {
   const { by, ctx } = await load();
   rmSync(path.join(CLAUDE, 'sessions'), { recursive: true });

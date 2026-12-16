@@ -8,13 +8,16 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { Activity, Branch, FolderInfo, Project, ProjectSummary, Session, Snapshot, SourceHealth, Worktree } from './types';
 import { landedOnBase } from './landed';
+import { changePriority, heldFor, priorityFor, reconcilePriority, type PriorityChange } from './merge-priority';
 import { SOURCES, sourceById, type ProjectHint } from './sources';
-import { loadSettings, saveSettings, type ProjectDef, type Settings } from './settings';
+import { ProjectThreadLinks, projectKey } from './project-links';
+import { DATA_DIR, loadSettings, saveSettings, type ProjectDef, type Settings } from './settings';
 import {
   aheadBehind,
   clearLocateCache,
   commitsBetween,
   comparisonBase,
+  comparisonInputs,
   detectBaseBranch,
   diffStat,
   listBranches,
@@ -30,9 +33,9 @@ import { runRules } from './drift';
 import { DAY, HOME, HOUR, MINUTE, git, isDir, pool } from './util';
 import { projectSlug, recordLedger } from './memory';
 import { applyLifecycle, isOpen } from './lifecycle';
-import { setBranchesClosed, setSessionsClosed } from './tracking';
+import { changeMissingTracking, changeTracking, readTracking, retainedIds, setBranchesClosed, setSessionsClosed } from './tracking';
 import { buildWork, readPlan, writePlan, type PlanFile, type WorkView } from './work';
-import { createTrackerTicket, forgetTrackers, previewTracker, readTrackerAccess, readTrackerTicket, saveTrackerSecret, testTracker, trackerById, trackerConfig, trackerCreateOptions, trackerSetupOptions, updateTrackerConfig, type TrackerConfig, type TrackerRefresh } from './work/trackers';
+import { createTrackerTicket, forgetTrackers, previewTracker, readTrackerAccess, readTrackerTicket, saveTrackerSecret, testTracker, trackedJiraDetail, trackerById, trackerCacheExpiry, trackerConfig, trackerCreateOptions, trackerSetupOptions, updateTrackerConfig, type TrackerConfig, type TrackerRefresh } from './work/trackers';
 import { cleanTicketCreateInput, TrackerCreateNotSentError, type TrackerCreateSelection, type TrackerTicketCreateInput } from './work/trackers/action-types';
 import { issueActivity, recordIssueCreation, verifyIssueActivity } from './work/issue-journal';
 import { checkTicketMcp, hasSavedTicketMcp, openSavedTicketMcp, type TicketMcpConfig } from './work/vendor-mcp';
@@ -81,21 +84,22 @@ interface RepoData {
   remotes: { name: string; url: string }[];
   base: string;
   baseOverride?: string;
+  sessionBase?: string;
   defaultBase: string;
 }
 
-async function loadRepo(root: string, baseOverride?: string, requireRead = false): Promise<RepoData> {
+async function loadRepo(root: string, baseOverride?: string, sessionBase?: string, requireRead = false): Promise<RepoData> {
   const [worktrees, branches, remotes] = await Promise.all([listWorktrees(root), listBranches(root, requireRead), listRemotes(root)]);
   if (requireRead && !worktrees.length) throw new Error('Could not read the project’s local Git checkouts. Check the repository folder and try again.');
   const main = worktrees.find((w) => w.isMain);
   const defaultBase = await detectBaseBranch(root, main?.branch, branches);
-  const base = baseOverride && branches.some(b => b.name === baseOverride) ? baseOverride : defaultBase;
-  return { worktrees, branches, remotes, base, defaultBase, baseOverride: baseOverride || undefined };
+  const base = [sessionBase, baseOverride].find(name => name && branches.some(b => b.name === name)) ?? defaultBase;
+  return { worktrees, branches, remotes, base, defaultBase, baseOverride: baseOverride || undefined, sessionBase };
 }
 
 function repoInputs(repo: RepoData): string {
   const checkouts = repo.worktrees.map(w => [w.path, w.head, w.branch, w.exists]);
-  return JSON.stringify([repo.base, repo.baseOverride, repo.branches, repo.remotes, checkouts]);
+  return JSON.stringify([repo.base, repo.baseOverride, repo.sessionBase, repo.branches, repo.remotes, checkouts]);
 }
 
 const normRemote = (u: string) => u.replace(/\.git$/, '').replace(/^git@([^:]+):/, 'https://$1/').toLowerCase();
@@ -243,7 +247,7 @@ export class Engine extends EventEmitter {
   private repoReads = new Map<string, Promise<void>>();
   private projectTimes = new WeakMap<Project, number>();
   private lastRepoChange = 0;
-  private workCache = new Map<string, { key: string; view: Promise<WorkView>; generatedAt: number; force: TrackerRefresh; pending: boolean }>();
+  private workCache = new Map<string, { key: string; view: Promise<WorkView>; generatedAt: number; force: TrackerRefresh; pending: boolean; expiresAt: number }>();
   /** What the record worked out per project: collisions, and evidence for the branches the lifecycle calls ready. */
   private overlapsBy = new Map<string, { base: string; overlaps: RecordOverlap[] }>();
   private evidenceBy = new Map<string, { base: string; evidence: Map<string, { head?: string; verdict: NonNullable<Branch['evidence']>['verdict']; summary: string }> }>();
@@ -262,7 +266,19 @@ export class Engine extends EventEmitter {
     if (s > 0) this.timer = setInterval(() => this.refresh().catch(() => {}), Math.max(STATUS_LIMITS.minimumScanMs, s * 1000));
   }
 
+  private readonly sessionBases = new Map<string, string>();
+
+  sessionBase(id: string) { return this.sessionBases.get(id); }
+
+  setSessionBase(id: string, branch: string | null) {
+    if (branch) this.sessionBases.set(id, branch);
+    else this.sessionBases.delete(id);
+  }
+
   updateSettings(next: Settings): void {
+    for (const id of this.sessionBases.keys()) {
+      if (this.settings.projects[id]?.baseBranch !== next.projects[id]?.baseBranch) this.sessionBases.delete(id);
+    }
     this.settings = next;
     saveSettings(next);
     this.schedule();
@@ -311,6 +327,12 @@ export class Engine extends EventEmitter {
     clearLocateCache();
 
     // 1. Sessions from every enabled tool.
+    const tracking = readTracking();
+    const owners = new Set(settings.myProjects.map(d => 'mapping:' + d.id));
+    for (const id of [...Object.keys(settings.projects), ...settings.pinnedRepos]) owners.add('repository:' + id);
+    for (const project of this.snapshot?.projects ?? []) if (!project.def) owners.add(projectKey(project));
+    const linked = new ProjectThreadLinks(path.join(DATA_DIR, 'thread-links')).retained(owners);
+    for (const pref of Object.values(tracking.preferences ?? {})) if (pref.mode === 'stopped') linked.delete(pref.id);
     const health: SourceHealth[] = [];
     const sessions: Session[] = [];
     const hints: ProjectHint[] = [];
@@ -328,7 +350,9 @@ export class Engine extends EventEmitter {
             health.push({ tool: src.id, label: src.label, ok: false, sessions: 0, detail: det.detail, durationMs: Date.now() - t });
             return;
           }
-          const [found, h] = await Promise.all([src.collect({ since, settings }), src.projectHints?.() ?? []]);
+          const retained = retainedIds(tracking, src.id);
+          for (const id of linked) if (id.startsWith(src.id + ':')) retained.add(id.slice(src.id.length + 1));
+          const [found, h] = await Promise.all([src.collect({ since, settings, retained }), src.projectHints?.() ?? []]);
           sessions.push(...found);
           hints.push(...h);
           // The canary: entries were there and none could be read, or far fewer than on the last scan.
@@ -397,7 +421,7 @@ export class Engine extends EventEmitter {
       const override = settings.projects[commonDir] ?? {};
       if (override.hidden) return;
       const root = repoRoot(commonDir);
-      const repo = await loadRepo(root, override.baseBranch);
+      const repo = await loadRepo(root, override.baseBranch, this.sessionBase(commonDir));
       projects.push(await this.buildProject(commonDir, root, repo, projSessions, sessionMap, override.name || hintByRoot.get(root) || path.basename(root), now));
     });
     projects.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
@@ -486,6 +510,8 @@ export class Engine extends EventEmitter {
         upstream: ref?.upstream,
         ahead: n === repo.base ? 0 : ab?.ahead,
         behind: n === repo.base ? 0 : ab?.behind,
+        matchingPatches: ab?.matchingPatches,
+        sameTree: ab?.ahead && ref?.tree && ref.tree === refByName.get(repo.base)?.tree ? true : undefined,
         isBase: n === repo.base,
         worktrees: repo.worktrees.filter((w) => (w.branch ?? detachedName(w.head)) === n).map((w) => w.path),
         sessionIds: ss.map((s) => s.id),
@@ -504,7 +530,11 @@ export class Engine extends EventEmitter {
 
     // What landed on base in the window, and which branches never had a commit of their own.
     const { landed, noCommits } = await landedOnBase(root, commonDir, repo.base, baseSha, branches, since).catch(() => ({ landed: [], noCommits: new Set<string>() }));
-    for (const b of branches) if (noCommits.has(b.name)) b.noCommits = true;
+    const byBranch = new Map(landed.map(l => [l.branch,l]));
+    for (const b of branches) {
+      if (noCommits.has(b.name)) b.noCommits = true;
+      if (b.ahead === 0 && !b.isBase) b.inclusion = byBranch.get(b.name)?.inclusion;
+    }
 
     const project: Project = {
       id: commonDir,
@@ -514,6 +544,7 @@ export class Engine extends EventEmitter {
       commonDir,
       baseBranch: repo.base,
       baseBranchOverride: repo.baseOverride,
+      sessionBaseBranch: repo.sessionBase,
       defaultBaseBranch: repo.defaultBase,
       baseBranchChoices: repo.branches.map((b) => b.name),
       remotes: repo.remotes,
@@ -524,6 +555,7 @@ export class Engine extends EventEmitter {
       lastActivityAt: Math.max(0, ...projSessions.map((s) => s.updatedAt)),
       landed,
     };
+    await reconcilePriority(project).catch(() => { /* An inconclusive Git check cannot release a hold. */ });
     this.judge(project, sessionMap, now);
     this.repoInputsByProject.set(project, repoInputs(repo));
     return project;
@@ -541,7 +573,7 @@ export class Engine extends EventEmitter {
     if (primary) {
       const [commonDir, own] = primary;
       const root = repoRoot(commonDir);
-      const repo = await loadRepo(root, this.settings.projects[commonDir]?.baseBranch);
+      const repo = await loadRepo(root, this.settings.projects[commonDir]?.baseBranch, this.sessionBase(commonDir));
       project = await this.buildProject(commonDir, root, repo, own, sessionMap, def.name, now);
     } else {
       const id = `def:${def.id}`;
@@ -555,18 +587,24 @@ export class Engine extends EventEmitter {
       if (!ids.has(s.id)) project.sessionIds.push(s.id), (s.branch ??= s.reportedBranch);
     }
     project.lastActivityAt = Math.max(project.lastActivityAt, ...claimed.sessions.map((s) => s.updatedAt));
-    return Object.assign(project, { def: def.id, folders: def.folders });
+    Object.assign(project, { def: def.id, folders: def.folders });
+    // The mapping, including sessions outside the primary repo, is now complete.
+    this.judge(project, sessionMap, now);
+    return project;
   }
 
   /** Lifecycle states, then drift rules; closed branches raise no signals. */
   private judge(project: Project, sessionMap: Map<string, Session>, now: number): void {
     applyLifecycle(project, sessionMap, this.settings, now);
-    const base = comparisonBase(project);
+    project.mergePriority = priorityFor(project);
+    const base = comparisonInputs(project);
     const cached = this.evidenceBy.get(project.id);
     const evidence = cached?.base === base ? cached.evidence : undefined;
     for (const b of project.branches) {
       const e = b.state === 'ready' ? evidence?.get(b.name) : undefined;
       b.evidence = e && e.head === b.head ? { verdict: e.verdict, summary: e.summary } : undefined;
+      const hold = heldFor(project, b.name);
+      if (hold && b.state === 'ready') b.evidence = { verdict:'not-ready', summary:hold };
     }
     const closed = new Set(project.branches.filter((b) => b.state === 'closed').map((b) => b.name));
     const cachedOverlaps = this.overlapsBy.get(project.id);
@@ -582,7 +620,7 @@ export class Engine extends EventEmitter {
     const snap = this.snapshot;
     const project = snap?.projects.find((p) => p.id === projectId);
     if (!snap || !project) return;
-    const base = comparisonBase(project);
+    const base = comparisonInputs(project);
     if (r.overlaps) this.overlapsBy.set(projectId, { base, overlaps: r.overlaps });
     if (r.evidence) this.evidenceBy.set(projectId, { base, evidence: r.evidence });
     const shown = () => JSON.stringify([project.signals.map((s) => [s.id, s.severity, s.title, s.overlap]), project.branches.map((b) => b.evidence)]);
@@ -593,12 +631,47 @@ export class Engine extends EventEmitter {
     this.emit('record', projectId);
   }
 
+  async setMergePriority(change: PriorityChange) {
+    const snap = await (this.inflight ?? this.current());
+    await changePriority(snap, change, () => this.snapshot);
+    const project = this.projectOf(snap, change.project);
+    this.judge(project, new Map(snap.sessions.map(s => [s.id, s])), Date.now());
+    const at = Math.max(Date.now(), (this.projectTimes.get(project) ?? snap.generatedAt) + 1);
+    this.projectTimes.set(project, at);
+    this.lastRepoChange = Math.max(this.lastRepoChange, at);
+    this.version++;
+    this.emit('project-git', project.id);
+    return project.mergePriority;
+  }
+
+  async trackThread(change: import('./types').ThreadTrackingChange): Promise<void> {
+    const snap = await (this.inflight ?? this.current());
+    const project = this.projectOf(snap, change.project);
+    if (change.action === 'recover' || change.action === 'forget') {
+      changeMissingTracking(project, change);
+      if (change.action === 'recover') {
+        await this.rescan();
+        return;
+      }
+    } else {
+      const matches = snap.sessions.filter(s => s.id === change.id);
+      if (matches.length !== 1) throw new Error('The original thread is unavailable or ambiguous.');
+      changeTracking(project, matches[0], change);
+    }
+    this.judge(project, new Map(snap.sessions.map(s => [s.id,s])), Date.now());
+    this.version++;
+    this.emit('updated', snap);
+  }
+
   /** Close or reopen sessions and branches, then re-judge without a rescan. */
   async track(projectId: string, change: { sessions?: string[]; branches?: string[]; closed: boolean }): Promise<void> {
     const snap = await this.current();
     const project = snap.projects.find((p) => p.id === projectId);
     if (!project) throw new Error('Unknown project');
-    if (change.sessions?.length) setSessionsClosed(change.sessions, change.closed);
+    if (change.sessions?.length) {
+      if (change.sessions.some(id => !project.sessionIds.includes(id))) throw new Error('Choose threads in this project.');
+      setSessionsClosed(change.sessions, change.closed);
+    }
     if (change.branches?.length) {
       const refs = change.branches.map((n) => project.branches.find((b) => b.name === n)).filter((b): b is Branch => !!b);
       setBranchesClosed(projectId, refs, change.closed);
@@ -630,9 +703,10 @@ export class Engine extends EventEmitter {
       if (!project.commonDir) return;
       if (!existsSync(project.commonDir)) throw new Error('Could not read the project’s local Git repository. Check the folder and try again.');
       const override = this.settings.projects[projectId]?.baseBranch;
-      const repo = await loadRepo(project.root, override, true);
+      const temporary = this.sessionBase(projectId);
+      const repo = await loadRepo(project.root, override, temporary, true);
       // A global scan or a change of base has a newer view of project membership and settings.
-      const superseded = () => !!this.inflight || this.snapshot?.projects.find(p => p.id === projectId) !== project || this.settings.projects[projectId]?.baseBranch !== override;
+      const superseded = () => !!this.inflight || this.snapshot?.projects.find(p => p.id === projectId) !== project || this.settings.projects[projectId]?.baseBranch !== override || this.sessionBase(projectId) !== temporary;
       if (superseded()) continue;
       if (this.repoInputsByProject.get(project) === repoInputs(repo)) return;
 
@@ -645,6 +719,7 @@ export class Engine extends EventEmitter {
       if (superseded()) continue;
       // A mapped project can also own threads in unrelated folders. Keep its full membership.
       Object.assign(fresh, { group: project.group, def: project.def, folders: project.folders, sessionIds: project.sessionIds, lastActivityAt: project.lastActivityAt });
+      this.judge(fresh, sessions, Date.now());
       const latest = this.snapshot!;
       this.snapshot = {
         ...latest,
@@ -692,15 +767,22 @@ export class Engine extends EventEmitter {
     }
     const key = `${this.projectTimes.get(project) ?? snap.generatedAt}:${this.version}:${Math.floor(Date.now() / (5 * MINUTE))}`;
     const hit = this.workCache.get(projectId);
-    if (hit?.key === key && (!force || (hit.pending && (hit.force === true || hit.force === force)))) return hit.view;
+    if (hit?.key === key && ((!force && Date.now() < hit.expiresAt) || (hit.pending && (hit.force === true || hit.force === force)))) return hit.view;
     const generatedAt = Math.max(Date.now(), (hit?.generatedAt ?? 0) + 1);
     const assemble = () => buildWork(project, new Map(snap.sessions.map((s) => [s.id, s])), this.settings, undefined, force).then((work) => ({ ...work, generatedAt }));
     // A force behind a poll still makes a new read. Serialize project views so a later refresh of a
     // different source already incorporates the earlier refresh when it recomputes the forecast.
     const view = hit?.pending ? hit.view.catch(() => undefined).then(assemble) : assemble();
-    const entry = { key, view, generatedAt, force, pending: true };
+    const entry = { key, view, generatedAt, force, pending: true, expiresAt: Infinity };
     this.workCache.set(projectId, entry);
-    void view.then(() => { entry.pending = false; }, () => {
+    void view.then(work => {
+      entry.pending = false;
+      // The work clock can roll over just before Jira's five-minute cache
+      // expires. Don't pin the outgoing sprint for another full clock window.
+      if (work.trackers.some(t => t.enabled && t.id === 'jira' && t.config.periods === 'current')) {
+        entry.expiresAt = trackerCacheExpiry(projectId, 'jira');
+      }
+    }, () => {
       if (this.workCache.get(projectId) === entry) this.workCache.delete(projectId);
     });
     return view;
@@ -746,7 +828,8 @@ export class Engine extends EventEmitter {
     const plan = readPlan(project);
     const config = updateTrackerConfig(trackerId, plan.trackers, { ...patch, enabled: true });
     const priorJira = plan.trackers?.jira;
-    if (trackerId === 'jira' && (String(config.site ?? '') !== String(priorJira?.site ?? '') || String(config.email ?? '') !== String(priorJira?.email ?? '') || String(config.scopedToken ?? false) !== String(priorJira?.scopedToken ?? false)) && !token?.trim()) throw new Error('Enter the token for this Jira site, account and token type before applying.');
+    if (trackerId === 'jira' && config.jiraSource === 'codex' && token !== undefined) throw new Error('Codex manages this Jira connection.');
+    if (trackerId === 'jira' && config.jiraSource !== 'codex' && (priorJira?.jiraSource === 'codex' || String(config.site ?? '') !== String(priorJira?.site ?? '') || String(config.email ?? '') !== String(priorJira?.email ?? '') || String(config.scopedToken ?? false) !== String(priorJira?.scopedToken ?? false)) && !token?.trim()) throw new Error('Enter the token for this Jira site, account and token type before applying.');
     const trackers = { ...plan.trackers, [trackerId]: config };
     if (token?.trim() && !(await saveTrackerSecret(trackerId, trackers, token, project.id))) throw new Error('Couldn’t save to the Keychain.');
     // The plan can change while Keychain is open. Preserve unrelated changes.
@@ -766,6 +849,14 @@ export class Engine extends EventEmitter {
       hasSavedTicketMcp(this.trackerMcpConfig(projectId, trackerId, saved)).catch(() => false),
     ]);
     return { ...choices, mcpSaved };
+  }
+
+  async jiraIssueDetail(projectId: string, key: string, url: string) {
+    const { base, saved } = await this.trackerContext(projectId);
+    const detail = await trackedJiraDetail(base, saved, key, url);
+    if (JSON.stringify(readPlan(base.project).trackers?.jira) !== JSON.stringify(saved?.jira))
+      throw new Error('The Jira source changed. Refresh the sprint.');
+    return detail;
   }
 
   async trackerIssueActivity(projectId: string) {
@@ -819,6 +910,12 @@ export class Engine extends EventEmitter {
       this.workCache.delete(projectId);
     }
     return result;
+  }
+
+  jiraChanged(projectId: string) {
+    forgetTrackers(projectId,'jira');
+    this.workCache.delete(projectId);
+    this.version++;
   }
 
   async verifyTrackedIssue(projectId: string, requestId: string) {
@@ -879,11 +976,16 @@ export class Engine extends EventEmitter {
   }
 
   /** Checkouts that can go and ones holding work nobody is on; a list to act on, nothing is removed. */
-  async cleanup(projectId: string, force = false): Promise<CleanupView> {
+  async cleanup(projectId: string, force = false, branch?: string): Promise<CleanupView> {
     const snap = await this.current();
     const project = snap.projects.find((p) => p.id === projectId);
     if (!project) throw new Error('Unknown project');
     if (!project.commonDir) throw new Error('This project has no git repository to clean up');
+    // A single-branch review must never reuse a project-wide result or scan unrelated checkouts.
+    if (branch) {
+      const worktrees = project.worktrees.filter(w => w.branch === branch && w.exists && !w.isMain);
+      return cleanup({...project, worktrees}, snap.sessions);
+    }
     // A full check runs git in every checkout, so a look back within two minutes reuses it.
     const hit = this.cleanupCache.get(projectId);
     const base = comparisonBase(project);
@@ -900,7 +1002,7 @@ export class Engine extends EventEmitter {
     const byId = new Map(snap.sessions.map((s) => [s.id, s]));
     const now = Date.now();
     return snap.projects.map((p) => {
-      const ss = p.sessionIds.map((id) => byId.get(id)!).filter((s) => s.kind === 'main');
+      const ss = p.sessionIds.map((id) => byId.get(id)!).filter((s) => s.kind === 'main' && !s.closed);
       const byTool: Record<string, number> = {};
       for (const s of ss) if (s.activity === 'live' || s.activity === 'active') byTool[s.tool] = (byTool[s.tool] ?? 0) + 1;
       return {
@@ -911,10 +1013,10 @@ export class Engine extends EventEmitter {
         lastActivityAt: p.lastActivityAt,
         group: p.group,
         def: p.def,
-        workingSeenAt: ss.flatMap(s => !s.closed && workingAt(s.status, now) ? [s.status!.seenAt] : []),
+        workingSeenAt: ss.flatMap(s => workingAt(s.status, now) ? [s.status!.seenAt] : []),
         counts: {
-          ...projectCounts(ss.filter(s => !s.closed).map(s => s.status), now),
-          open: ss.filter(s => !s.closed && s.live).length,
+          ...projectCounts(ss.map(s => s.status), now),
+          open: ss.filter(s => s.live).length,
           live: ss.filter((s) => s.activity === 'live').length,
           active: ss.filter((s) => s.activity === 'live' || s.activity === 'active').length,
           branches: p.branches.filter(isOpen).length,

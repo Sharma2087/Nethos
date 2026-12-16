@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { BrandMark } from '../BrandMark';
 import { useEffect, useId, useRef, useState } from 'react';
 import { SavedReads } from './InboxSummary';
 import { api, type WidgetResult, type WidgetSpec } from '../api';
@@ -194,7 +195,7 @@ export function ConnectorWidgetSetup({ place, ask, prior, share, back, reviewed 
     {share && <p className="help">Set this connection’s project and tool filters. Shared field names are suggested when they match your sample. Review the open and finished values before saving.</p>}
     <fieldset disabled={!!busy}>
       <div className="wm-source-pick">
-        <label>Connection
+        <label><span className="field-identity"><BrandMark name={host} size={15}/>Connection</span>
           <select autoFocus className="field" value={host} onChange={e => {
             setHost(e.target.value as WidgetHost); setInventory(undefined); selectTool(); setManual(false); setRaw(''); setFileName(''); setToolName(''); setSourceName('');
           }}>

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, type FeatureView, type IssueActivity, type TrackerCreateOptions, type TrackerTicketCreateInput, type WorkView } from '../api';
 import { Spinner } from '../bits';
 import { Icon } from '../icons';
@@ -117,7 +117,7 @@ export function CreateTrackerTicket({ projectId, projectName, work, feature, clo
       if (alive.current) setResult(receipt);
       created(receipt);
     } catch (e) {
-      if (alive.current) setError(`The create result is unavailable. Open Ticket activity or check ${labels[provider]} before trying again. ${(e as Error).message}`);
+      if (alive.current) setError(`The create result is unavailable. Open ${belongsToFeature ? 'Activity' : 'the project’s Ticket activity'} or check ${labels[provider]} before trying again. ${(e as Error).message}`);
     } finally {
       if (alive.current) setAttempt(rejected ? 'idle' : 'finished');
       if (rejected) locked.current = false;
@@ -189,16 +189,18 @@ export function CreateTrackerTicket({ projectId, projectName, work, feature, clo
   </dialog>;
 }
 
-export function TrackerTickets({ projectId, projectName, work, feature, refresh }: {
+export function TrackerTickets({ projectId, projectName, work, feature, activity, refresh }: {
   projectId: string;
   projectName: string;
   work: WorkView;
   feature?: FeatureView;
+  activity?: { summary: ReactNode; history: ReactNode };
   refresh: () => void;
 }) {
   const canCreate = providers(work).length > 0 && !work.trackers.some(t => t.id === feature?.tracker && t.config.ticketAccess === 'read');
   const [modal, setModal] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const [rows, setRows] = useState<IssueActivity[]>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState<string>();
@@ -207,6 +209,7 @@ export function TrackerTickets({ projectId, projectName, work, feature, refresh 
   useEffect(() => {
     if (!expanded) return;
     let current = true;
+    setError(undefined);
     api.trackerActivity(projectId).then((items) => {
       if (!current) return;
       setRows((previous) => {
@@ -236,16 +239,23 @@ export function TrackerTickets({ projectId, projectName, work, feature, refresh 
     }
   };
   const shown = rows?.filter((row) => !feature || row.featureId === feature.id);
-  return <section className="tw-tickets" aria-label="Tracker ticket activity">
+  const limit = activity && !showAll ? 3 : undefined;
+  return <section className={activity ? 'tw-tickets feature-activity' : 'tw-tickets'} aria-label={activity ? 'Feature activity' : 'Tracker ticket activity'}>
     <div className="tw-actions">
+      {activity && <button type="button" className="feature-disclosure" aria-expanded={expanded} onClick={() => { setExpanded(!expanded); setShowAll(false); }}>
+        <Icon name={expanded ? 'chevronDown' : 'chevronRight'} size={14} />
+        Activity
+        <span>{activity.summary}</span>
+      </button>}
       {canCreate && <button className="btn small tonal create-ticket" onClick={() => setModal(true)}><Icon name="plus" size={14} />Create ticket</button>}
-      <button className="btn small ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>Ticket activity</button>
+      {!activity && <button className="btn small ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><Icon name={expanded ? "chevronDown" : "chevronRight"} size={14} />Ticket activity</button>}
     </div>
     {expanded && <div className="tw-history">
       {error && <div className="tw-callout" role="alert">{error}</div>}
-      {!rows && !error && <p className="muted"><Spinner /> Loading ticket activity</p>}
-      {shown?.length === 0 && <p className="muted">Tickets created here will appear with their tracker link and verification status.</p>}
-      {shown?.map((row) => <div className="tw-history-row" key={row.requestId}>
+      {!rows && !error && <p className="muted"><Spinner /> Loading ticket submissions</p>}
+      {!activity && shown?.length === 0 && <p className="muted">Tickets created here will appear with their tracker link and verification status.</p>}
+      {activity && !!shown?.length && <strong>Ticket submissions</strong>}
+      {shown?.slice(0, limit).map((row) => <div className="tw-history-row" key={row.requestId}>
         <div>
           <strong>{row.issue ? <a href={row.issue.url} target="_blank" rel="noreferrer">{row.issue.key} ↗</a> : row.title}</strong>{row.issue && <span> · {row.issue.title}</span>}
           <p className="muted">{labels[row.provider]}{row.transport === 'mcp' && ' via MCP'} · {labelFor(row)}{row.issue?.status && ` · ${row.issue.status}`}</p>
@@ -255,11 +265,13 @@ export function TrackerTickets({ projectId, projectName, work, feature, refresh 
         </div>
         {row.issue && <button className="btn small ghost" disabled={!!busy} onClick={() => verify(row.requestId)}>{busy === row.requestId ? 'Checking…' : 'Verify'}</button>}
       </div>)}
+      {limit && shown && shown.length > limit && <button className="btn small ghost" onClick={() => setShowAll(true)}>Show all {shown.length} submissions</button>}
+      {activity?.history}
     </div>}
     {canCreate && modal && <CreateTrackerTicket projectId={projectId} projectName={projectName} work={work} feature={feature} close={() => setModal(false)} created={(item) => {
       if (!active.current) return;
       remember(item);
-      setExpanded(true);
+      if (!feature || item.featureId === feature.id) setExpanded(true);
       if (item.issue) refresh();
     }} />}
   </section>;

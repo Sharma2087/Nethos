@@ -8,6 +8,8 @@ npm run check
 npm run demo
 ```
 
+After building, run `npm run check:walkthrough` on macOS to exercise onboarding, the Harbor sample, keyboard navigation, dark and light layouts, and all tutorial pages in a disposable Electron profile.
+
 The demo uses temporary storage and disables local agent sources. Stay in the fictional walkthrough. It is a local test profile, not an OS sandbox. Quit to discard it. The desktop can run without the optional phone monitor or any connected account.
 
 ## Before your first public commit

@@ -25,8 +25,17 @@ test('widget maker previews, refines saved widgets and disables saving an error'
   }
   const initial = render();
   assert.match(initial, /Create preview/);
-  assert.match(initial, /<details[^>]*><summary>Browse templates/);
-  assert.match(initial, /disabled="">Add to Overview/);
+  assert.match(initial, /<details class="wm-options"><summary>Browse templates<\/summary><div class="wm-suggestions"/);
+  assert.doesNotMatch(initial, /Add to Overview|Removed widgets \(0\)|Manage widget/);
+  assert.match(initial, /Use a connected tool/);
+  assert.match(initial, /Import widget/);
+
+  const preview = renderToStaticMarkup(createElement(WidgetMaker, { ...props, start: {
+    job: {id:'new',revision:1,state:'ready',ask:spec.ask,at:1,background:false,seen:true,
+      answer:{how:'words',result:{spec,at:2,data:{kind:'table',columns:[],rows:[]}}}},
+  } }));
+  assert.match(preview, />Add to Overview</);
+  assert.doesNotMatch(preview, /Manage widget|Browse templates/);
 
   const review = render({ spec, at: 2, data: { kind: 'table', columns: [], rows: [] }, note: 'Scoped to Harbor' });
   assert.match(review, /aria-label="Widget preview"/);
@@ -34,6 +43,9 @@ test('widget maker previews, refines saved widgets and disables saving an error'
   assert.match(review, /Refine this widget/);
   assert.match(review, />Apply change</);
   assert.match(review, /<details[^>]*><summary>Widget settings/);
+  assert.match(review, /Refreshes every 15 min/);
+  assert.match(review, /<details class="wm-options wm-manage"><summary>Manage widget<\/summary>.*Save a copy.*Share saved widget.*Remove from dashboard/);
+  assert.doesNotMatch(review.split('class="modal-foot"')[1], /Share saved widget|Remove from dashboard/);
   assert.doesNotMatch(review, /disabled="">Save changes/);
   assert.match(render({ spec, at: 0, error: 'Tracker unavailable' }), /disabled="">Save changes/);
   assert.match(render({ spec, at: 0 }), /disabled="">Save changes/);

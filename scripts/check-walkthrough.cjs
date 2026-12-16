@@ -1,0 +1,251 @@
+// Copyright (c) 2026 Rahul Sharma and Nethos contributors
+// SPDX-License-Identifier: MIT
+
+// Run through Node so Electron starts with disposable paths from the first instruction.
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+if (!process.versions.electron) {
+  const {spawnSync} = require('node:child_process');
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(require('node:os').tmpdir(),'nethos-walkthrough-')));
+  try {
+    const child = spawnSync(require('electron'), ['--user-data-dir='+path.join(home,'browser'), __filename], {
+      stdio:'inherit',
+      cwd:path.resolve(__dirname,'..'),
+      env:{HOME:home,TMPDIR:home,PATH:'/usr/bin:/bin',LANG:'en_US.UTF-8'},
+      timeout:180000,
+    });
+    if (child.error) throw child.error;
+    process.exitCode = child.status ?? 1;
+  } finally {
+    fs.rmSync(home,{recursive:true,force:true});
+  }
+  return;
+}
+
+const {app, BrowserWindow, nativeTheme} = require('electron');
+const dir = fs.realpathSync(process.env.HOME);
+assert.equal(fs.realpathSync(process.env.TMPDIR), dir);
+assert.ok(dir.includes('/nethos-walkthrough-') && !fs.existsSync(path.join(dir,'profile')));
+assert.equal(app.getPath('userData'),path.join(dir,'browser'));
+const profile = path.join(dir,'profile');
+fs.mkdirSync(profile);
+Object.assign(process.env, {
+  NETHOS_DATA:profile, NETHOS_NO_SECRETS:'1',
+  NETHOS_CLAUDE_HOME:path.join(dir,'claude'), NETHOS_CODEX_HOME:path.join(dir,'codex'),
+  NETHOS_CURSOR_DB:path.join(dir,'cursor.db'), NETHOS_CURSOR_PROJECTS:path.join(dir,'cursor'),
+});
+fs.writeFileSync(path.join(profile,'settings.json'),JSON.stringify({
+  refreshSeconds:0, sources:{claude:false,codex:false,cursor:false},
+  agent:{provider:'anthropic-api',claudePath:path.join(dir,'disabled'),codexPath:path.join(dir,'disabled')},
+}));
+const { startServer } = require(path.resolve('dist/server.cjs'));
+const wait = n => new Promise(r=>setTimeout(r,n));
+let server;
+app.dock?.hide();
+app.whenReady().then(async () => {
+  nativeTheme.themeSource = 'dark';
+  server = await startServer({uiDir:path.resolve('dist/ui'),port:0});
+  const win = new BrowserWindow({width:1160,height:830,show:false,useContentSize:true,webPreferences:{sandbox:true,backgroundThrottling:false}});
+  const web = win.webContents, origin = new URL(server.url).origin;
+  const failures = [];
+  web.setWindowOpenHandler(()=>({action:'deny'}));
+  web.session.webRequest.onBeforeRequest((r,reply)=>{
+    const local=r.url.startsWith(origin+'/') || r.url.startsWith('data:') || r.url.startsWith('blob:'+origin);
+    if(!local) failures.push('Unexpected request outside the test server');
+    const action = /^\/api\/(?:guide\/ask|ask|jira|reply|mcp|thread|follow\/jira|project-loop\/review-reply)\b/.test(new URL(r.url).pathname);
+    if (action) failures.push('Sample attempted a live action');
+    reply({cancel:!local || action});
+  });
+  web.on('console-message',details=>{
+    if(details.level==='error') failures.push(details.message.slice(0,160));
+  });
+  const run = (fn,...args)=>web.executeJavaScript('('+fn.toString()+')(...'+JSON.stringify(args)+')');
+  const until = async (fn,...args)=>{
+    for(let i=0;i<180;i++) { if(await run(fn,...args))return; await wait(65); }
+    throw Error('Timed out: '+fn.toString()+' '+args.join(' '));
+  };
+  const visible = css=>until(q=>document.querySelector(q)?.getClientRects().length,css);
+  const click = async css=>{
+    await visible(css);
+    assert.ok(await run(q=>{const b=document.querySelector(q); if(b.disabled)return false; b.click();return true;},css),css);
+    await wait(95);
+  };
+  const button = async (label,scope='body')=>{
+    await until((q,l)=>{const b=[...document.querySelectorAll(q+' button')].find(b=>b.getClientRects().length && b.innerText.trim().includes(l) && !b.disabled);if(b){b.click();return true;}},scope,label);
+    await wait(95);
+  };
+  await win.loadURL(server.url);
+  await visible('.welcome-tour[open]');
+  const has = (q,str) => until((sel,s)=>document.querySelector(sel)?.innerText.includes(s),q,str);
+  const key = async code => {web.sendInputEvent({type:'keyDown',keyCode:code});web.sendInputEvent({type:'keyUp',keyCode:code});await wait(130);};
+  const checkSize = async selector => {
+    const widths = await run(q=>[...document.querySelectorAll(q)].filter(n=>n.getClientRects().length).map(n=>[n.className,n.scrollWidth,n.clientWidth]).filter(([n,s,w])=>s>w+1),selector);
+    assert.deepEqual(widths,[]);
+  };
+  // Welcome and nested keyboard navigation.
+  assert.ok(await run(()=>matchMedia('(prefers-color-scheme: dark)').matches));
+  await click('.tour-next');
+  await click('.tour-next');
+  await click('.tour-example-tabs > .view-info');
+  await visible('.view-help-dialog[open] .tutorial');
+  await click('.view-help-dialog[open] .tutorial-rows button');
+  await run(()=>document.querySelector('.view-help-dialog[open] .tutorial-rows button').focus());
+  await key('Right');
+  await has('.view-help-dialog[open] .tutorial-instruction','Step 2 of 3');
+  await button('Reference','.view-help-dialog[open]');
+  await has('.view-help-dialog[open] .view-help-reference','What to check');
+  await key('Escape');
+  assert.equal(await run(()=>!!document.querySelector('.view-help-dialog[open]')),false,'escape closes nested help');
+  await visible('.welcome-tour[open]');
+  // Follow one decision across Home, Threads, Workflow, Plan and Ask.
+  await button('Try sample workspace','.welcome-tour');
+  await visible('.sample-workspace');
+  await button('Open waiting question','.sample-workspace');
+  await button('Queue sample answer','.sample-workspace');
+  await button('Cancel sample queue','.sample-workspace');
+  await has('.sample-receipt','draft is kept');
+  await button('Queue sample answer','.sample-workspace');
+  await button('Simulate check-in','.sample-workspace');
+  await has('.sample-receipt','Returned at check-in');
+  await button('Home','.sample-steps');
+  await has('.sample-priority','Answer picked up');
+  await button('Workflow','.sample-steps');
+  await has('.sample-workflow','Answer picked up');
+  await button('Simulate Claude','.sample-workspace');
+  await button('Plan','.sample-steps');
+  await visible('.sample-sprint');
+  await has('.sample-sprint','1 of 3 issues done');
+  await has('.sample-sprint','3 of 8 points');
+  await button('To do','.sample-sprint');
+  await click('.ji-row');
+  await click('.ji-related');
+  await click('.ji-detail summary');
+  await has('.ji-detail','Rae');
+  await click('.ji-back');
+  await has('.ji-title','HARBOR-7');
+  await has('.ji-stages [aria-pressed="true"]','To do');
+  await has('.sample-sprint','3 of 8 points');
+  await click('.ji-related');
+  await button('Open Codex question','.sample-sprint');
+  await has('.sample-recipient','HARBOR-8');
+  await button('Plan','.sample-steps');
+  await click('.sample-steps > .view-info');
+  await has('.view-help-dialog[open] h2','Sprint');
+  await button('Play','.view-help-dialog[open] .tutorial-controls');
+  await has('.view-help-dialog[open] .tutorial-instruction','Step 2 of 3');
+  await button('Pause','.view-help-dialog[open] .tutorial-controls');
+  await button('Reference','.view-help-dialog[open]');
+  await key('Escape');
+  await click('.sample-switch');
+  await has('.sample-plan-totals','7 of 12');
+  await button('Linear','.sample-source-choices');
+  await has('.sample-plan-totals','7 of 12');
+  await button('Repository docs','.sample-source-choices');
+  await has('.sample-plan-totals','7 of 12');
+  await button('Ask','.sample-steps');
+  await button('Model options','.sample-ask');
+  await visible('.sample-ask-settings');
+  await button('Ask the sample','.sample-ask');
+  await has('.sample-answer','7 of 12');
+  await has('.sample-answer','received your reply');
+  await button('See release scope','.sample-ask');
+  await has('.sample-plan-totals','7 of 12');
+  await button('Home','.sample-steps');
+  // Independent projects, reset, and narrow light layout.
+  await button('Spruce','.sample-projects');
+  await button('Simulate opening the review','.sample-recipient');
+  await has('.sample-recipient','Sample review opened');
+  await button('Home','.sample-steps');
+  await button('Northstar','.sample-projects');
+  await button('Open sample checkout','.sample-recipient');
+  await has('.sample-recipient','Sample checkout selected');
+  await button('Reset sample','.sample-workspace');
+  await has('.sample-priority','Open waiting question');
+  nativeTheme.themeSource='light';
+  win.setContentSize(440,700);
+  await wait(400);
+  assert.ok(await run(()=>matchMedia('(prefers-color-scheme: light)').matches));
+  await checkSize('.sample-workspace,.sample-body,.sample-header,.sample-steps');
+  await button('Plan','.sample-steps');
+  await click('.ji-toggle');
+  await run(()=>{
+    const filter = document.querySelector('select[aria-label="Dependencies and flags"]');
+    filter.value='blocks';
+    filter.dispatchEvent(new Event('change',{bubbles:true}));
+  });
+  await has('.ji-title','HARBOR-8');
+  assert.equal(await run(()=>document.querySelectorAll('.ji-row').length),1);
+  await has('.sample-sprint','3 of 8 points');
+  await checkSize('.sample-workspace,.sample-body,.sample-sprint,.ji-list,.ji-fields');
+  win.setContentSize(1160,830);
+  await wait(200);
+  await button('Exit sample','.sample-workspace');
+  // Open every tutorial and verify its companion handbook image loads.
+  await click('.guide-launch');
+  await button('Tutorials','.guide-choices');
+  await visible('.guide-handbook[open]');
+  const pagecount=await run(()=>document.querySelectorAll('.handbook-content > nav button').length);
+  assert.equal(pagecount,15);
+  let lessons=0;
+  for(let i=1;i<=pagecount;i++){
+    await click('.handbook-content > nav button:nth-child('+i+')');
+    const total=await run(()=>document.querySelector('.guide-handbook .tutorial select')?.options.length || 1);
+    for(let j=0;j<total;j++){
+      if(j>0)await run(idx=>{const select=document.querySelector('.guide-handbook .tutorial select');select.selectedIndex=idx;select.dispatchEvent(new Event('change',{bubbles:true}));},j);
+      await visible('.guide-handbook .tutorial-rows button');
+      await has('.guide-handbook .tutorial-instruction','Step 1 of 3');
+      await button('Next','.guide-handbook .tutorial-controls');
+      await button('Next','.guide-handbook .tutorial-controls');
+      await has('.guide-handbook .tutorial-instruction','Step 3 of 3');
+      lessons++;
+    }
+    await button('Reference','.guide-handbook .help-mode');
+    await until(()=>document.querySelector('.handbook-content article > figure .handbook-shot img')?.naturalWidth>0);
+    if(i===1) {
+      await click('.handbook-content article > figure .handbook-shot');
+      await visible('.guide-handbook.image-open');
+      await click('.handbook-content article > figure .handbook-shot');
+    }
+    await button('Tutorial','.guide-handbook .help-mode');
+  }
+  console.log('Tutorials checked',lessons,'handbook pages',pagecount);
+  await click('.guide-handbook [aria-label="Close tutorials"]');
+  await wait(200);
+  if(!await run(()=>!!document.querySelector('.guide-choices'))) await click('.guide-launch');
+  await button('Try sample workspace','.guide-choices');
+  await visible('.sample-workspace');
+  await button('Exit sample','.sample-workspace');
+  await click('.home-toolbar .view-info');
+  await has('.view-help-dialog[open] h2','Home');
+  await click('.view-help-dialog[open] [aria-label="Close view help"]');
+  await click('[data-guide="tools"]');
+  await click('.view-info[aria-label="About Connected tools"]');
+  await has('.view-help-dialog[open] h2','Connected tools');
+  await button('Reference','.view-help-dialog[open]');
+  await has('.view-help-reference','Preview a read');
+  await key('Escape');
+  await click('[data-guide="home"]');
+  await win.loadURL(server.url);
+  await visible('.home-toolbar');
+  await wait(500);
+  assert.equal(await run(()=>!!document.querySelector('.welcome-tour[open]')),false,'Tour should stay dismissed');
+  console.log('Guide replay and persistence passed');
+  // Both samples must work before a model, project or tracker is configured.
+  await click('[data-guide="widgets"]');
+  await button('Release blockers','.wc-examples');
+  await has('.wc-demo','Sample data');
+  await button('Blocked','.wc-key');
+  await has('.wc-detail','Sam');
+  await button('Matrix','.wc-top');
+  await visible('.wc[data-mode="matrix"]');
+  await button('Examples','.wc-demo');
+  await button('Agent workload','.wc-examples');
+  await button('Waiting','.wc-key');
+  await has('.wc-detail','api/sessions');
+  await checkSize('.widget-maker,.wc-demo,.wc-detail');
+  await key('Escape');
+  console.log('Interactive widget examples passed');
+  assert.deepEqual(failures,[]);
+  console.log('Walkthrough passed');
+}).catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{server?.close();app.exit(process.exitCode||0);});

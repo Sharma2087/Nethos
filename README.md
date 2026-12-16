@@ -1,18 +1,26 @@
 # Nethos
 
-A macOS workspace for following Claude Code, Codex and Cursor across Git branches and worktrees. Find the thread waiting for your answer, compare two branches and check which change can land next.
+Nethos brings Claude Code, Codex and Cursor sessions together on your Mac so you can see what needs an answer and pick up the right thread.
 
 **Desktop works on its own.** No phone, VPN, cloud account or additional service is required to install Nethos or try the sample workspace.
 
 ## Start with one question
 
+**Which thread needs me?** On **Home**, open **Waiting on you**. Select a request to read it in the conversation that raised it. Check the tool and branch before replying. If you are returning to your own work, open the project’s **Overview** and choose a recent session.
+
+**New to Nethos?** Choose **Try sample workspace** in the walkthrough. In the fictional [Harbor release](docs/harbor-walkthrough.md), a Codex question is holding up a rollout while Claude checks older clients. You can trace the blocker and rehearse an answer without connecting an account.
+
+### Go further
+
 | I want to… | Where to start | What to look for |
 | --- | --- | --- |
-| Try it without a project | Run the demo below and open the [Harbor walkthrough](docs/harbor-walkthrough.md) | Simulate a message pickup without contacting a provider. |
+| Coordinate multiple agents | **Coordinate → Review queue** | Open the question other threads depend on. Check the recipient and the original request. |
 | [Follow a channel or mailbox](docs/inbox-and-home.md#the-inbox) | **Connected tools → Show for → Set up for Home** | Select a supported connection. Choose a channel or mail rule, then **Preview read → Save source**. Pin a project view from **Inbox**. |
-| Track a sprint, cycle or ticket list | **Plan → Trackers → Add source** | For Jira or Linear choose **Track work for forecasts**, or pick a Markdown plan in your repo. Use **Preview scope** to check counts and points. New Jira and Linear connections default to **Track only**. |
+| [Follow the current Jira sprint](docs/jira-epic-tracking.md) | **Plan → Trackers → Add source → Jira** | Choose **Find projects in Codex** or **Use Jira API**. Confirm the scope once. Open **Plan → Sprint** to see what is blocked. |
+| [Use Linear or local plans](ui/public/Nethos-Manual.md#advanced-filters-and-other-sources) | **Plan → Trackers → Add source** | Select **Linear → Track in Plan** to follow cycles, or **Docs in the repo** for committed Markdown. Check **Preview scope**. |
 | [Watch two branches while I work](docs/intelligent-integration.md#background-checks) | **Settings → Background checks → Check readiness** | Follow local commits for conflicts or allow a single untested branch from two finished, unchanged commits. No model calls or pushes. |
-| Learn the current section | **Info → Tutorial** beside the project tabs, or **Guide → Tutorials** | Follow a fictional Harbor example with **Play** or **Next**. [See the merge order tutorial](ui/public/handbook/harbor-merge-help.png). |
+| Learn the current section | **Info** beside the project tabs, or **Guide → Tutorials** | **Play** follows the steps automatically. **Next** lets you set the pace. **Reference** explains how to interpret the result. |
+| [Build an interactive dashboard](docs/sharing-widgets.md) | **Home or Overview → Ask for a widget** | Try **Release blockers** or **Agent workload** with sample data. Preview your own records or open a CSV or JSON file. |
 | [Ask about a saved widget](ui/public/Nethos-Manual.md#chat-with-an-expanded-widget) | **Home or Overview → Expand widget → Chat** | Check an answer against cited rows. In **Edit view**, try a searchable directory, compare the preview and apply it. **Versions** lets you go back. |
 | Get directions | **Guide → Ask a question → Local handbook** | Ask “Why is my request still queued?” Open the matching illustrated reference. |
 | Give a coding assistant the product spec | [Read the agent guide](ui/public/Nethos-Agent-Guide.md) or choose **Guide → Agent guide → Copy agent guide** | The same standalone Markdown works in any chat. It contains no live workspace data. |
@@ -31,17 +39,17 @@ npm run demo
 
 The first build needs internet access for npm packages and Electron. Use a supported Node release that meets the minimum version. This is a source release. A local build is for use on your own Mac.
 
-The demo uses a temporary profile with local session readers disabled. On Home, choose **Explore sample workspace**. If it is hidden, choose **Customize** first. After **Exit sample**, try **Guide → Ask a question** or **Guide → Take a walkthrough**. Quit the demo to discard its data. The fictional Harbor release shows what happens when two branches change a sign-in flow. [Follow the walkthrough](docs/harbor-walkthrough.md).
+The demo uses a temporary profile with local session readers disabled. On Home, choose **Explore sample workspace**. If it is hidden, choose **Customize** first. After **Exit sample**, try **Guide → Ask a question** or **Guide → Take a walkthrough**. Quit the demo to discard its data.
 
-![Fictional Harbor release in the Nethos handbook](docs/harbor-handbook.png)
+![Harbor in the opening tour, with a question for the engineer and two other sessions in progress.](docs/field-guide/images/first-look.png)
 
 ## Use your own projects
 
 Run `npm run app` to open the regular desktop app. On macOS it builds and reuses a local `Nethos.app`. Quit that build before rebuilding. Developers can use `npm run app:dev` to launch unbundled Electron. It looks for local coding sessions on launch and saves project state on your Mac. You can skip the demo and run this command immediately after `npm ci`.
 
-1. Open **Projects → + New** and map a checkout. Confirm the base branch in the project header.
-2. Open **Coordinate → Threads** to review questions and match conversations to their branches.
-3. Open **Plan → Merge order** to review dependencies. Check **Health** for conflicts and CI evidence. A local merge check alone cannot establish that a release works.
+1. Open an existing repository in the sidebar or choose **Projects → + New** to group folders. Confirm the comparison branch beside the project name.
+2. Open **Threads** and select the conversation. Expand its subthreads or use **Parent thread** to trace a decision back to its source.
+3. If two branches are ready, inspect the pair in **Health → Branch risks**. Check the intended order against the target in **Plan → Merge order**. Verify the combined behavior and CI before releasing.
 
 Install a supported coding tool to see its local sessions. Model requests, connected trackers, messaging and agent actions have separate setup and may use paid services. Check the selected account and context before sending anything.
 

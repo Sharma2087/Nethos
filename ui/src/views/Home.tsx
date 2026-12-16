@@ -1,9 +1,13 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { ViewHelp } from './ViewHelp';
+import { RecentConversation } from './RecentConversation';
+import { BrandMark, sourceMark } from '../BrandMark';
 import type { DesignJob } from '../../../src/core/widgets/drafts';
+import { sourceFreshness } from '../../../src/core/follow/status';
 import { currentWorking, STATUS_LIMITS } from '../../../src/core/status';
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { api, type FollowSource, type FollowView, type HomeBranch, type HomeEvent, type HomeItem, type HomeLayout, type HomeProject, type HomeSection, type HomeSource, type HomeView, type Project, type WidgetResult } from '../api';
 import { AskAll } from './AskAll';
 import { WidgetCard } from './WidgetCard';
@@ -12,15 +16,15 @@ import { WidgetMaker } from './WidgetMaker';
 import { BranchName, Spinner, StateBadge, toolColor, toolLabel } from '../bits';
 import { ago, isReady, since } from '../format';
 import { ConnectPanel } from './Connect';
+import { IssueLine, groupedRows } from './JiraFollow';
 import { SharedMessage, readMessage } from './InboxReader';
 import { NeedRow, SourceForm } from './Inbox';
 import { GuideBot } from '../GuideBot';
-import { Icon, type IconName } from '../icons';
+import { Icon } from '../icons';
 
 type Notify = (m: string) => void;
 /** Open a project at a tab, or one of its branches. */
-type Open = (projectId: string, tab?: string, branch?: string, message?:string) => void;
-type Only = 'all' | 'waiting' | 'unanswered';
+type Open = (projectId: string, tab?: string, branch?: string, message?:string, sourceId?:string) => void;
 
 /** Sources that belong to no one project: Slack mentions, Jira, Drive. */
 export const EVERYWHERE = '~everywhere';
@@ -30,10 +34,9 @@ const FIRST = 6;
 
 const DEFAULT_LAYOUT: HomeLayout = {
   sections: [
-    { id: 'needs', type: 'needs', cols: 7 },
-    { id: 'projects', type: 'projects', cols: 5 },
-    { id: 'timeline', type: 'timeline', cols: 12, height: 360 },
     { id: 'numbers', type: 'numbers', cols: 12 },
+    { id: 'projects', type: 'projects', cols: 12 },
+    { id: 'timeline', type: 'timeline', cols: 12, height: 360 },
   ],
 };
 
@@ -74,10 +77,18 @@ const SOURCE_PRESETS: Record<string, { title: string; blurb: string; source: Par
   gmail: {
     title: 'Gmail',
     blurb: 'Filter recent messages through Codex or choose approved Gmail reads in Claude Code.',
-    source: { kind: 'claude', label: 'Gmail', watch: 'Gmail: threads where someone wrote to me directly and is waiting on my reply; skip newsletters and automated mail', lookbackDays: 3, everyMin: 30 },
+    source: { kind: 'claude', label: 'Gmail', watch: 'Recent Gmail Inbox conversations and replies. Skip newsletters and automated mail.', lookbackDays: 3, everyMin: 30 },
     only: 'all',
     needs: 'connector',
     fits: (x) => x.binding?.scope.service==='gmail' || (x.kind === 'claude' && /gmail/i.test(x.label+' '+x.tools?.join(' '))),
+  },
+  outlook: {
+    title: 'Outlook',
+    blurb: 'Follow conversations and replies through an approved Outlook connector in Claude.',
+    source: { kind: 'claude', label: 'Outlook', watch: 'Recent Outlook Inbox conversations and replies. Skip newsletters and automated mail.', lookbackDays: 3, everyMin: 30 },
+    only: 'all',
+    needs: 'connector',
+    fits: x=>sourceMark(x)==='outlook',
   },
   custom: {
     title: 'Another source',
@@ -90,12 +101,12 @@ const SOURCE_PRESETS: Record<string, { title: string; blurb: string; source: Par
 
 type Entry = { key: string; group: string; label: string; note: string; make: () => Omit<HomeSection, 'id'> };
 const CATALOG: Entry[] = [
-  { key: 'numbers', group: 'At a glance', label: 'Numbers', note: 'Waiting on you, recent items, agents working, ready to merge, base CI.', make: () => ({ type: 'numbers', cols: 12 }) },
+  { key: 'numbers', group: 'At a glance', label: 'Activity', note: 'Questions, messages, active agents, merge candidates and checks.', make: () => ({ type: 'numbers', cols: 12 }) },
   { key: 'needs', group: 'At a glance', label: 'Needs you', note: 'Agent questions and messages waiting on you, in one list.', make: () => ({ type: 'needs', cols: 7 }) },
-  { key: 'projects', group: 'At a glance', label: 'Projects', note: 'A card per project with its numbers.', make: () => ({ type: 'projects', cols: 5 }) },
+  { key: 'projects', group: 'At a glance', label: 'Projects', note: 'Jump to a project or its open questions.', make: () => ({ type: 'projects', cols: 5 }) },
   { key: 'timeline', group: 'At a glance', label: 'Timeline', note: 'The last week by day: agents’ questions and answers, merges, features done, and messages that came in.', make: () => ({ type: 'timeline', cols: 12, height: 440 }) },
   { key: 'branches', group: 'Code', label: 'Code branches', note: 'Every open branch across your projects: ready to merge, working now, stalled. Handy if you lead a team.', make: () => ({ type: 'branches', cols: 6 }) },
-  ...(['slack-waiting', 'slack-mentions', 'jira', 'drive', 'gmail', 'custom'] as const).map((k) => ({
+  ...(['slack-waiting', 'slack-mentions', 'jira', 'drive', 'gmail', 'outlook', 'custom'] as const).map((k) => ({
     key: k,
     group: 'Messages and tickets',
     label: SOURCE_PRESETS[k].title,
@@ -109,7 +120,7 @@ const LAYOUTS: { key: string; label: string; note: string; sections: Omit<HomeSe
   {
     key: 'lead',
     label: 'Engineering lead',
-    note: 'The numbers, what needs you next to every open branch, then the projects.',
+    note: 'Activity, requests, open branches and projects.',
     sections: [
       { type: 'numbers', cols: 12 },
       { type: 'needs', cols: 6 },
@@ -131,118 +142,10 @@ const LAYOUTS: { key: string; label: string; note: string; sections: Omit<HomeSe
       { type: 'timeline', cols: 12, height: 440 },
     ],
   },
-  { key: 'default', label: 'The default', note: 'Needs you beside Projects, then Timeline and Numbers.', sections: DEFAULT_LAYOUT.sections },
+  { key: 'default', label: 'The default', note: 'Questions and activity, then projects and recent history.', sections: DEFAULT_LAYOUT.sections },
 ];
 
-function greeting(): string {
-  const h = new Date().getHours();
-  return h < 5 ? 'Working late' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
-}
-
 const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-
-/** Enter and Space act like a click on something that isn't a button. */
-const keys = (go: () => void) => (e: KeyboardEvent) => {
-  if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
-  e.preventDefault();
-  go();
-};
-
-function Tile({
-  label,
-  value,
-  foot,
-  tone,
-  icon,
-  onClick,
-  hint,
-}: {
-  label: string;
-  value: number | string;
-  foot?: string;
-  tone?: 'accent' | 'risk' | 'ok';
-  icon: IconName;
-  onClick?: () => void;
-  hint?: string;
-}) {
-  const body = (
-    <>
-      <span className="ht-top">
-        <span className="ht-icon">
-          <Icon name={icon} size={16} />
-        </span>
-        <span className="ht-label">{label}</span>
-        {onClick && (
-          <span className="ht-go" aria-hidden="true">
-            <Icon name="arrowUpRight" size={14} />
-          </span>
-        )}
-      </span>
-      <span className="ht-value num">{value}</span>
-      {foot && <span className="ht-foot">{foot}</span>}
-    </>
-  );
-  const cls = `home-tile${tone ? ` ${tone}` : ''}`;
-  return onClick ? (
-    <button className={`${cls} click`} onClick={onClick} title={hint}>
-      {body}
-    </button>
-  ) : (
-    <div className={cls}>{body}</div>
-  );
-}
-
-// ---- Sections ----
-
-function Numbers({ home, show, open, follow }: { home: HomeView; show?: (o: Only) => void; open: Open; follow: () => void }) {
-  const t = { ...home.totals, working: home.projects.reduce((sum,p) => sum + currentWorking(p, Date.now()), 0) };
-  const waiting = home.needs.filter((x) => x.ask).length;
-  const unanswered = home.needs.length - waiting;
-  // The project to open from a tile: the one with the most of that thing.
-  const readyTop = [...home.projects].sort((a, b) => b.counts.ready - a.counts.ready)[0];
-  const failing = home.projects.find((p) => p.health === 'failing');
-  // Nothing checked yet: the busiest project with branches is the one to look at.
-  const checkTop = [...home.projects].filter((p) => p.counts.branches > 0).sort((a, b) => b.counts.branches - a.counts.branches)[0];
-  return (
-    <div className="home-tiles">
-      <Tile
-        icon="bell"
-        label="Waiting on you"
-        value={home.threadCoverage && !waiting && !t.following ? '—' : waiting}
-        foot={home.threadCoverage ? `Agent count unavailable · ${n(t.asks, 'message')}` : `${n(t.waiting, 'agent')} · ${n(t.asks, 'message')}`}
-        tone={waiting ? 'accent' : undefined}
-        onClick={waiting && show ? () => show('waiting') : undefined}
-        hint="Show only these"
-      />
-      <Tile
-        icon="message"
-        label="Recent"
-        value={t.following ? unanswered : 'Set up'}
-        foot={t.following ? 'recent items to review' : 'Slack, email or Jira'}
-        onClick={!t.following ? follow : unanswered && show ? () => show('unanswered') : undefined}
-        hint={t.following ? 'Show only these' : 'Add a Slack, email or Jira section'}
-      />
-      <Tile icon="bolt" label="Working" value={home.threadCoverage ? '—' : t.working} foot={home.threadCoverage ? 'No current observation' : `${t.needsYou} need you · ${t.openIdle} open, idle`} tone={t.working ? 'ok' : undefined} />
-      <Tile
-        icon="merge"
-        label="Merge candidates"
-        value={t.ready}
-        foot={t.ready ? `in ${n(t.readyIn, 'project')}` : 'nothing yet'}
-        onClick={t.ready && readyTop ? () => open(readyTop.id, 'merge') : undefined}
-        hint={readyTop ? `Open ${readyTop.name}’s merge order` : undefined}
-      />
-      <Tile
-        icon="check"
-        label="Base CI"
-        value={t.failing ? `${t.failing} failing` : t.checked ? 'Green' : 'Check'}
-        foot={t.checked ? `${t.checked} of ${n(t.projects, 'project')} checked this hour` : checkTop ? `opens ${checkTop.name}’s Health` : 'no repository yet'}
-        tone={t.failing ? 'risk' : t.checked ? 'ok' : undefined}
-        onClick={failing ? () => open(failing.id, 'health') : !t.checked && checkTop ? () => open(checkTop.id, 'health') : undefined}
-        hint={failing ? `Open ${failing.name}’s Health` : checkTop ? `Open ${checkTop.name}’s Health` : undefined}
-      />
-    </div>
-  );
-}
 
 function openWaiting(x: HomeItem, open: Open, openThread: (id: string) => void) {
   if (x.threadId) openThread(x.threadId);
@@ -283,144 +186,165 @@ export function Need({ x, open, openThread, done }: { x: HomeItem; open: Open; o
   );
 }
 
-function Needs({ home, only, open, openThread, done, fixed }: { home: HomeView; only: Only; open: Open; openThread: (id: string) => void; done: (p: string, i: string) => void; fixed: boolean }) {
-  const [all, setAll] = useState(false);
-  const list = home.needs.filter((x) => only === 'all' || (only === 'waiting' ? x.ask : !x.ask));
-  // A section with a height of its own scrolls instead.
-  const shown = all || fixed ? list : list.slice(0, FIRST);
-  return (
-    <>
-      {shown.length ? (
-        <div className="needs">
-          {shown.map((x) => (
-            <Need key={`${x.projectId}:${x.id}`} x={x} open={open} openThread={openThread} done={done} />
-          ))}
-        </div>
-      ) : (
-        <div className="home-clear">
-          {!home.threadCoverage && <span className="home-clear-mark">✓</span>}
-          {only === 'unanswered' && !home.totals.following ? 'No conversations followed yet. A project’s Inbox follows Slack, email or a bug tracker.'
-            : home.threadCoverage ? 'No requests in the available sources.' : 'All clear.'}
-        </div>
-      )}
-      {!fixed && list.length > FIRST && (
-        <button className="btn ghost small home-more" onClick={() => setAll(!all)}>
-          {all ? 'Show fewer' : `Show all ${list.length}`}
-        </button>
-      )}
-    </>
-  );
-}
+type HomeActions = {
+  open: Open;
+  openThread: (id:string) => void;
+  done: (project:string,id:string) => void;
+};
 
-function NeedsFilter({ home, only, setOnly }: { home: HomeView; only: Only; setOnly: (o: Only) => void }) {
-  const waiting = home.needs.filter((x) => x.ask).length;
-  if (only==='all' && (!waiting || waiting===home.needs.length)) return null;
-  return (
-    <div className="seg small" role="group" aria-label="Show">
-      {(
-        [
-          ['all', 'All', home.needs.length],
-          ['waiting', 'Waiting on you', waiting],
-          ['unanswered', 'Recent', home.needs.length - waiting],
-        ] as const
-      ).map(([k, label, c]) => (
-        <button key={k} className={only === k ? 'sel' : ''} aria-pressed={only === k} onClick={() => setOnly(k)}>
-          {label} <span className="n">{c}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function ProjectCard({ p, needs, open, openThread }: { p: HomeProject; needs: HomeItem[]; open: Open; openThread: (id: string) => void }) {
-  const [expanded, setExpanded] = useState(false);
-  const stat = (count: number, label: string, tab?: string, tone?: string) =>
-    count > 0 && (
-      <button
-        className={`pc-stat${tone ? ` ${tone}` : ''}`}
-        onClick={(e) => {
-          e.stopPropagation();
-          open(p.id, tab);
-        }}
-      >
-        <b className="num">{count}</b> {label}
-      </button>
-    );
-  const quiet = !p.counts.active && !p.waiting && !p.replies && !p.counts.ready;
-  const more = needs.slice(4);
-  return (
-    <div className={`pcard${expanded ? ' open' : ''}`} onClick={() => open(p.id)} onKeyDown={keys(() => open(p.id))} role="button" tabIndex={0} aria-label={`Open ${p.name}`}>
-      <div className="pc-head">
-        <span className="dot" style={{ background: currentWorking(p, Date.now()) ? 'var(--live)' : p.counts.active ? 'var(--accent)' : 'var(--line-strong)' }} />
-        <span className="pc-name">{p.name}</span>
-        {p.health === 'failing' && <span className="tag risk">CI failing</span>}
-        {p.followErrors > 0 && <span className="tag warn" title="A followed source failed its last check">source error</span>}
-        <span className="spacer" />
-        <span className="pc-tools">
-          {Object.entries(p.counts.byTool).map(([t, c]) => (
-            <span key={t} title={`${c} ${toolLabel(t)} active`} className="pc-tool">
-              <span className="dot" style={{ background: toolColor(t) }} />
-              {c}
-            </span>
-          ))}
+function HomeRow({ x, source, open, openThread, done, pinned }: HomeActions & {
+  x: HomeItem; source?: HomeSource; pinned?: boolean;
+}) {
+  const [reading, setReading] = useState(false);
+  const agent = x.type === 'agent';
+  const service = agent ? x.where : sourceMark(source);
+  const slack = service === 'slack';
+  const sender = x.from?.replace(/\s*<[^>]*>$/,'').trim().replace(/^"|"$/g,'') || x.from;
+  const title = agent ? x.snippet || x.title : slack ? sender || x.where : x.title;
+  const preview = agent ? x.title : slack && source?.kind==='codex'
+    ? [x.title,x.snippet].filter(Boolean).join(' ') : slack ? x.snippet || x.title : x.snippet;
+  const context = agent ? [toolLabel(x.where),x.project] : [!pinned && x.project, slack ? undefined : sender || x.where];
+  const go = () => {
+    if (agent) openWaiting(x,open,openThread);
+    else if (x.projectId === EVERYWHERE) setReading(true);
+    else readMessage(x.projectId,x.url,()=>open(x.projectId,'inbox',undefined,x.id,x.sourceId));
+  };
+  const time = <time title={new Date(x.at).toLocaleString()}>{ago(x.at)}</time>;
+  const hint = !agent && !pinned && (source?.status.error || source?.status.refreshNeeded) ? 'Last saved' : x.newerReply ? 'New reply · Original post' : x.blocking ? x.why : !agent && x.ask ? 'Needs reply' : undefined;
+  return <div className={'home-row'+(slack?' is-slack':'')+(pinned?' is-pinned':'')}>
+    {reading && <SharedMessage project={x.projectId} message={x.id} close={()=>setReading(false)}/>}
+    <button type="button" className="home-read" onClick={go} title={title}>
+      {pinned && slack ? <span className="home-initial">{(sender || '#').slice(0,1).toUpperCase()}</span>
+        : !pinned && <BrandMark name={service} fallback="message"/>}
+      <span className="home-lines">
+        {pinned && !slack && <span className="home-row-top"><strong>{sender || x.where}</strong>{time}</span>}
+        <span className="home-row-top">
+          <span className="home-subject">{title}</span>
+          {slack && <span className="home-channel">{x.where!==title && x.where}</span>}
+          {(!pinned || slack) && time}
         </span>
-        {needs.length > 0 && (
-          <button
-            className="btn ghost small pc-exp"
-            onClick={(e) => {
-              e.stopPropagation();
-              setExpanded(!expanded);
-            }}
-            aria-expanded={expanded}
-            aria-label={expanded ? `Hide what needs you in ${p.name}` : `Show what needs you in ${p.name}`}
-          >
-            {expanded ? '▾' : '▸'}
-          </button>
-        )}
-      </div>
-      <div className="pc-stats">
-        {stat(p.waiting + p.asks, 'waiting on you', p.waiting ? 'coord' : 'inbox', 'accent')}
-        {stat(p.replies - p.asks, 'recent', 'inbox')}
-        {stat(currentWorking(p, Date.now()), 'working')}
-        {stat(p.counts.open, 'open')}
-        {!p.waiting && stat(p.counts.needsYou, 'need you', 'coord')}
-        {stat(p.counts.ready, 'to review for merge', 'merge')}
-        {quiet && <span className="muted">Quiet</span>}
-      </div>
-      {expanded && (
-        <div className="pc-needs" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-          {needs.slice(0, 4).map((x) => {
-            const go = () => (x.type === 'agent' ? openWaiting(x, open, openThread) : readMessage(p.id, x.url, () => open(p.id, 'inbox', undefined, x.id)));
-            return (
-              <div key={x.id} className="pc-need" onClick={go} onKeyDown={keys(go)} role="button" tabIndex={0}>
-                <span className={`need-mark${x.ask ? ' on' : ''}`} />
-                <span className="pc-need-title">{x.title}</span>
-                <span className="muted">{x.type === 'agent' ? toolLabel(x.where) : x.where}</span>
-              </div>
-            );
-          })}
-          {more.length > 0 && (
-            <button className="btn ghost small" onClick={() => open(p.id, more.some((x) => x.type === 'agent') ? 'coord' : 'inbox')}>
-              +{more.length} more
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
+        <span className="home-row-sub">
+          {!pinned && <span className="home-origin">{context.filter(Boolean).join(' · ')}</span>}
+          {hint && <span className="home-hint">{hint}</span>}
+          {preview && preview!==title && <span className="home-preview">{preview}</span>}
+        </span>
+      </span>
+      {agent && <Icon name="chevronRight" size={14}/>}
+    </button>
+    {!agent && <button className="home-done" title="Mark done until the next update" aria-label={'Mark done on Home · '+x.title}
+      onClick={()=>done(x.projectId,x.id)}><Icon name="check" size={15}/></button>}
+  </div>;
 }
 
-function Projects({ home, open, openThread, wide }: { home: HomeView; open: Open; openThread: (id: string) => void; wide: boolean }) {
-  const byProject = new Map<string, HomeItem[]>();
-  for (const x of home.needs) byProject.set(x.projectId, [...(byProject.get(x.projectId) ?? []), x]);
-  if (!home.projects.length) return <div className="home-clear">No projects with activity yet.</div>;
-  return (
-    <div className={`pcards${wide ? ' wide' : ''}`}>
-      {home.projects.map((p) => (
-        <ProjectCard key={p.id} p={p} needs={byProject.get(p.id) ?? []} open={open} openThread={openThread} />
-      ))}
+type Filter = 'recent' | 'waiting' | 'messages' | 'working' | 'merge' | 'health';
+function Activity({ home, only, select, link, requestsOnly, fixed, ...actions }: HomeActions & {
+  home: HomeView; only?: Filter; select: (filter:Filter) => void;
+  link?: (filter:Filter)=>void; requestsOnly?: boolean; fixed:boolean;
+}) {
+  const [all,setAll] = useState(false);
+  const waiting = home.needs.filter(x=>x.ask);
+  const recent = home.threadCoverage ? [] : home.recentSessions ?? [];
+  const pending = new Map(waiting.filter(x=>x.type==='agent' && x.threadId).map(x=>[x.threadId,x]));
+  const messages = home.needs.filter(x=>x.type==='message').sort((a,b)=>b.at-a.at);
+  const now = Date.now();
+  const working = (p:HomeProject) => home.threadCoverage ? 0 : currentWorking(p,now);
+  const count = (p:HomeProject, k:Filter) => k==='working' ? working(p) : k==='merge' ? p.counts.ready
+    : Number(!!p.health && p.health!=='unknown');
+  const sum = (k:Filter) => home.projects.reduce((total,p)=>total+count(p,k),0);
+  const filters: [Filter,string,number][] = [
+    ['recent','Recent sessions',recent.length],
+    ['waiting','Waiting on you',waiting.length], ['messages','Messages',messages.length],
+    ['working','Working',sum('working')], ['merge','Merge candidates',sum('merge')], ['health','Checks',sum('health')],
+  ];
+  const available = filters.filter(([key,,value])=>value>0 && (!requestsOnly || key==='waiting'||key==='messages'));
+  const extra = available.length > 3 ? available.filter(([k])=>k==='working' || k==='merge' || k==='health') : [];
+  const current = available.find(([key])=>key===only)?.[0] ?? (link && !recent.length ? available.find(([k])=>k!=='waiting' && k!=='messages')?.[0] : available[0]?.[0]);
+  const rows = current==='waiting' ? waiting : current==='messages' ? messages : [];
+  const projects = current && current!=='recent' && !rows.length ? home.projects.filter(p=>count(p,current))
+    .sort((a,b)=>Number(b.health==='failing')-Number(a.health==='failing') || count(b,current)-count(a,current)) : [];
+  // If a session ID is ambiguous, keep the project link as a safe fallback.
+  const targets = projects.flatMap<{p:HomeProject;thread?:NonNullable<HomeProject['workingThreads']>[number]}>(p=>{
+    const live = p.workingThreads?.filter(x=>now-x.seenAt < STATUS_LIMITS.unseenMs);
+    return current==='working' && live?.length===working(p)
+      ? live.map(thread=>({p,thread})) : [{p,thread:undefined}];
+  });
+  const size = current==='recent' ? recent.length : rows.length+targets.length;
+  const limit = all || fixed ? size : 4;
+  if (!available.length) return <div className="home-quiet">{home.threadCoverage ? 'No requests in the available sources.' : 'No pending requests.'}</div>;
+  return <>
+    <div className="home-filters" role="group" aria-label="Project activity">
+      {available.length === 1 ? <strong>{available[0][1]}{current !== 'recent' && ' ('+available[0][2]+')'}</strong> :
+        available.filter(item=>!extra.includes(item)).map(([key,label,value])=><button key={key} aria-pressed={current===key}
+        onClick={e=>{
+          setAll(false);
+          e.currentTarget.closest('.hsec-body')?.scrollTo(0,0);
+          if (link && (key==='waiting'||key==='messages')) link(key);
+          else select(key);
+        }}>{label}{key!=='recent' && <span>{value}</span>}</button>)}
+      {!!extra.length && <select aria-label="More activity" value={extra.some(([k])=>k===current) ? current : ''}
+        onChange={e=>{setAll(false); select(e.currentTarget.value as Filter);}}>
+        <option disabled value="">More</option>
+        {extra.map(([key,label,value])=><option value={key} key={key}>{label} ({value})</option>)}
+      </select>}
     </div>
-  );
+    {current==='recent' && recent.slice(0,limit).map(s=>
+      <RecentConversation key={s.id} session={s} request={pending.get(s.id)} openThread={actions.openThread}/>
+    )}
+    {rows.slice(0,limit).map(x=><HomeRow key={x.projectId+':'+x.id} x={x} {...actions}
+      source={home.sources.find(s=>s.id===x.sourceId && s.projectId===x.projectId)}/>)}
+    {current && targets.slice(0,limit).map(({p,thread})=>thread ?
+      <button key={thread.id} className="home-project-link" onClick={()=>actions.openThread(thread.id)}>
+        <BrandMark name={thread.tool}/><strong>{thread.title}</strong>
+        <span>{p.name} · {toolLabel(thread.tool)}</span><Icon name="chevronRight" size={14}/>
+      </button> : <button key={p.id} className="home-project-link"
+      onClick={()=>actions.open(p.id,current==='working'?'chats':current)}>
+      <strong>{p.name}</strong>
+      <span>{current==='merge' ? n(p.counts.ready,'merge candidate') : current==='working' ? n(working(p),'agent')+' working'
+        : p.health==='healthy' ? 'Checks passed' : p.health==='running' ? 'Checks running' : 'Checks failed'}</span>
+      <Icon name="chevronRight" size={14}/>
+    </button>)}
+    {!fixed && size>4 && <button className="home-show" onClick={()=>setAll(!all)} aria-expanded={all}>
+      {all?'Show fewer':'Show all '+size}
+    </button>}
+  </>;
+}
+
+function Projects({home,open,openThread,compact}: Pick<HomeActions,'open'|'openThread'> & {home:HomeView;compact:boolean}) {
+  const [expanded,setExpanded] = useState<string>();
+  const [showAll, setShowAll] = useState(false);
+  if (!home.projects.length) return <div className="home-quiet">No project activity yet.</div>;
+  const pendingProjects = new Set(home.needs.filter(item=>item.ask).map(item=>item.projectId));
+  const now = Date.now();
+  const priority = compact ? home.projects.filter(p=>p.health==='failing' || p.followErrors || p.counts.ready ||
+    pendingProjects.has(p.id) || (!home.threadCoverage && currentWorking(p,now))) : home.projects;
+  const quiet = home.projects.length - priority.length;
+  return <div className="home-projects">{(showAll ? home.projects : priority).map(p=>{
+    const pending = home.needs.filter(x=>x.projectId===p.id && x.ask);
+    const working = home.threadCoverage ? 0 : currentWorking(p,Date.now());
+    const active = expanded===p.id;
+    return <div key={p.id}>
+      <div className="home-project">
+        <button className="home-project-name" onClick={()=>open(p.id)}>{p.name}</button>
+        {p.health==='failing' && <button onClick={()=>open(p.id,'health')}>Checks failed</button>}
+        {!!p.followErrors && <button onClick={()=>open(p.id,'inbox')}>Check Inbox</button>}
+        {!!working && <button onClick={()=>open(p.id,'chats')}>{working} working</button>}
+        {!!p.counts.ready && <button onClick={()=>open(p.id,'merge')}>{p.counts.ready} ready</button>}
+        {!!pending.length && <button aria-expanded={active} onClick={()=>setExpanded(active?undefined:p.id)}>
+          {pending.length} waiting <Icon name={active?'chevronDown':'chevronRight'} size={14}/>
+        </button>}
+        {!pending.length && <button aria-label={'Open '+p.name} onClick={()=>open(p.id)}><Icon name="chevronRight" size={14}/></button>}
+      </div>
+      {active && pending.map(x=><button className="home-project-question" key={x.id}
+        onClick={()=>x.type==='agent'?openWaiting(x,open,openThread):readMessage(p.id,x.url,()=>open(p.id,'inbox',undefined,x.id))}>
+        {x.type==='agent' ? x.snippet || x.title : x.title}
+      </button>)}
+    </div>;
+  })}
+    {quiet > 0 && <button className="home-show" aria-expanded={showAll} onClick={()=>setShowAll(!showAll)}>
+      <Icon name={showAll ? 'chevronDown' : 'chevronRight'} size={14}/>
+      {showAll ? 'Hide quiet projects' : 'Show ' + quiet + (quiet === 1 ? ' quiet project' : ' quiet projects')}
+    </button>}
+  </div>;
 }
 
 type BranchOnly = 'all' | 'ready' | 'working' | 'stalled';
@@ -518,21 +442,12 @@ type TimeOnly = 'all' | 'agents' | 'messages';
 const timeFits = (e: HomeEvent, only: TimeOnly) => only === 'all' || (only === 'messages' ? e.kind === 'message' : e.kind !== 'message');
 
 function TimelineFilter({ home, only, setOnly }: { home: HomeView; only: TimeOnly; setOnly: (o: TimeOnly) => void }) {
-  return (
-    <div className="seg small" role="group" aria-label="Show on the timeline">
-      {(
-        [
-          ['all', 'All'],
-          ['agents', 'Agents'],
-          ['messages', 'Messages'],
-        ] as const
-      ).map(([k, label]) => (
-        <button key={k} className={only === k ? 'sel' : ''} aria-pressed={only === k} onClick={() => setOnly(k)}>
-          {label} <span className="n">{home.timeline.filter((e) => timeFits(e, k)).length}</span>
-        </button>
-      ))}
-    </div>
-  );
+  const options: [TimeOnly, string][] = [['all','All events'], ['agents','Agents'], ['messages','Messages']];
+  const choices = options.filter(([key]) => key === only || home.timeline.some(e => timeFits(e,key)));
+  return choices.length > 2 || only !== 'all' ? <select className="field small" aria-label="Show on the timeline" value={only}
+    onChange={e => setOnly(e.target.value as TimeOnly)}>
+    {choices.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+  </select> : null;
 }
 
 function dayLabel(at: number): string {
@@ -632,39 +547,69 @@ function SourceBody({
   autoOpen: boolean;
 }) {
   const [all, setAll] = useState(false);
-  const src = s.sourceId ? home.sources.find((x) => x.id === s.sourceId && (!s.projectId || x.projectId===s.projectId)) : undefined;
+  const [reading,read]=useState<string>();
+  const [editor,edit] = useState<FollowView>();
+  const src = sectionSource(s, home);
   if (!src) return <SourceSetup s={s} home={home} notify={notify} set={set} autoOpen={autoOpen} />;
-  const list = home.needs.filter((x) => x.type === 'message' && x.sourceId === src.id && (s.only !== 'ask' || x.ask));
-  const shown = all || fixed ? list : list.slice(0, FIRST);
+  const start = editor?.sources.find(source=>source.id===src.id);
+  if (editor && start) return <SourceForm project={EVERYWHERE_PROJECT} view={editor} setView={edit}
+    start={start} close={()=>edit(undefined)} notify={notify}/>;
+  const manage = src.projectId===EVERYWHERE
+    ? <button className="home-show" onClick={()=>api.follow(EVERYWHERE).then(view=>{
+        if (view.sources.some(source=>source.id===src.id)) edit(view);
+        else notify('This view is no longer available.');
+      },()=>notify('Couldn’t load this shared view. Try again.'))}>Edit view</button>
+    : <button className="home-show" onClick={()=>open(src.projectId,'inbox',undefined,undefined,src.id)}>Open in Inbox</button>;
+  const mark = sourceMark(src);
+  const conversation = mark==='gmail'||mark==='outlook'||mark==='slack'||src.purpose==='email';
+  const seen = new Set<string>();
+  const list = home.needs.filter(x=>x.type==='message' && x.projectId===src.projectId && x.sourceId===src.id)
+    .sort((a,b)=>b.at-a.at)
+    .filter(x=>{if (seen.has(x.id)) return false; seen.add(x.id); return true;})
+    .filter(x=>s.only!=='ask'||x.ask);
+  const shown = all || fixed ? list : list.slice(0,FIRST);
+  const {running,error,refreshNeeded,coverage} = src.status;
+  const {state:freshness,lastSuccessAt:success} = sourceFreshness(src);
+  const state = running ? 'Checking…' : error ? 'Check failed' : refreshNeeded ? 'Filters changed'
+    : freshness==='stale' ? 'Refresh due' : !src.enabled && !src.manual ? 'Paused' : !success ? 'Awaiting first check' : '';
+  const host = src.kind==='codex'?'Codex':src.kind==='slack'?'Direct':'Claude';
+  const range = src.lookbackDays===1?'24 hours':n(src.lookbackDays,'day');
+  const filtering = s.only==='ask'||(src.kind==='claude' && /waiting on my reply|need my reply/i.test(src.watch??''));
+  const details = [src.watch,coverage,src.manual?'Updates on demand':src.enabled?'Checks every '+src.everyMin+' minutes':undefined,error].filter(Boolean);
   return (
     <>
-      <div className={`muted hs-status${src.status.error ? ' bad' : ''}`}>
-        {src.status.running
-          ? 'Checking now…'
-          : src.status.error
-            ? src.status.error
-            : src.status.checkedAt
-              ? `Checked ${since(src.status.checkedAt)}`
-              : src.enabled
-                ? 'First check within a minute'
-                : src.manual ? 'No reads yet' : 'Paused in its Inbox'}
-        {' · '+(src.kind==='codex'?'Codex':src.kind==='slack'?'Direct Slack':'Claude')}{src.manual?' · On demand':''}
-        {src.project ? ` · ${src.project}` : ''}
+      <div className="home-source-status">
+        {state && <span role="status" className={error || refreshNeeded ? 'home-hint':''}>{state}</span>}
+        <span>{[src.project,host,filtering?'Waiting only':conversation?range:undefined,
+          success && (error||refreshNeeded?'Saved ':'Checked ')+since(success)].filter(Boolean).join(' · ')}</span>
+        {!!details.length && <details>
+          <summary>{error?'Why?':'Details'}</summary>
+          {!!list.length && manage}
+          {details.map((line,i)=><p key={i}>{line}</p>)}
+        </details>}
       </div>
-      {shown.length ? (
-        <div className="needs">
-          {shown.map((x) => (
-            <Need key={x.id} x={x} open={open} openThread={openThread} done={done} />
-          ))}
+      {reading && <SharedMessage project={EVERYWHERE} message={reading} close={()=>read(undefined)}/>}
+      {shown.length ? (src.binding?.scope.service==='jira' && shown.every(x=>x.jira) ?
+        <div className="jira-home">
+          {groupedRows(shown.map(x=>({...x,sourceId:src.id,kind:'new' as const})),item=>
+            <button className="reader-select" key={item.id} onClick={()=>item.projectId===EVERYWHERE ? read(item.id) : open(item.projectId,'inbox',undefined,item.id)}>
+              <IssueLine item={item}/>
+            </button>
+          )}
+        </div> :
+        conversation ? <div className="home-conversations">
+          {shown.map(x=><HomeRow key={x.id} x={x} pinned source={src} open={open} openThread={openThread} done={done}/>)}
+        </div> : <div className="needs">
+          {shown.map(x=><Need key={x.id} x={x} open={open} openThread={openThread} done={done}/>)}
         </div>
-      ) : src.status.checkedAt && !src.status.error ? (
-        <div className="home-clear">
-          <span className="home-clear-mark">✓</span>
-          {s.only === 'ask' ? 'Nobody is waiting on you here.' : 'Nothing open.'}
+      ) : !running && !error && !refreshNeeded && success ? (
+        <div className="home-quiet">
+          {filtering ? 'No open requests in this view.' : conversation ? 'No open conversations matched the last check.' : 'No open results in this view.'}
         </div>
       ) : null}
+      {!list.length && !running && manage}
       {!fixed && list.length > FIRST && (
-        <button className="btn ghost small home-more" onClick={() => setAll(!all)}>
+        <button className="home-show" onClick={() => setAll(!all)} aria-expanded={all}>
           {all ? 'Show fewer' : `Show all ${list.length}`}
         </button>
       )}
@@ -718,7 +663,7 @@ function SourceSetup({ s, home, notify, set, autoOpen }: { s: HomeSection; home:
       {preset.needs && <div className="tf-help">Choose a compatible account and preview the read before saving.</div>}
       <div className="gs-act">
         {[...fits, ...others].slice(0, 4).map((x) => (
-          <button key={x.id} className="btn small" onClick={() => use(x)}>
+          <button key={x.projectId+":"+x.id} className="btn small" onClick={() => use(x)}>
             Show {x.label}
             {x.project ? ` · ${x.project}` : ''}
           </button>
@@ -735,8 +680,7 @@ function SourceSetup({ s, home, notify, set, autoOpen }: { s: HomeSection; home:
 
 function AddPanel({ sections, home, add, apply, close }: { sections: HomeSection[]; home: HomeView; add: (s: Omit<HomeSection, 'id'>) => void; apply: (s: HomeSection[]) => void; close: () => void }) {
   const has = new Set(sections.map((s) => s.type));
-  const shownSources = new Set(sections.map((s) => s.sourceId).filter(Boolean));
-  const followed = home.sources.filter((x) => !shownSources.has(x.id));
+  const followed = home.sources.filter(x=>!sections.some(s=>s.sourceId===x.id && (!s.projectId || s.projectId===x.projectId)));
   const groups = [...new Set(CATALOG.map((c) => c.group))];
   return (
     <div className="card home-add">
@@ -758,6 +702,7 @@ function AddPanel({ sections, home, add, apply, close }: { sections: HomeSection
               return (
                 <button key={c.key} className="ha-item" disabled={added} onClick={() => add(c.make())}>
                   <span className="ha-name">
+                    {Object.hasOwn(SOURCE_PRESETS, c.key) && <BrandMark name={c.key.startsWith('slack-') ? 'slack' : c.key}/>}
                     {c.label}
                     {added && <span className="muted"> · on Home</span>}
                   </span>
@@ -773,8 +718,8 @@ function AddPanel({ sections, home, add, apply, close }: { sections: HomeSection
           <div className="ha-label">Sources you already follow</div>
           <div className="ha-items">
             {followed.map((x) => (
-              <button key={x.id} className="ha-item" onClick={() => add({ type: 'source', projectId: x.projectId, sourceId: x.id, only: 'all', cols: 6 })}>
-                <span className="ha-name">{x.label}</span>
+              <button key={x.projectId+":"+x.id} className="ha-item" onClick={() => add({ type: 'source', projectId: x.projectId, sourceId: x.id, only: 'all', cols: 6 })}>
+                <span className="ha-name"><BrandMark name={sourceMark(x)}/>{x.label}</span>
                 <span className="muted">
                   {x.kind === 'codex' ? 'Codex' : x.kind === 'slack' ? 'Direct Slack' : 'Claude Code'} · {x.project || 'All projects'}
                 </span>
@@ -819,8 +764,9 @@ function scrollBehavior(): ScrollBehavior {
 function Starter({ sections, add, more, dismiss }: { sections: HomeSection[]; add: (key: string) => void; more: () => void; dismiss: () => void }) {
   const has = (k: string) => sections.some((s) => s.type === k || s.preset === k);
   const picks: [string, string][] = [
-    ['slack-waiting', 'Slack replies'],
+    ['slack-waiting', 'Direct Slack replies'],
     ['gmail', 'Gmail'],
+    ['outlook', 'Outlook'],
     ['jira', 'Jira'],
     ['drive', 'Google Drive'],
     ['branches', 'Code branches'],
@@ -833,7 +779,7 @@ function Starter({ sections, add, more, dismiss }: { sections: HomeSection[]; ad
         <div className="hst-picks">
           {picks.filter(([k]) => !has(k)).map(([k, label]) => (
             <button key={k} className="btn small" onClick={() => add(k)}>
-              <Icon name="plus" size={13} /> {label}
+              <BrandMark name={k.startsWith('slack-') ? 'slack' : k} fallback="plus" size={14}/> {label}
             </button>
           ))}
           <button className="btn small ghost" onClick={more}>
@@ -876,15 +822,18 @@ const WIDTHS: [number, string][] = [
 ];
 
 
-function sectionTitle(s: HomeSection, home: HomeView): string {
+function sectionSource(s: HomeSection, home: HomeView) {
+  return s.sourceId ? home.sources.find(x => x.id === s.sourceId && (!s.projectId || x.projectId === s.projectId)) : undefined;
+}
+
+function sectionTitle(s: HomeSection, src?: HomeSource): string {
   if (s.type === 'widget') return s.title ?? 'Widget';
   if (s.title) return s.title;
-  if (s.type === 'numbers') return 'Numbers';
+  if (s.type === 'numbers') return 'Activity';
   if (s.type === 'needs') return 'Needs you';
   if (s.type === 'projects') return 'Projects';
   if (s.type === 'branches') return 'Code branches';
   if (s.type === 'timeline') return 'Timeline';
-  const src = s.sourceId ? home.sources.find((x) => x.id === s.sourceId && (!s.projectId || x.projectId===s.projectId)) : undefined;
   const preset = s.preset ? SOURCE_PRESETS[s.preset] : undefined;
   if (preset && preset.source.slackMode) return preset.title;
   return src ? `${src.label}${s.only === 'ask' ? ': waiting on you' : ''}` : (preset?.title ?? 'Source');
@@ -920,6 +869,7 @@ export function HomeView({
   useEffect(() => {if (previewJob && wv) {setMaker({job:previewJob,result:wv.widgets.find(w => w.spec.id === previewJob.expected?.id)});clearPreview?.();}},[previewJob,wv]);
   const [editing, setEditing] = useState(false);
   const [intro, setIntro] = useState(() => remembered(INTRO_KEY) !== 'seen');
+  const [historyOpen, showHistory] = useState(false);
   const [timeOnly, setTimeOnly] = useState<TimeOnly>('all');
   // A section just added that should open its setup form.
   const [setupId, setSetupId] = useState<string | undefined>(() => {
@@ -932,7 +882,17 @@ export function HomeView({
     }
   });
   const [adding, setAdding] = useState(false);
-  const [only, setOnly] = useState<Only>('all');
+  const [only, setOnly] = useState<Filter>();
+  const [activity, setActivity] = useState<Filter>();
+  const [ask, setAsk] = useState<boolean>();
+  const [peek, setPeek] = useState(false);
+  const askBox = useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if (ask && !editing) {
+      askBox.current?.scrollIntoView({block:'nearest'});
+      askBox.current?.querySelector('textarea')?.focus();
+    }
+  },[ask,editing]);
   const [branchOnly, setBranchOnly] = useState<BranchOnly>('all');
   const [drag, setDrag] = useState<string>();
   const [drop, setDrop] = useState<{ id: string; before: boolean }>();
@@ -1078,10 +1038,12 @@ export function HomeView({
   const header = (actions?: ReactNode) => (
     <div className="header drag home-toolbar">
       <h1>Home</h1>
+      <span className="home-today">{new Date().toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'})}</span>
       <span className="spacer" />
       <div className="home-hero-acts no-drag">
         {(editing||!home?.projects.length) && <button className="btn small ghost" onClick={explore}>Explore sample workspace</button>}
         {actions}
+        <ViewHelp tab="home" project="All projects" />
       </div>
     </div>
   );
@@ -1106,11 +1068,10 @@ export function HomeView({
   home = { ...full, needs: full.needs.filter((x) => !x.also) };
   const sections = layout.sections;
   const waiting = home.needs.filter((x) => x.ask).length;
-  const unanswered = home.needs.length - waiting;
-  const askProjects = new Set(home.needs.filter((x) => x.ask && x.projectId !== EVERYWHERE).map((x) => x.projectId)).size;
-  const date = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
-  const hasNeeds = sections.some((s) => s.type === 'needs');
-  const show = (o: Only) => {
+  const hasNeeds = sections.some(s=>s.type==='needs');
+  const hasActivity = sections.some(s=>s.type==='numbers');
+  const show = (o:Filter) => {
+    setActivity(undefined);
     setOnly(o);
     const section = needsRef.current;
     if (!section) return;
@@ -1137,14 +1098,15 @@ export function HomeView({
 
   const render = (s: HomeSection, i: number) => {
     if(!editing && s.type==='timeline' && !home.timeline.length && sections.length>1)return null;
-    const fixed = !!s.height;
+    const canFold = s.type === 'timeline' && i > 0 && hasActivity && !editing;
+    const folded = canFold && !historyOpen;
+    const fixed = !!s.height && !folded;
     let head: ReactNode = null;
     let body: ReactNode;
-    if (s.type === 'numbers') body = <Numbers home={home} show={hasNeeds ? show : undefined} open={open} follow={() => setAdding(true)} />;
-    else if (s.type === 'needs') {
-      head = <NeedsFilter home={home} only={only} setOnly={setOnly} />;
-      body = <Needs home={home} only={only} open={open} openThread={openThread} done={done} fixed={fixed} />;
-    } else if (s.type === 'projects') body = <Projects home={home} open={open} openThread={openThread} wide={s.cols >= 8} />;
+    const actions = {home,open,openThread,done,fixed};
+    if (s.type === 'numbers') body = <Activity {...actions} only={activity} select={setActivity} link={hasNeeds ? show : undefined}/>;
+    else if (s.type === 'needs') body = <Activity {...actions} only={only} select={setOnly} requestsOnly/>;
+    else if (s.type === 'projects') body = <Projects home={home} open={open} openThread={openThread} compact={hasActivity && i>0 && !editing}/>;
     else if (s.type === 'branches') {
       head = home.branches.length > 0 && <BranchesFilter home={home} only={branchOnly} setOnly={setBranchOnly} />;
       body = <Branches home={home} only={branchOnly} open={open} fixed={fixed} />;
@@ -1154,7 +1116,7 @@ export function HomeView({
     } else if (s.type === 'widget') {
       const r = s.widgetId ? shown[s.widgetId] : undefined;
       body = r ? (
-        <WidgetCard onReveal={restoredId === r.spec.id ? () => setRestoredId(undefined) : undefined} nav={{project:open,thread:openThread}}
+        <WidgetCard home onReveal={restoredId === r.spec.id ? () => setRestoredId(undefined) : undefined} nav={{project:open,thread:openThread}}
           r={r}
           scope={r.spec.projects?.length ? r.spec.projects.map(id => full.projects.find(p => p.id === id)?.name ?? 'Unavailable project').join(', ') : 'All projects'}
           asTable={asTable[r.spec.id]}
@@ -1172,7 +1134,7 @@ export function HomeView({
         </div>
       );
     } else {
-      const src = s.sourceId ? home.sources.find((x) => x.id === s.sourceId && (!s.projectId || x.projectId===s.projectId)) : undefined;
+      const src = sectionSource(s, home);
       head = src && (
         <button
           className="btn ghost small"
@@ -1184,7 +1146,8 @@ export function HomeView({
       );
       body = <SourceBody s={s} home={full} open={open} openThread={openThread} done={done} notify={notify} set={(patch) => change(s.id, patch)} fixed={fixed} autoOpen={setupId === s.id} />;
     }
-    const title = (s.type === 'widget' && s.widgetId && shown[s.widgetId]?.spec.title) || sectionTitle(s, home);
+    const source = s.type === 'source' ? sectionSource(s, home) : undefined;
+    const title = (s.type === 'widget' && s.widgetId && shown[s.widgetId]?.spec.title) || sectionTitle(s, source);
     const dropCls = drop?.id === s.id ? (drop.before ? ' drop-before' : ' drop-after') : '';
     return (
       <section
@@ -1201,7 +1164,7 @@ export function HomeView({
             : undefined
         }
         className={`hsec hsec-${s.type}${editing ? ' editing' : ''}${fixed ? ' fixed' : ''}${drag === s.id ? ' dragging' : ''}${dropCls}`}
-        style={{ gridColumn: `span ${s.cols}`, height: s.height }}
+        style={{ gridColumn: `span ${s.cols}`, height: folded ? undefined : s.height }}
         onDragOver={(e) => over(e, s.id)}
         onDrop={(e) => {
           if (!drag) return;
@@ -1247,31 +1210,31 @@ export function HomeView({
             </button>
           </div>
         )}
-        {s.type !== 'numbers' && (s.type !== 'widget' || !shown[s.widgetId!]) && (!editing || head) && (
+        {s.type !== 'numbers' && s.type !== 'needs' && (s.type !== 'widget' || !shown[s.widgetId!]) && (!editing || head) && (
           <div className="home-sec">
             {/* In customize mode the bar above names it. */}
-            <span className="home-sec-title">{editing ? '' : title}</span>
-            {head}
+            {canFold ? <button className="link-quiet home-history" aria-expanded={historyOpen} onClick={() => showHistory(!historyOpen)}>
+              <Icon name={historyOpen ? 'chevronDown' : 'chevronRight'} size={14}/>{title}
+              <span className="muted">{home.timeline.length} {home.timeline.length === 1 ? 'event' : 'events'}</span>
+            </button> : <span className="home-sec-title">{!editing && <>{source && <BrandMark name={sourceMark(source)}/>}{title}</>}</span>}
+            {!folded && head}
           </div>
         )}
-        <div className="hsec-body" data-snapshot-content={s.type === 'widget' ? '' : undefined}>{body}</div>
+        {!folded && <div className="hsec-body" data-snapshot-content={s.type === 'widget' ? '' : undefined}>{body}</div>}
         {/* Shown on hover, and always while customizing. */}
         <div className="hsec-rx" onPointerDown={(e) => resize(e, s.id, 'x')} title="Drag to change the width" />
-        <div className="hsec-ry" onPointerDown={(e) => resize(e, s.id, 'y')} onDoubleClick={() => change(s.id, { height: undefined })} title="Drag to change the height; double-click for auto" />
+        {!folded && <div className="hsec-ry" onPointerDown={(e) => resize(e, s.id, 'y')} onDoubleClick={() => change(s.id, { height: undefined })} title="Drag to change the height; double-click for auto" />}
       </section>
     );
   };
 
-  const summary = waiting
-    ? `${n(waiting, 'item')} waiting on you${askProjects > 1 ? ` across ${askProjects} projects` : ''}`
-    : home.threadCoverage
-      ? (home.threadCoverage === 'off' ? 'Agent scanning is turned off.' : 'Agent activity is unavailable.')
-      : unanswered ? n(unanswered, 'recent item') : 'Nothing is waiting on you.';
-  const jump = hasNeeds && !editing && (waiting > 0 || (!home.threadCoverage && unanswered > 0));
   return <>
     {header(<>
-      <button data-guide="widgets" className="btn small ask-widget" onClick={() => setMaker({})} title="Describe a number, chart, list or brief you want on Home, and it is made for you">
-        <Icon name="layers" size={15} /> Ask for a widget
+      {!editing && <button className="btn ghost small" aria-label="Ask across projects" title="Ask across projects" aria-expanded={!!ask} onClick={()=>setAsk(!ask)}>
+        <Icon name="message" size={15}/> <span>Ask<span className="home-long"> across projects</span></span>
+      </button>}
+      <button data-guide="widgets" aria-label="Ask for a widget" className="btn ghost small" onClick={() => setMaker({})} title="Describe a number, chart, list or brief you want on Home, and it is made for you">
+        <Icon name="layers" size={15} /><span className="home-long">Ask for a widget</span><span className="home-short">Widget</span>
       </button>
       {editing && <button className="btn small" onClick={() => setAdding(!adding)} aria-expanded={adding} title="Add Slack, email, Jira, Drive, code branches or a timeline">
         <Icon name="plus" size={15} /> Add section
@@ -1290,22 +1253,22 @@ export function HomeView({
     </>)}
     <div className="content home-content">
       <div className={`home${editing ? ' customizing' : ''}`}>
-        <div className="home-hero">
-          <div className="home-welcome">
-            <div className="home-date">{date}</div>
-            <h2>{greeting()}.</h2>
-            {jump ? <button className="home-sum" onClick={() => show(waiting ? 'waiting' : 'unanswered')}>
-              {summary}<Icon name="chevronRight" size={15} />
-            </button> : <span className="home-sum">{summary}</span>}
+        <div className="home-intro">
+          {(home.threadCoverage || home.trouble?.length>0) && <div role="status" className="home-notice">
+            <Icon name="activity" size={14}/>
+            <span>{home.trouble?.join(' ') || (home.threadCoverage==='off' ? 'Agent scanning is off.' : 'Agent activity is unavailable.')}</span>
+            <button onClick={openSettings}>Review sources</button>
+          </div>}
+          {!editing && !hasNeeds && !hasActivity && waiting>0 && <>
+            <button className="home-show" aria-expanded={peek} onClick={()=>setPeek(!peek)}>
+              {waiting} waiting on you <Icon name={peek?'chevronDown':'chevronRight'} size={14}/>
+            </button>
+            {peek && <Activity home={home} open={open} openThread={openThread} done={done} fixed={false} only={only} select={setOnly} requestsOnly/>}
+          </>}
+          <div ref={askBox} hidden={!ask || editing}>
+            {ask!==undefined && <AskAll openThread={openThread} projects={home.projects.map((p) => ({ id: p.id, name: p.name }))} pin={(question) => setMaker({ ask: question })} notify={notify} />}
           </div>
-          {home.threadCoverage && <button className="btn small ghost" onClick={openSettings}>Review agent sources</button>}
-          {home.trouble?.map((t) => (
-            <div key={t} className="home-trouble" role="status">
-              <Icon name="info" size={14} />{t}
-            </div>
-          ))}
-          {!editing && <AskAll openThread={openThread} projects={home.projects.map((p) => ({ id: p.id, name: p.name }))} pin={(question) => setMaker({ ask: question })} notify={notify} />}
-          {editing && <div className="muted home-edit-help">Drag ⠿ to move a section. Drag its right edge to make it wider or narrower, and its bottom edge to set its height. Changes save as you go.</div>}
+          {editing && <div className="muted home-edit-help">Drag the handle to move a section or its edges to resize. Changes save automatically.</div>}
         </div>
 
         {intro && editing && !adding && <Starter sections={sections} add={addKey} more={() => setAdding(true)} dismiss={dismissIntro} />}

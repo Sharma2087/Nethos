@@ -63,6 +63,53 @@ async function setup(t: TestContext, id: string, collectJira: Tracker['collect']
 const status = (view: WorkView, id: string) => view.trackers.find((tracker) => tracker.id === id)!;
 const epic = (view: WorkView, id = 'jira') => view.features.find((row) => row.tracker === id)!;
 
+test('visible Plan follows Jira across an empty sprint interval without waiting for another work-cache window', async (t) => {
+  const minute = 60_000;
+  let now = now0 + 4 * minute + 30_000;
+  t.mock.method(Date, 'now', () => now);
+  const id = 'rolling-jira-plan';
+  let reads = 0;
+  const engine = await setup(t, id, async ({ config }) => {
+    assert.equal(config.periods, 'current');
+    reads++;
+    if (reads === 1) return [];
+    if (reads === 3) throw new Error('Jira unavailable');
+    return [feature('jira', reads, false)];
+  }, async () => []);
+  const first = await engine.saveTracker(id, 'jira', { projects: 'AE', periods: 'current' });
+  assert.equal(epic(first), undefined);
+  for (let i = 0; i < 4; i++) {
+    now += minute;
+    await engine.work(id);
+  }
+  assert.equal(reads, 1, 'a new clock window must respect the source cache');
+  now += minute;
+  const [next, same] = await Promise.all([engine.work(id), engine.work(id)]);
+  assert.equal(reads, 2, 'the first poll after Jira expires should see the new sprint');
+  assert.equal(next, same);
+  assert.equal(epic(next).sp.remaining, 2);
+
+  now += minute;
+  await engine.work(id);
+  now += 4 * minute;
+  const offline = await engine.work(id);
+  assert.equal(status(offline, 'jira').complete, false);
+  assert.equal(epic(offline).scopeComplete, false);
+  assert.equal(epic(offline).sp.remaining, 2);
+  now += minute;
+  await engine.work(id);
+  assert.equal(reads, 3, 'an outage should not trigger rapid retries');
+  now += 4 * minute;
+  const recovered = await engine.work(id);
+  assert.equal(epic(recovered).sp.remaining, 4);
+  assert.equal(status(recovered, 'jira').complete, true);
+
+  await engine.saveTracker(id, 'jira', { enabled: false });
+  now += 6 * minute;
+  assert.equal(epic(await engine.work(id)), undefined);
+  assert.equal(reads, 4, 'a disabled source stays disabled');
+});
+
 test('a selected source refresh updates status, points, and the aggregate with the other source still cached', async (t) => {
   let now = now0;
   t.mock.method(Date, 'now', () => now);

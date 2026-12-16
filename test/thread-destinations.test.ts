@@ -95,6 +95,57 @@ test('an app launcher failure does not open a different destination or start a t
     assert.equal(delivery.canSend(x, true).ok, false);
 });
 
+test('the Codex queue requires an exact open main thread and an unambiguous destination', () => {
+  const nativeId = '01912345-0123-4567-890a-0123456789ab';
+  const s = chat({id:'codex:' + nativeId, nativeId, cwd:scratch, live:true});
+  const key = delivery.codexQueueTarget(s, 'working');
+  assert.ok(key);
+  for (const change of [{live:false}, {tool:'claude'}, {kind:'review'}, {closed:true}, {id:'codex:other'},
+    {id:'codex:exact-title',nativeId:'exact-title'}, {waiting:'Review permissions'}, {projectId:undefined},
+    {status:{strength:'stale'}}] as Partial<Session>[]) {
+    assert.equal(delivery.codexQueueTarget({...s,...change},'working'),undefined);
+  }
+  assert.equal(delivery.codexQueueTarget(s,'approval'),undefined);
+  assert.notEqual(delivery.codexQueueTarget({...s,branch:'other'},'working'),key);
+});
+
+test('native Codex queue accepts one literal follow-up without opening, resuming or silently using the mailbox', async t => {
+  const [{Coordinator}, {saveSettings, DEFAULT_SETTINGS}] = await Promise.all([import('../src/core/coord'), import('../src/core/settings')]);
+  const bin = path.join(scratch,'fake-codex'), log = path.join(scratch,'queue-log');
+  writeFileSync(bin, '#!' + process.execPath + '\n' + `
+    const args = process.argv.slice(2);
+    if (args.join(' ') === 'queue --help') { console.log('codex queue --thread ID --message TEXT'); process.exit(0); }
+    require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(args)+'\\n');
+    if (args.at(-1).includes('FAIL')) { console.error(args.at(-1)); process.exit(1); }`, {mode:0o700});
+  saveSettings({...DEFAULT_SETTINGS, agent:{...DEFAULT_SETTINGS.agent, codexPath:bin}});
+  t.after(()=>saveSettings(DEFAULT_SETTINGS));
+  const nativeId = '01912345-0123-4567-890a-0123456789ab';
+  const s = chat({id:'codex:' + nativeId, nativeId, cwd:scratch, live:true});
+  const project: Project = { id:'harbor', slug:'harbor', name:'Harbor', root:scratch, commonDir:'', baseBranch:'main', branches:[], worktrees:[], remotes:[], signals:[], sessionIds:[s.id], lastActivityAt:100 };
+  const snapshot = {generatedAt:Date.now(),projects:[project],sessions:[s],sources:[]} as unknown as Snapshot;
+  const settings = {coord:{ ...DEFAULT_SETTINGS.coord, send:false }};
+  const coord = new Coordinator({snapshot,current:async()=>snapshot,settings} as unknown as import('../src/core/engine').Engine);
+  const initial = await coord.thread(s.id);
+  assert.equal(initial.deliver.codexQueue,undefined);
+  assert.ok(initial.deliver.canEnableSending);
+  settings.coord.send = true;
+  const target = (await coord.thread(s.id)).deliver.codexQueue!;
+  assert.ok(target);
+  const reply = '--resume\nCheck "same name" and $PATH';
+  const post = (text: string) => coord.queueCodex(s.id,target,text,()=>{});
+  s.branch = 'changed';
+  await assert.rejects(post(reply), /changed/);
+  s.branch = undefined;
+  await assert.rejects(coord.queueCodex(s.id,target,reply,()=>{ throw new Error('stale draft'); }), /stale draft/);
+  await post(reply);
+  assert.deepEqual(JSON.parse(readFileSync(log,'utf8')), ['queue','--thread',nativeId,'--message='+reply]);
+  assert.deepEqual((await coord.thread(s.id)).deliver.queued,[]);
+  await assert.rejects(post('FAIL private message'), e => /before retrying/.test(String(e)) && !String(e).includes('private message'));
+  settings.coord.send = false;
+  await assert.rejects(post(reply),/changed/);
+  assert.equal(readFileSync(log,'utf8').trim().split('\n').length,2);
+});
+
 test('scratch window opens its selected synthetic chat only, and a launch leaves delivery history unchanged', async t => {
   const [{startServer}, {Engine}, {Follower}, {saveSettings, DEFAULT_SETTINGS}] = await Promise.all([
     import('../src/server'), import('../src/core/engine'), import('../src/core/follow'), import('../src/core/settings')]);

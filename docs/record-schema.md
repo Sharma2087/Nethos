@@ -97,7 +97,9 @@ Each check is `pass`, `fail` or `unknown`, with a reason. The verdict is `ready`
 
 ## Decisions and notes
 
-A line in `data/coord/<slug>/decisions.jsonl` is an answer **you** gave an agent: `v: 1`, `source: 'you'`, `id`, `at`, `threadId`, `tool`, `thread` (title), `branch`, `head`, `feature`, `question`, `answer`, `via` (`tool`, `draft`, `nethos`), `basis`. Lines written before 2026-11-15 have no `v` or `source`.
+Each line in `data/coord/<slug>/decisions.jsonl` records a question and a subsequent reply. A direct send uses `via: "nethos"` and `source: "you"`. A transcript observation uses `via: "tool"` or `via: "draft"` when the text matched a draft. Neither establishes the author, even if a legacy entry carries `source: "you"`. The reader ignores that attribution. The agent record uses only replies sent through Nethos.
+
+Other fields include `v`, `id`, `at`, `threadId`, `tool`, `thread`, `branch`, `head`, `feature`, `question`, `answer` and `basis`. Lines written before 2026-11-15 have no `v` or `source`.
 
 `RecordNote` (a line in `notes.jsonl`) is something an **agent** left: `id`, `at`, `thread`, `tool`, `title`, `verified`, `branch`, `head`, `kind` (`decision`, `handoff`, `risk`), `text` (one line, at most 600), `source: 'agent'`. At most 20 an hour per thread; the same note is not recorded twice.
 

@@ -45,7 +45,7 @@ export const toolKey = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, '_');
 /** `claude mcp list` lines: "name: target - ✔ Connected", with " — detail" after a failure. */
 export function parseMcpList(out: string): Omit<ConnectedTool, 'scope' | 'projects'>[] {
   const tools: Omit<ConnectedTool, 'scope' | 'projects'>[] = [];
-  for (const line of out.split('\n')) {
+  for (const line of out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').split('\n')) {
     const colon = line.indexOf(': ');
     if (colon <= 0) continue;
     const hit = STATES.map(([label, state]) => ({ at: line.lastIndexOf(` - ${label}`), label, state })).find((x) => x.at > colon);
@@ -76,16 +76,45 @@ function repoServers(root: string): string[] {
 }
 
 const listed = new Map<string, { at: number; tools: Omit<ConnectedTool, 'scope' | 'projects'>[] }>();
+const listings = new Map<string, symbol>();
+const pending = new Map<string, Promise<Omit<ConnectedTool,'scope'|'projects'>[]>>();
 
-async function list(cwd: string, fresh: boolean): Promise<Omit<ConnectedTool, 'scope' | 'projects'>[]> {
+/** An inherited API key hides claude.ai connectors, even for "mcp list".
+ * Use the CLI's own account for discovery and account tools only. Never change
+ * the parent process, configured gateways or the credentials for ordinary turns. */
+export function claudeConnectorEnv(input: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env = { ...input };
+  for (const key of ['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']) {
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
+  if (!env.ANTHROPIC_BASE_URL && !env.ANTHROPIC_PROFILE && !env.ANTHROPIC_AUTH_TOKEN && !env.CLAUDE_CODE_USE_BEDROCK &&
+      !env.CLAUDE_CODE_USE_VERTEX && !env.CLAUDE_CODE_USE_FOUNDRY) delete env.ANTHROPIC_API_KEY;
+  return env;
+}
+
+export async function listClaudeServers(cwd: string, fresh: boolean): Promise<Omit<ConnectedTool, 'scope' | 'projects'>[]> {
+  // Opening Connected tools while the startup check is running shares that check.
+  if (!fresh && pending.has(cwd)) return pending.get(cwd)!;
+  const query = queryClaudeServers(cwd, fresh);
+  pending.set(cwd, query);
+  try { return await query; }
+  finally { if (pending.get(cwd) === query) pending.delete(cwd); }
+}
+
+async function queryClaudeServers(cwd: string, fresh: boolean): Promise<Omit<ConnectedTool, 'scope' | 'projects'>[]> {
   const hit = listed.get(cwd);
   if (hit && !fresh && Date.now() - hit.at < 5 * 60_000) return hit.tools;
   const bin = claudeBinary();
   if (!bin) throw new Error('Claude Code CLI not found. Set its path in Settings.');
-  const res = await run(bin, ['mcp', 'list'], { cwd, env: childEnv(bin), timeoutMs: 90_000 });
+  const request = Symbol();
+  listings.set(cwd, request);
+  if (fresh) listed.delete(cwd);
+  const res = await run(bin, ['mcp', 'list'], { cwd, env: claudeConnectorEnv(childEnv(bin)), timeoutMs: 90_000 });
   const tools = parseMcpList(res.stdout);
+  const current = listings.get(cwd) === request;
+  if (current) listings.delete(cwd);
   if (!tools.length && res.code !== 0) throw new Error('Claude Code didn’t list its tools. Check its CLI path and sign-in, then choose Check again.');
-  listed.set(cwd, { at: Date.now(), tools });
+  if (current) listed.set(cwd, { at: Date.now(), tools });
   return tools;
 }
 
@@ -94,7 +123,7 @@ export async function connectedTools(projects: { id: string; root: string }[], f
   const cfg = claudeConfig();
   const user = new Set(Object.keys(cfg.mcpServers ?? {}));
   const out = new Map<string, ConnectedTool>();
-  for (const t of await list(HOME, fresh)) {
+  for (const t of await listClaudeServers(HOME, fresh)) {
     const scope: ConnectedTool['scope'] = t.name.startsWith('claude.ai ') ? 'claude.ai' : t.name.startsWith('plugin:') ? 'plugin' : user.has(t.name) ? 'user' : 'local';
     if (scope === 'local') continue;
     out.set(t.name, { ...t, scope, projects: [] });
@@ -105,7 +134,7 @@ export async function connectedTools(projects: { id: string; root: string }[], f
     own.map(async (p) => {
       const local = new Set(Object.keys(cfg.projects?.[p.root]?.mcpServers ?? {}));
       const repo = new Set(repoServers(p.root));
-      for (const t of await list(p.root, fresh).catch(() => [])) {
+      for (const t of await listClaudeServers(p.root, fresh).catch(() => [])) {
         if (!local.has(t.name) && !repo.has(t.name)) continue;
         const prev = out.get(`${p.id}\0${t.name}`);
         if (prev) continue;
@@ -123,6 +152,8 @@ export async function signInTool(cwd: string, name: string): Promise<void> {
   if (!bin) throw new Error('Claude Code CLI not found. Set its path in Settings.');
   const res = await run(bin, ['mcp', 'login', name], { cwd, env: childEnv(bin), timeoutMs: 5 * 60_000 });
   listed.clear();
+  listings.clear();
+  pending.clear();
   if (res.code !== 0) throw new Error((res.stderr || res.stdout).trim().slice(0, 300) || 'Sign-in didn’t finish.');
 }
 
@@ -167,7 +198,9 @@ export interface ToolUse {
 export interface ToolsView {
   tools: (ConnectedTool & { usedBy: ToolUse[] })[];
   /** Projects you can mark each tool relevant or not for. */
-  projects: { id: string; name: string; root: string }[];
+  projects: { id: string; name: string; root: string; trackers?: string[]; repositories?: {
+    provider:string;host:string;project:string;via:string;
+  }[] }[];
   hidden: Record<string, string[]>;
   slack: { saved: boolean; from?: string };
   /** When Claude Code last listed them; 0 before the first listing has come back. */

@@ -4,11 +4,21 @@
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { git, run } from '../util';
+import { git, run, type RunResult } from '../util';
 import type { Project } from '../types';
 import type { Reader } from './migrations';
 
 export const commitId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+// Only an intact -z result can establish a verdict. In particular, exit 1
+// without conflict paths is inconclusive, even when Git wrote a tree ID.
+export function mergeResult(result: Pick<RunResult, 'code' | 'stdout'>) {
+  const { code, stdout } = result;
+  if ((code !== 0 && code !== 1) || !stdout.endsWith('\0') || stdout.includes('\ufffd')) return;
+  const [tree, ...paths] = stdout.slice(0, -1).split('\0');
+  if (!commitId.test(tree) || paths.some(p => !p) || (code === 1) !== (paths.length > 0)) return;
+  return { tree, paths: [...new Set(paths)] };
+}
+
 export async function localHeads(project: Project) {
   const result = await git(project.root,['for-each-ref','--format=%(refname:strip=2)%00%(objectname)','refs/heads/']);
   if (result.code !== 0) throw Error('Local branch references could not be read.');
@@ -20,7 +30,7 @@ export async function localHeads(project: Project) {
   return heads;
 }
 
-async function isolatedRepo(project: Project, parent: string, base: string, checkout: boolean) {
+async function isolatedRepo(project: Pick<Project, "commonDir">, parent: string, base: string, checkout: boolean) {
   await mkdir(parent,{recursive:true,mode:0o700});
   const dir = await mkdtemp(path.join(parent, checkout ? 'landing-' : 'nethos-preview-'));
   // Only the source object database is shared during construction. Git uses the
@@ -41,13 +51,17 @@ async function isolatedRepo(project: Project, parent: string, base: string, chec
   } catch (error) { await rm(dir,{recursive:true,force:true}); throw error; }
 }
 
+export function openPreview(commonDir: string, base: string) {
+  return isolatedRepo({commonDir}, os.tmpdir(), base, false);
+}
+
 export async function withPreview<T>(project: Project, base: string, inspect: (read: Reader)=>Promise<T>): Promise<T> {
-  const repo = await isolatedRepo(project,os.tmpdir(),base,false);
+  const repo = await openPreview(project.commonDir, base);
   try { return await inspect(repo.read); }
   finally { await rm(repo.dir,{recursive:true,force:true}); }
 }
 
-export interface Rehearsal { tree?:string; state: 'included' | 'clean' | 'conflict' | 'unknown' | 'waiting'; paths: string[] }
+export interface Rehearsal { tree?:string; conflictCount?:number; state: 'included' | 'clean' | 'conflict' | 'unknown' | 'waiting'; paths: string[] }
 export async function rehearse(read: Reader, base: string, steps: {branch:string;head?:string}[]): Promise<Rehearsal[]> {
   let tip = base;
   let stopped = false;
@@ -55,14 +69,16 @@ export async function rehearse(read: Reader, base: string, steps: {branch:string
   for (const step of steps) {
     let state: Rehearsal['state'] = stopped ? 'waiting' : 'unknown';
     let paths: string[] = [];
+    let conflictCount: number | undefined;
     if (step.head && !stopped) {
       const contained = await read(['merge-base','--is-ancestor',step.head,tip]);
       if (contained.code === 0) state='included';
       else if (contained.code === 1) {
         const result = await read(['merge-tree','--write-tree','--name-only','--no-messages','-z',tip,step.head]);
-        const [tree,...names] = result.stdout.split('\0').filter(Boolean);
-        if (commitId.test(tree ?? '')) {
-          if (result.code === 1 && names.length) { state='conflict'; paths=names.slice(0,24); }
+        const merge = mergeResult(result);
+        if (merge) {
+          const {tree, paths: names} = merge;
+          if (result.code === 1 && names.length) { state='conflict'; conflictCount=names.length; paths=names.slice(0,24); }
           if (result.code === 0) {
             const commit = await read(['commit-tree',tree,'-p',tip,'-p',step.head,'-m','Landing rehearsal']);
             if (commit.code === 0 && commitId.test(commit.stdout.trim())) { tip=commit.stdout.trim(); state='clean'; }
@@ -75,7 +91,7 @@ export async function rehearse(read: Reader, base: string, steps: {branch:string
       const result=await read(['rev-parse',tip+'^{tree}']);
       if (result.code===0 && commitId.test(result.stdout.trim())) combined=result.stdout.trim();
     }
-    rows.push({state,paths,...(combined?{tree:combined}:{})});
+    rows.push({state,paths,...(conflictCount?{conflictCount}:{}),...(combined?{tree:combined}:{})});
     if (state==='unknown' || state==='conflict') stopped=true;
   }
   return rows;

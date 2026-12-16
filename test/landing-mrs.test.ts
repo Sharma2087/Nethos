@@ -14,6 +14,7 @@ import {
   nextForRequest,
   requestStatus,
   currentObservation,
+  sameIntegrationInputs,
 } from '../src/core/landing/progress';
 import { LandingSteps } from '../ui/src/views/LandingSteps';
 
@@ -223,7 +224,7 @@ test('the UI and branch handoff distinguish a later lane from the one needing re
   const policy = { ...emptyPolicy, waitForCI: true, forge: 'https://forge.example.invalid/team/ledger' };
   const render = (current: boolean) =>
     renderToStaticMarkup(
-      createElement(LandingSteps, { o, policy, current, openBranch: () => {}, openThread: () => {} }),
+      createElement(LandingSteps, { project:"demo", review:()=>null, o, policy, current, openBranch: () => {}, openThread: () => {} }),
     );
   assert.match(render(true), /Waiting for step 1/);
   assert.match(render(true), /Needs approval/);
@@ -243,4 +244,58 @@ test('the Guide routes GitLab questions to the one plan, including the limits', 
   assert.match(guide.answer, /Find open MRs/);
   assert.match(guide.answer, /Edit plan/);
   assert.match(guide.answer, /does not merge/);
+});
+
+test('integration results stay current only for the same project, target and both source commits', () => {
+  const input = {base, baseHead:result, pair:{project:'sample', left:{branch,head}, right:{branch:'other',head:other}, mergeFirst:branch}};
+  const branches = [{name:base,head:result},{name:branch,head},{name:'other',head:other}].map(b=>({...b,exists:true}));
+  const snapshot = {id:'sample',baseBranch:base,branches};
+  assert.ok(sameIntegrationInputs(snapshot,input));
+  assert.equal(sameIntegrationInputs(undefined,input),false);
+  assert.equal(sameIntegrationInputs({...snapshot,id:'unrelated'},input),false);
+  assert.equal(sameIntegrationInputs({...snapshot,baseBranch:'other'},input),false);
+  for (const ref of branches) {
+    for (const change of [{head:'f'.repeat(40)},{exists:false}]) {
+      assert.equal(sameIntegrationInputs({...snapshot,branches:branches.map(b=>b===ref ? {...b,...change} : b)},input),false);
+    }
+  }
+});
+
+test('the order shows GitLab conflicts even when the local rehearsal was clean and hides stale advice', () => {
+  const o: Observation = {
+    key:'test', production:'', next:'', facts:{},
+    rows:[{...row, landed:false, landedRevision:undefined, rehearsal:{state:'clean',paths:[]}}],
+    base, baseHead:result, focusBranch:branch, at:500,
+    forge:{targetHead:result, projectId:project, gates:[{branch,request:12,state:'opened',mergeStatus:'conflict'}]},
+  };
+  const render = (current:boolean) => renderToStaticMarkup(createElement(LandingSteps,{
+    project:'sample',review:()=>null, o,policy:emptyPolicy,current,openBranch:()=>{},openThread:()=>{},
+  }));
+  assert.match(render(true), /Conflict reported by GitLab/);
+  assert.match(render(false), /Recheck/);
+  assert.doesNotMatch(render(false), /Conflict reported by GitLab|aria-current="step"/);
+});
+
+test('a fresh target conflict opens the exact file only when earlier steps left the target unchanged', () => {
+  const file = 'src/service/example.ts';
+  const conflict = {...row, branch:'next', head:'b'.repeat(40), landed:false, landedRevision:undefined,
+    rehearsal:{state:'conflict' as const, paths:[file], conflictCount:1}};
+  const render = (state:'included'|'clean',current=true) => {
+    const o: Observation = {key:'test',production:'',next:'',facts:{},base,baseHead:result,at:500,focusBranch:'next',
+      rows:[{...row, landed:state==='included', rehearsal:{state,paths:[]}},conflict]};
+    return renderToStaticMarkup(createElement(LandingSteps,{
+      project:'sample',o,policy:emptyPolicy,current,openBranch:()=>{},openThread:()=>{},
+      review:(pair,path) => {
+        assert.equal(pair.left.head,result);
+        assert.equal(pair.left.branch,base);
+        assert.equal(pair.right.head,conflict.head);
+        assert.equal(path,file);
+        return 'Review conflict';
+      },
+    }));
+  };
+  assert.match(render('included'),/example\.ts<\/code>Review conflict/);
+  assert.match(render('clean'),/after 1 step/);
+  assert.doesNotMatch(render('clean'),/Review conflict/);
+  assert.doesNotMatch(render('included',false),/Review conflict|Against /);
 });

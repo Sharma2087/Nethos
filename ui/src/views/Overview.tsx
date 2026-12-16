@@ -1,20 +1,27 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { currentProjectConflicts } from '../projectSessions';
+import { MergeOrder } from './ThreadBranches';
+import { BrandMark } from '../BrandMark';
 import type { DesignJob } from '../../../src/core/widgets/drafts';
 import { workingAt } from '../format';
-import { StatusChip } from '../StatusChip';
-import { createContext, useContext, useState } from 'react';
+import { BranchRiskList } from './BranchComparison';
+import { ActivityList } from './OverviewActivity';
+import { overviewActivity, activityStatus, singleReviewTarget } from '../overviewFocus';
+import { threadsForReview } from '../coordinateThreads';
+import { StatusChip, useStatusClock } from '../StatusChip';
+import { createContext, useContext, useMemo, useState } from 'react';
 import { branchShows, type ViewModel, type BranchRow, type Filters } from '../model';
-import type { BaseHealth, Branch, FeatureView, Session, WorkView } from '../api';
+import type { CoordView, BaseHealth, Branch, FeatureView, Session, WorkView } from '../api';
 import type { Landed } from '../../../src/core/landed';
 import { AheadBehind, BranchName, StateBadge, ToolTag, toolColor, toolLabel } from '../bits';
 import { Icon } from '../icons';
 import { OPEN_STATES, SHOWS, ago, dateIn, isReady, tildify } from '../format';
+import { TargetHistory } from './TargetHistory';
 import { VerdictPill } from './Health';
 import { InboxSummary } from './InboxSummary';
 import { ProjectWidgets } from './ProjectWidgets';
-import { BranchComparison } from './BranchComparison';
 import { scopeSummary } from './TrackerFocus';
 import { HealthPill, SlowestNote, forecastText, slowestFeature } from './Plan';
 
@@ -40,24 +47,6 @@ function ThreadLink({ s, className = 't' }: { s: Session; className?: string }) 
   );
 }
 
-/** Threads on no branch of the project's repository, by the project folder they are in ('' for folders since deleted). */
-interface Loose {
-  folder: string;
-  mine: Session[];
-}
-
-function looseThreads(v: ViewModel, tool: string): Loose[] {
-  const branches = new Set(v.project.branches.map((b) => b.name));
-  const folders = [...(v.project.folders ?? [v.project.root])].sort((a, b) => b.length - a.length);
-  const by = new Map<string, Session[]>();
-  for (const s of v.visible) {
-    if (s.tool !== tool || (s.branch && branches.has(s.branch))) continue;
-    const folder = s.meta?.cwdMissing ? '' : (folders.find((f) => s.cwd === f || s.cwd.startsWith(f + '/')) ?? s.cwd);
-    by.set(folder, [...(by.get(folder) ?? []), s]);
-  }
-  return [...by].map(([folder, mine]) => ({ folder, mine })).sort((a, b) => b.mine[0].updatedAt - a.mine[0].updatedAt);
-}
-
 /**
  * The branches one thread made along the way, under that thread: a Claude thread starts on its
  * own claude/… branch and often goes on to cut feature/…, fix/… and integrate/… branches from it.
@@ -71,8 +60,6 @@ interface FamilyMember {
 
 interface Family {
   owner: Session;
-  /** Other threads of the same tool on these branches. */
-  others: Session[];
   open: FamilyMember[];
   done: FamilyMember[];
   /** Branches it made that are no longer in this repository (deleted, or made in another one). */
@@ -86,7 +73,7 @@ function memberKind(b: Branch, owner: Session): FamilyMember['kind'] {
   return b.noCommits || (b.exists && (b.lastCommitAt ?? 0) < (owner.createdAt ?? 0)) ? 'empty' : 'merged';
 }
 
-function threadFamilies(v: ViewModel, tool: string, filters: Filters): { families: Family[]; taken: Set<string> } {
+function threadFamilies(v: ViewModel, tool: string, filters: Filters): Family[] {
   const branchOf = new Map(v.project.branches.map((b) => [b.name, b]));
   const shown = new Set(v.visible.map((s) => s.id));
   const taken = new Set<string>();
@@ -95,11 +82,11 @@ function threadFamilies(v: ViewModel, tool: string, filters: Filters): { familie
   // shows the threads it matches.
   const threads = v.project.sessionIds
     .map((id) => v.byId.get(id))
-    .filter((s): s is Session => !!s && s.tool === tool && s.kind === 'main' && !!s.branches && (shown.has(s.id) || (!filters.q && !s.closed)))
+    .filter((s): s is Session => !!s && s.tool === tool && s.kind === 'main' && !!s.branches && (shown.has(s.id) || (filters.show === 'open' && !filters.q && !s.closed)))
     .sort((a, b) => b.updatedAt - a.updatedAt);
   // Newest thread first: a branch two threads touched belongs to the one working on it now.
   for (const s of threads) {
-    const names = s.branches!.filter((n) => !taken.has(n) && branchOf.has(n) && !branchOf.get(n)!.isBase);
+    const names = s.branches!.filter((n) => !taken.has(n) && branchOf.get(n)?.exists && !branchOf.get(n)!.isBase);
     const all = names.map((n) => ({
       b: branchOf.get(n)!,
       kind: memberKind(branchOf.get(n)!, s),
@@ -122,33 +109,29 @@ function threadFamilies(v: ViewModel, tool: string, filters: Filters): { familie
     const kids = new Map<string | undefined, FamilyMember[]>();
     for (const m of open) kids.set(parentOf(m.b.name), [...(kids.get(parentOf(m.b.name)) ?? []), m]);
     const tree: FamilyMember[] = [];
+    const visited = new Set<string>();
     const walk = (p: string | undefined, depth: number) => {
       for (const m of kids.get(p) ?? []) {
-        if (tree.includes(m)) continue;
+        if (visited.has(m.b.name)) continue;
+        visited.add(m.b.name);
         tree.push({ ...m, depth: Math.min(depth, 3) });
         walk(m.b.name, depth + 1);
       }
     };
     walk(undefined, 0);
-    for (const m of open) if (!tree.some((t) => t.b === m.b)) tree.push(m);
+    for (const m of open) if (!visited.has(m.b.name)) tree.push(m);
     families.push({
       owner: s,
-      others: [],
       open: tree,
       done: all.filter((m) => m.kind !== 'open'),
-      gone: s.branches!.filter((n) => !branchOf.has(n)).length,
+      gone: s.branches!.filter((n) => !branchOf.get(n)?.exists).length,
     });
   }
-  const owners = new Set(families.map((f) => f.owner.id));
-  for (const f of families) {
-    const mine = new Set([...f.open, ...f.done].map((m) => m.b.name));
-    f.others = v.visible.filter((s) => s.tool === tool && !owners.has(s.id) && !!s.branch && mine.has(s.branch));
-  }
-  return { families, taken };
+  return families;
 }
 
 const DONE_LABEL = {
-  merged: 'merged',
+  merged: 'in target',
   empty: 'no commits',
   closed: 'closed',
 } as const;
@@ -160,7 +143,6 @@ function FamilyCard({ f, v, tool, open }: { f: Family; v: ViewModel; tool: strin
   const empty = f.done.filter((m) => m.kind === 'empty').length;
   const closed = f.done.filter((m) => m.kind === 'closed').length;
   const total = f.open.length + f.done.length;
-  const threads = [f.owner, ...f.others];
   const here = f.owner.branch;
   const others = [
     ...new Set(
@@ -172,7 +154,7 @@ function FamilyCard({ f, v, tool, open }: { f: Family; v: ViewModel; tool: strin
   ];
   const dirty = f.open.reduce((n, m) => n + (m.b.dirty || 0), 0);
   const row = (m: FamilyMember) => (
-    <div
+    <button type="button"
       key={m.b.name}
       className={`fam-row ${m.kind}${m.b.name === here && workingAt(f.owner.status, Date.now()) ? ' on' : ''}`}
       style={m.depth ? { paddingLeft: 6 + (m.depth - 1) * 11 } : undefined}
@@ -196,21 +178,14 @@ function FamilyCard({ f, v, tool, open }: { f: Family; v: ViewModel; tool: strin
           <span className="muted">{!m.b.exists ? 'deleted' : DONE_LABEL[m.kind as keyof typeof DONE_LABEL]}</span>
         )}
       </span>
-    </div>
+    </button>
   );
   return (
-    <div className="fam" onClick={() => open(here && [...f.open, ...f.done].some((m) => m.b.name === here) ? here : (f.open[0] ?? f.done[0]).b.name)}>
-      <div className="fam-top">
-        <StatusChip status={f.owner.status} />
-        <ThreadLink s={f.owner} />
-        <span className="muted num">{ago(f.owner.updatedAt)}</span>
-      </div>
+    <div className="fam">
       <div className="fam-sum">
         <Icon name="branch" size={13} className="muted" />
-        <span className={`tag ${f.open.length ? 'open' : ''}`}>{f.open.length} not merged</span>
-        <span className={`tag ${merged ? 'merged' : ''}`}>
-          {merged} merged into {base}
-        </span>
+        <span className={`tag ${f.open.length ? 'open' : ''}`}>{f.open.length} open</span>
+        {merged > 0 && <span className="tag merged">{merged} in local {base}</span>}
       </div>
       <div className="fam-bar" aria-hidden="true">
         {f.open.length > 0 && <span className="open" style={{ flex: f.open.length / total }} />}
@@ -231,7 +206,7 @@ function FamilyCard({ f, v, tool, open }: { f: Family; v: ViewModel; tool: strin
             >
               <Icon name="chevronRight" size={12} />
               <span>
-                {f.done.length} done: {[merged && `${merged} merged`, empty && `${empty} with no commits`, closed && `${closed} closed`].filter(Boolean).join(', ')}
+                {f.done.length} done: {[merged && `${merged} included`, empty && `${empty} with no commits`, closed && `${closed} closed`].filter(Boolean).join(', ')}
                 {f.gone > 0 && <span className="muted"> · {f.gone} more no longer in this repo</span>}
               </span>
             </button>
@@ -240,13 +215,8 @@ function FamilyCard({ f, v, tool, open }: { f: Family; v: ViewModel; tool: strin
         )}
         {f.done.length === 0 && f.gone > 0 && <div className="fam-fold muted">{f.gone} more no longer in this repo</div>}
       </div>
-      {(f.others.length > 0 || others.length > 0 || dirty > 0) && (
+      {(others.length > 0 || dirty > 0) && (
         <div className="also">
-          {f.others.length > 0 && (
-            <span className="tag" title={f.others.map((s) => s.title).join('\n')}>
-              +{f.others.length} other thread{f.others.length > 1 ? 's' : ''}
-            </span>
-          )}
           {others.map((t) => (
             <span key={t} className="tag warn" title="Another tool is also working on these branches">
               also {toolLabel(t)}
@@ -272,7 +242,7 @@ interface RecapRow {
 const HOW: Record<RecapRow['how'], { label: string; title: string }> = {
   merge: { label: 'merge commit', title: 'A merge commit on the base branch took it in' },
   direct: { label: 'fast-forward', title: 'The base branch moved onto its commits' },
-  copy: { label: 'rebased copy', title: 'Its commits reached base as rebased or cherry-picked copies; the time is its last commit' },
+  copy: { label: 'matching patches', title: 'Equivalent changes. The date is the original commit date. Inclusion of the commit is unverified.' },
   closed: { label: 'closed', title: 'You closed it in Nethos; nothing in git changed' },
 };
 
@@ -296,21 +266,26 @@ function branchThreads(v: ViewModel): (name: string) => Session | undefined {
  * What landed on the base branch, by the thread it came from: the recap under the lanes (last 7
  * days), or everything in the window with Done picked (closed branches too).
  */
-function MergedRecap({ v, filters, open, days, windowDays }: { v: ViewModel; filters: Filters; open: (b: string) => void; days?: number; windowDays?: number }) {
+function MergedRecap({ v, filters, open, days, windowDays, resetFilters }: { v: ViewModel; filters: Filters; open: (b: string) => void; days?: number; windowDays?: number; resetFilters?: () => void }) {
   const [all, setAll] = useState(false);
-  const base = v.project.baseBranch;
   const done = !days;
-  const from = days ? Date.now() - days * 86_400_000 : 0;
+  const from = Date.now() - (days ?? windowDays ?? 30) * 86_400_000;
   const branchOf = new Map(v.project.branches.map((b) => [b.name, b]));
   const threadOf = branchThreads(v);
   const rows: RecapRow[] = (v.project.landed ?? [])
     .filter((l) => l.at >= from)
     .map((l) => ({ branch: l.branch, at: l.at, how: l.how, subject: l.subject, deleted: l.deleted, b: branchOf.get(l.branch) }));
-  if (done) for (const b of v.project.branches) if (b.state === 'closed' && !b.isBase) rows.push({ branch: b.name, at: b.closedAt ?? b.lastActivityAt, how: 'closed', b });
+  if (done) {
+    const recorded = new Set(rows.map(r => r.branch));
+    for (const b of v.project.branches) {
+      if (b.state !== 'closed' || b.isBase || recorded.has(b.name) || !b.closedAt || b.closedAt < from) continue;
+      rows.push({ branch: b.name, at: b.closedAt, how: 'closed', b });
+    }
+  }
   const q = filters.q.toLowerCase();
   const shown = rows
     .map((r) => ({ ...r, thread: r.branch ? threadOf(r.branch) : undefined }))
-    .filter((r) => (r.thread ? filters.tools.includes(r.thread.tool) : v.allTools))
+    .filter((r) => (r.thread ? (v.allTools || filters.tools.includes(r.thread.tool)) : v.allTools))
     .filter((r) => !q || [r.branch, r.subject, r.thread?.title].some((t) => t?.toLowerCase().includes(q)))
     .sort((a, b) => b.at - a.at);
 
@@ -325,30 +300,20 @@ function MergedRecap({ v, filters, open, days, windowDays }: { v: ViewModel; fil
   const threads = ordered.filter((g) => g.thread).length;
   const LIMIT = 5;
   const visible = all ? ordered : ordered.slice(0, LIMIT);
-  const merged = shown.filter((r) => r.how !== 'closed').length;
-  const closed = shown.length - merged;
+
 
   if (!done && !shown.length) return null;
-  return (
-    <>
-      <div className="section-title">
-        {done ? 'Merged and closed' : 'Merged this week'}{' '}
-        <span className="hint">
-          {merged} branch{merged === 1 ? '' : 'es'} into {base}
-          {closed ? ` · ${closed} closed` : ''}
-          {threads ? ` · from ${threads} thread${threads === 1 ? '' : 's'}` : ''} · {done ? `last ${windowDays ?? 30} days` : 'last 7 days'}
-        </span>
-      </div>
+  const content = <>
       {!shown.length ? (
-        <div className="empty">
-          Nothing landed on {base} in the last {windowDays ?? 30} days.
+        <div className="activity-empty" role="status">
+          {rows.length ? 'No branch activity matches these filters.' : 'No branch activity recorded in this view.'}
         </div>
       ) : (
         <table className="table recap">
           <thead>
             <tr>
               <th>Branch</th>
-              <th>How it landed</th>
+              <th>Evidence</th>
               <th className="r">When</th>
             </tr>
           </thead>
@@ -362,7 +327,7 @@ function MergedRecap({ v, filters, open, days, windowDays }: { v: ViewModel; fil
                       <ThreadLink s={g.thread} />
                     </>
                   ) : (
-                    <span className="t muted">Other branches · no thread Nethos tracks made them</span>
+                    <span className="t muted">No linked thread</span>
                   )}
                   <span className="muted num">
                     {g.rows.length} branch{g.rows.length === 1 ? '' : 'es'}
@@ -401,117 +366,58 @@ function MergedRecap({ v, filters, open, days, windowDays }: { v: ViewModel; fil
           {all ? 'Show fewer' : `Show all ${shown.length} branches`}
         </button>
       )}
-    </>
-  );
+  </>;
+  const summary = <span>
+    {shown.length} {shown.length === 1 ? 'record' : 'records'}
+    {!!threads && ` · from ${threads} thread${threads === 1 ? '' : 's'}`}
+  </span>;
+  if (done) return <>
+    <div className="section-title">Branch history <span className="hint">
+      {shown.length > 0 && <>{summary} · </>}Last {windowDays ?? 30} days{(!v.allTools || q) && ' · Filtered'}
+    </span>
+      {resetFilters && <button type="button" className="link-quiet" onClick={resetFilters}>Reset to recent sessions</button>}
+    </div>
+    {content}
+  </>;
+  return <details className="overview-metrics overview-history">
+    <summary><Icon name="chevronRight" size={14}/>Branch activity by thread · 7 days{summary}</summary>
+    {content}
+  </details>;
 }
 
 function Threads({ mine, dots }: { mine: Session[]; dots?: boolean }) {
+  const [limit, setLimit] = useState(4);
   return (
-    <ul>
-      {mine.slice(0, 3).map((s) => (
+    <ul className="activity-threads">
+      {mine.slice(0, limit).map((s) => (
         <li key={s.id} className={dots ? 'dotted' : undefined}>
-          {dots && <span className="dot" style={{ background: toolColor(s.tool) }} title={toolLabel(s.tool)} />}
+          {dots && <BrandMark name={s.tool} size={14}/>}
           <ThreadLink s={s} />
           <span className="muted num">{ago(s.updatedAt)}</span>
         </li>
       ))}
-      {mine.length > 3 && <li className="muted">+{mine.length - 3} more</li>}
+      {mine.length > 4 && <li><button type="button" className="activity-more" onClick={e => {
+        e.stopPropagation();
+        setLimit(limit >= mine.length ? 4 : limit + 10);
+      }}>{limit >= mine.length ? 'Show fewer threads' : 'Show more threads (' + (mine.length - limit) + ')'}</button></li>}
     </ul>
   );
 }
 
-function Lane({
-  tool,
-  v,
-  rows,
-  families,
-  loose,
-  repo,
-  open,
-  windowLabel,
-}: {
-  tool: string;
-  v: ViewModel;
-  rows: { r: BranchRow; mine: Session[] }[];
-  families: Family[];
-  loose: Loose[];
-  /** The project has a git repository, so branches apply. */
-  repo: boolean;
-  open: (b: string) => void;
-  windowLabel: string;
-}) {
-  const all = [...new Set([...families.flatMap((f) => [f.owner, ...f.others]), ...rows.flatMap((x) => x.mine), ...loose.flatMap((x) => x.mine)])];
-  const live = all.filter((s) => s.live).length;
-  const branchCount = rows.length + families.reduce((n, f) => n + f.open.length + f.done.length, 0);
-  // Families and single branches together, newest thread first.
-  const items = [...families.map((f) => ({ t: f.owner.updatedAt, f, x: undefined })), ...rows.map((x) => ({ t: x.mine[0].updatedAt, f: undefined, x }))].sort((a, b) => b.t - a.t);
-  return (
-    <section className="lane">
-      <div className="lane-head">
-        <span className="dot" style={{ background: toolColor(tool), width: 10, height: 10 }} />
-        {toolLabel(tool)}
-        <span className="stats num">
-          {repo && `${branchCount} branch${branchCount === 1 ? '' : 'es'} · `}
-          {all.length} session{all.length === 1 ? '' : 's'}
-          {live ? ` · ${live} open` : ''}
-        </span>
-      </div>
-      <div className="lane-body">
-        {all.length === 0 && (
-          <div className="empty">
-            No {toolLabel(tool)} threads · {windowLabel.toLowerCase()}
-          </div>
-        )}
-        {items.slice(0, LANE_LIMIT).map(({ f, x }) => {
-          if (f) return <FamilyCard key={`f:${f.owner.id}`} f={f} v={v} tool={tool} open={open} />;
-          const { r, mine } = x!;
-          const others = [...new Set(r.sessions.filter((s) => s.tool !== tool).map((s) => s.tool))];
-          const top = mine[0];
-          return (
-            <div key={r.b.name} className="bcard" onClick={() => open(r.b.name)}>
-              <div className="bcard-top">
-                <StatusChip status={top.status} />
-                <BranchName name={r.b.name} short />
-                <AheadBehind b={r.b} base="base" />
-              </div>
-              {r.b.state !== 'working' && r.b.state !== 'active' && !r.b.isBase && (
-                <div style={{ marginTop: 2 }}>
-                  <StateBadge workingSeenAt={r.b.workingSeenAt} state={r.b.state} evidence={r.b.evidence} />
-                </div>
-              )}
-              <Threads mine={mine} />
-              {(others.length > 0 || r.dirty > 0 || r.b.near) && (
-                <div className="also">
-                  {others.map((t) => (
-                    <span key={t} className="tag warn" title="Another tool is also working on this branch">
-                      also {toolLabel(t)}
-                    </span>
-                  ))}
-                  {r.dirty > 0 && <span className="tag">{r.dirty} uncommitted</span>}
-                  {r.b.near && (
-                    <span className="tag" title="Detached checkout; closest branch">
-                      near {r.b.near}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          );
-        })}
-        {items.length > LANE_LIMIT && <div className="lane-more muted">+{items.length - LANE_LIMIT} more in Branches</div>}
-        {loose.map(({ folder, mine }) => (
-          <div key={folder} className="bcard loose" title={folder ? tildify(folder) : 'Their checkouts were deleted, so their branch is unknown'}>
-            <div className="bcard-top">
-              <StatusChip status={mine[0].status} />
-              <span className="branch-name">{folder ? folder.split('/').pop() : 'Deleted checkouts'}</span>
-              <span className="muted">{!folder ? 'folder gone' : repo ? 'no branch' : 'folder'}</span>
-            </div>
-            <Threads mine={mine} />
-          </div>
-        ))}
-      </div>
-    </section>
-  );
+function BranchDetail({ r, tool, base, open }: { r: BranchRow; tool: string; base: string; open: (b: string) => void }) {
+  const others = [...new Set(r.sessions.filter(s => s.tool !== tool).map(s => s.tool))];
+  return <>
+    <button className="activity-branch" type="button" onClick={() => open(r.b.name)}>
+      <Icon name="branch" size={14}/><BranchName name={r.b.name}/>
+      <AheadBehind b={r.b} base={base}/><Icon name="arrowUpRight" size={14}/>
+    </button>
+    <div className="activity-state">
+      {!r.b.isBase && <><span>Branch</span><StateBadge workingSeenAt={r.b.workingSeenAt} state={r.b.state} evidence={r.b.evidence}/></>}
+      {others.map(t => <ToolTag key={t} tool={t}/>)}
+      {r.dirty > 0 && <span>{r.dirty} uncommitted</span>}
+      {r.b.near && <span>near {r.b.near}</span>}
+    </div>
+  </>;
 }
 
 /** One branch in a feature lane: who is on it, from any tool. */
@@ -620,14 +526,15 @@ function FeatureLanes({ v, work, open, openFeature, windowLabel }: { v: ViewMode
 
 const LANES_BY = 'nethos-lanes-by';
 
-export function OverviewView({ inbox,openInbox,
+export function OverviewView({ inbox,openInbox, resetFilters,
   v,
   filters,
   open,
   goto,
   health,
   work,
-  waiting,
+  coord,
+  coordFailed,
   openFeature,
   windowDays,
   openThread,
@@ -635,6 +542,7 @@ export function OverviewView({ inbox,openInbox,
   widgetAsk,
   clearWidgetAsk, previewJob, clearPreview,
 }: {
+  resetFilters?: () => void;
   inbox?: import('../api').FollowView;
   openInbox?:(id?:string,message?:string)=>void;
   v: ViewModel;
@@ -645,7 +553,8 @@ export function OverviewView({ inbox,openInbox,
   health?: BaseHealth;
   work?: WorkView;
   /** Threads waiting on you, from the coordinator. */
-  waiting?: number;
+  coord?: CoordView;
+  coordFailed?: boolean;
   /** How far back the scan reaches, in days. */
   windowDays?: number;
   openThread?: (id: string) => void;
@@ -655,15 +564,18 @@ export function OverviewView({ inbox,openInbox,
 }) {
   // The tiles count the whole project whatever the filters: a headline must not change meaning with a filter.
   const threads = v.project.sessionIds.map((id) => v.byId.get(id)).filter((s): s is Session => !!s && s.kind === 'main' && !s.closed);
+  const clock = useStatusClock();
+
+  const requests = coord && threadsForReview(coord.threads, clock, coord.items);
+  const waiting = requests?.length;
   const live = threads.filter((s) => s.live);
-  const busy = threads.filter(s => workingAt(s.status, Date.now()));
+  const busy = threads.filter(session => activityStatus({session}, clock).kind === 'running');
   const branches = v.project.branches.filter((b) => !b.isBase && OPEN_STATES.includes(b.state));
   // Ready is counted on evidence; an idle branch the evidence does not back is counted beside it.
   const count = (st: string) => branches.filter((b) => (st === 'ready' ? isReady(b) : b.state === st)).length;
   const idle = branches.filter((b) => b.state === 'ready' && !isReady(b)).length;
   const slowest = slowestFeature(work);
   const windowLabel = SHOWS.find((w) => w.id === filters.show)?.label ?? '';
-  const now = work?.features.filter((f) => f.lane === 'now') ?? [];
   const repo = !!v.project.commonDir;
   const planned = work?.features.some((f) => f.hasStatus);
   const [by, setBy] = useState<'tool' | 'feature'>(() => {
@@ -684,189 +596,175 @@ export function OverviewView({ inbox,openInbox,
   // By feature needs a repository's branches and features to put them under.
   const byFeature = by === 'feature' && repo && !!work?.features.length;
 
-  const availableLanes = ['claude', 'codex', 'cursor']
-    .filter((t) => filters.tools.includes(t))
-    .map((tool) => {
-      const { families, taken } = repo ? threadFamilies(v, tool, filters) : { families: [], taken: new Set<string>() };
-      return {
-        tool,
-        families,
-        rows: v.rows
-          .filter((r) => !taken.has(r.b.name))
-          .map((r) => ({ r, mine: r.sessions.filter((s) => s.tool === tool) }))
-          .filter((x) => x.mine.length > 0)
-          .sort((a, b) => b.mine[0].updatedAt - a.mine[0].updatedAt),
-        loose: looseThreads(v, tool),
-      };
-    });
-
+  // A thread whose checkout is merged can still own open branches.
+  const families = useMemo(() => {
+    const tools = new Set([...v.byId.values()].filter(s => s.branches?.length && (v.allTools || filters.tools.includes(s.tool))).map(s => s.tool));
+    return new Map([...tools].flatMap(tool => threadFamilies(v, tool, filters)).map(f => [f.owner.id, f]));
+  }, [v, filters]);
+  const focus = useMemo(() => overviewActivity([...v.visible, ...[...families.values()].map(f => f.owner)], coord, clock, v.byId),
+    [v.visible, families, coord, clock, v.byId]);
+  const direct = openThread && singleReviewTarget(focus, requests);
+  const threadDetail = (s: Session) => {
+    const family = families.get(s.id);
+    if (family) return <FamilyCard f={family} v={v} tool={s.tool} open={open}/>;
+    const branch = v.project.branches.find(b => b.name === s.branch);
+    if (branch) {
+      const row = v.rows.find(r => r.b === branch) ?? { b: branch, sessions: [s], dirty: branch.dirty };
+      return <BranchDetail r={row} tool={s.tool} base={v.project.baseBranch} open={open}/>;
+    }
+    return <div className="muted">{s.meta?.cwdMissing ? 'Checkout deleted' : tildify(s.cwd)}{s.branch && ' · ' + s.branch}</div>;
+  };
   const tracked = work?.trackers.filter(t => t.enabled && (t.id === 'jira' || t.id === 'linear' || (t.id === 'docs' && t.config.ledgerFiles))) ?? [];
-  const populated = availableLanes.filter(l=>l.families.length||l.rows.length||l.loose.length);
-  const lanes = populated.length ? populated : availableLanes;
-  const hot = v.project.signals.filter((s) => s.rule === 'shared-branch' || s.severity === 'risk').slice(0, 6);
+  const healthAlert = health?.verdict === 'failing';
+  // These are repository checks. Filtering the conversation list must not conceal a conflict.
+  const conflicts = useMemo(() => currentProjectConflicts(v.project), [v.project]);
+  const otherRisks = v.project.signals.filter(s => s.overlap?.merge !== 'conflict' && s.severity === 'risk');
+  const [showConflicts, setShowConflicts] = useState(false);
+  const [conflictLimit, more] = useState(8);
+  const viewSwitch = repo && !!work?.features.length && (
+    <button className="btn small ghost" type="button" onClick={() => pickBy(byFeature ? 'tool' : 'feature')}>
+      {byFeature ? 'Show threads' : 'By feature'}
+    </button>
+  );
 
   return (
     <OpenThread.Provider value={openThread ?? (() => {})}>
-      {health && (
-        <div className={`health-strip ${health.verdict}`} onClick={() => goto('health')}>
+      {v.project.mergePriority && <MergeOrder key={v.project.mergePriority.id} first={v.project.mergePriority}
+        openThread={v.project.sessionIds.includes(v.project.mergePriority.thread) ? openThread : undefined}/>}
+      {coordFailed && <div className="focus-failure" role="status">Couldn’t refresh questions. <button className="link-quiet" onClick={() => goto('coord')}>Check Coordinate</button></div>}
+      {health && healthAlert && (
+        <button type="button" className={`health-strip overview-health ${health.verdict}`} onClick={() => goto('health')}>
           <VerdictPill v={health.verdict} />
-          <span>
-            <code>{health.branch}</code> · {health.summary}
-          </span>
+          <span>{health.summary}</span>
           <span className="spacer" />
-          <span className="muted">
-            {health.landings.length} landed this week
-            {health.reverts.length ? ` · ${health.reverts.length} revert${health.reverts.length > 1 ? 's' : ''}` : ''} →
-          </span>
+          <span className="muted">Review checks →</span>
+        </button>
+      )}
+      {(!!waiting || (repo && !!(conflicts.length || otherRisks.length))) && <section className="overview-checks" aria-label="Needs attention">
+        <div>
+          {!!waiting && <button className="overview-queue" type="button"
+            onClick={() => direct && openThread ? openThread(direct.threadId) : goto('coord')}
+            title={direct ? 'Open thread · ' + direct.title : 'Open the review queue in Coordinate'}>
+            <Icon name="message" size={15}/>
+            {direct ? (direct.kind === 'approval' ? 'Review approval' : 'Review question') :
+              'Review ' + waiting + (requests?.every(r => r.phase === 'asked') ? (waiting === 1 ? ' question' : ' questions') : (waiting === 1 ? ' request' : ' requests'))}
+            {direct && <span>{direct.title}</span>}
+            <Icon name="chevronRight" size={14}/>
+          </button>}
+          {!!conflicts.length && <button className="overview-conflict-toggle" aria-expanded={showConflicts}
+            onClick={()=>{setShowConflicts(!showConflicts);more(8);}}>
+            <Icon name={showConflicts?'chevronDown':'chevronRight'} size={16}/>
+            <Icon name="merge" size={16}/>
+            <strong>Merge conflicts</strong>
+            <span>{conflicts.length} branch {conflicts.length===1?'pair':'pairs'}</span>
+          </button>}
+          {!!otherRisks.length && <button type="button" className="link-quiet overview-other-risks" onClick={()=>goto('health')} title={otherRisks[0].detail}>
+            {conflicts.length ? otherRisks.length + (otherRisks.length === 1 ? ' other risk' : ' other risks') : otherRisks[0].title + (otherRisks.length>1?' +'+(otherRisks.length-1):'')}
+            <Icon name="chevronRight" size={14}/>
+          </button>}
         </div>
-      )}
-      <div className="kpis" style={{gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,175px),1fr))'}}>
-        <button type="button" className="kpi tone-gold section-surface" onClick={() => goto('coord')}>
-          <span className="label">Waiting on you</span>
-          <span className="value">{waiting??threads.filter(s => s.status?.status === 'needs-you').length}</span>
-          <span className="foot">
-            {busy.length ? `${busy.length} working right now` : 'none mid-turn'} · {live.length} open
-          </span>
-        </button>
-        {repo ? (
-          <>
-            <button type="button" className="kpi" onClick={() => goto('work')}>
-              <span className="label">Open branches</span>
-              <span className="value">{branches.length}</span>
-              <span className="foot">
-                {count('working')} working · {count('active')} in progress
-              </span>
-            </button>
-            <button type="button" className="kpi" onClick={() => goto('merge')}>
-              <span className="label">Merge order</span>
-              <span className="value">{count('ready')}</span>
-              <span className="foot">
-                local candidates · {idle ? `${idle} idle · ` : ''}
-                {count('stalled')} stalled
-              </span>
-            </button>
-          </>
-        ) : (
-          <button type="button" className="kpi" onClick={() => goto('work')}>
-            <span className="label">Open threads</span>
-            <span className="value">{threads.filter((s) => s.activity !== 'idle').length}</span>
-            <span className="foot">active this week · no git repository, so no branches to merge</span>
-          </button>
-        )}
-        {planned && <><button type="button" className="kpi" onClick={() => goto('plan')}>
-          <span className="label">Tickets done · 7 days</span>
-          <span className="value">{work ? work.progress.incomplete ? '—' : work.velocity.done7 : '…'}</span>
-          <span className="foot">{work?.progress.incomplete ? 'Source refresh incomplete' : work ? `${work.velocity.estimates?.complete ? `${work.velocity.sp7} estimate units · ` : ''}${work.velocity.done30} in 30 days` : 'reading trackers'}</span>
-        </button>
-        <button type="button" className="kpi tone-indigo section-surface" onClick={() => goto('forecast')}>
-          <span className="label">Now + Next done in</span>
-          <span className="value" style={{ fontSize: 20 }}>
-            {!work ? '…' : work.progress.incomplete ? 'Awaiting refresh' : planned ? forecastText(work.velocity.forecast) : 'No plan yet'}
-          </span>
-          <span className="foot">
-            {!work ? '' : work.progress.incomplete ? work.velocity.forecastWhy : !planned ? 'no tracker has found any tickets' : work.velocity.forecast ? `${work.velocity.remaining.tickets} tickets · 85% of replays by ${dateIn(work.velocity.forecast.p85)}` : work.velocity.forecastWhy || ''}
-          </span>
-          {slowest && !work?.progress.incomplete && <SlowestNote f={slowest} />}
-        </button></>}
-      </div>
-
-      {tracked.length > 0 && <div className="tw-overview-scope">
-        <strong>Tracked work</strong>
-        <div>{tracked.map(t => <div key={t.id}>
-          <span>{t.label} · {t.tickets} ticket{t.tickets === 1 ? '' : 's'}</span>
-          {(t.error || t.complete === false) && <span className="warn-text"> · Check refresh</span>}
-          {scopeSummary(t) && <span className="muted"> · {scopeSummary(t)}</span>}
-        </div>)}</div>
-        <button className="btn small" onClick={() => goto('plan')}>Open Plan</button>
-      </div>}
-
-      {openInbox && <InboxSummary key={'inbox-'+v.project.id} project={v.project.id} view={inbox} open={openInbox} notify={notify}/>}
-      <ProjectWidgets previewJob={previewJob} clearPreview={clearPreview} key={v.project.id} project={v.project} nav={{ project: (_id, tab, branch) => { if (branch) open(branch); else if (tab) goto(tab); }, thread: (id) => openThread?.(id) }} notify={notify} startAsk={widgetAsk} clearStartAsk={clearWidgetAsk} />
-
-      {now.length > 0 && (
-        <>
-          <div className="section-title">
-            Features in flight <span className="hint">the Now lane · click one in Plan for tickets and order</span>
+        {showConflicts && !!conflicts.length && <>
+          <BranchRiskList items={conflicts.slice(0,conflictLimit)} repo={v.project} open={open} openThread={openThread}/>
+          <div>
+            {conflictLimit<conflicts.length && <button className="link-quiet" onClick={()=>more(l=>l+12)}>Show more ({conflicts.length-conflictLimit})</button>}
+            <button className="link-quiet" onClick={()=>goto('health')}>All branch risks</button>
+            <button className="link-quiet" onClick={()=>goto('merge')}>Plan merge order<Icon name="chevronRight" size={14}/></button>
           </div>
-          <div className="chips">
-            {now.slice(0, 14).map((f) => (
-              <span key={f.id} className="fchip" onClick={() => goto('plan')} title={`${f.title} · ${f.counts.remaining} tickets left`}>
-                <span className="tag base">{f.key}</span>
-                <span className="t">{f.title}</span>
-                <span className="muted num">
-                  {f.counts.done}/{f.counts.total - f.counts.dropped}
-                </span>
-                <HealthPill f={f} short />
-              </span>
-            ))}
-          </div>
-        </>
-      )}
-
-      {hot.length > 0 && (
-        <>
-          <div className="section-title">
-            Needs a look <span className="hint">collisions and high-risk drift</span>
-          </div>
-          <div className="hot">
-            {hot.map((s) => s.overlap ? <BranchComparison openThread={openThread} repo={v.project} key={s.id} overlap={s.overlap} open={open} /> : (
-              <div key={s.id} className={`hotcard ${s.severity}`} onClick={() => s.branch && open(s.branch)}>
-                <div className="t">{s.title}</div>
-                <div className="ink2">{s.detail}</div>
-                {s.sessionIds && (
-                  <div className="kv">
-                    {[...new Set(s.sessionIds.map((id) => v.byId.get(id)?.tool).filter(Boolean))].map((t) => (
-                      <ToolTag key={t} tool={t!} count={s.sessionIds!.filter((id) => v.byId.get(id)?.tool === t).length} />
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-
+        </>}
+      </section>}
+      {repo && health && <TargetHistory health={health}/>}
       {repo && filters.show === 'done' ? (
-        <MergedRecap v={v} filters={filters} open={open} windowDays={windowDays} />
+        <MergedRecap v={v} filters={filters} open={open} windowDays={windowDays} resetFilters={resetFilters} />
       ) : (
         <>
-          <div className="section-title with-control">
-            Who is working where{' '}
-            <span className="hint">
-              {!repo
-                ? `folders per tool · ${windowLabel.toLowerCase()}`
-                : byFeature
-                  ? `branches per feature · ${windowLabel.toLowerCase()} · click a feature or branch for details`
-                  : `branches per tool · ${windowLabel.toLowerCase()} · click a branch for details`}
-            </span>
-            {repo && !!work?.features.length && (
-              <div className="seg small">
-                <button className={!byFeature ? 'sel' : ''} onClick={() => pickBy('tool')}>
-                  By tool
-                </button>
-                <button className={byFeature ? 'sel' : ''} onClick={() => pickBy('feature')}>
-                  By feature
-                </button>
-              </div>
-            )}
-          </div>
-          {byFeature && work ? (
+          {byFeature && work ? <>
+            <div className="activity-title"><h3>By feature</h3>{viewSwitch}</div>
             <FeatureLanes v={v} work={work} open={open} openFeature={openFeature} windowLabel={windowLabel} />
-          ) : (
-            <div
-              className="lanes"
-              style={{
-                gridTemplateColumns: `repeat(${Math.max(1, lanes.length)}, minmax(0, 1fr))`,
-              }}
-            >
-              {lanes.map((l) => (
-                <Lane key={l.tool} tool={l.tool} v={v} rows={l.rows} families={l.families} loose={l.loose} repo={repo} open={open} windowLabel={windowLabel} />
-              ))}
-            </div>
-          )}
+          </> : <ActivityList focus={focus} project={v.project} open={openThread ?? (() => {})}
+            resetFilters={resetFilters} viewSwitch={viewSwitch} detail={threadDetail}
+            projectId={v.project.id} focusDays={filters.show === 'open' && !filters.q ? coord?.settings?.lookbackDays || 3 : undefined}
+          />}
+          {openInbox && <InboxSummary key={'inbox-'+v.project.id} project={v.project.id} view={inbox} open={openInbox} notify={notify}/>}
           {repo && <MergedRecap v={v} filters={filters} open={open} days={7} windowDays={windowDays} />}
         </>
       )}
+      <div className="overview-tools">
+        <details className="overview-metrics">
+          <summary>
+            <Icon name="chevronRight" size={14}/>Project details
+            {!!busy.length && <span>{busy.length} working</span>}
+            {repo && !!branches.length && <span>{branches.length} open branch{branches.length === 1 ? '' : 'es'}</span>}
+            {health && !healthAlert && health.verdict !== 'unknown' && <span>CI {health.verdict}</span>}
+            {tracked.some(t => t.error || t.complete === false) && <span className="warn-text">Check tracker refresh</span>}
+          </summary>
+          {health && !healthAlert && health.verdict !== 'unknown' && <button type="button" className="health-strip overview-health" onClick={() => goto('health')}>
+            <span>{health.summary}</span>
+            <span className="spacer"/>
+            <span>View checks →</span>
+          </button>}
+          <div className="kpis" style={{gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,175px),1fr))'}}>
+            <button type="button" className="kpi" onClick={() => goto('coord')}>
+              <span className="label">Requests to review</span>
+              <span className="value">{waiting ?? '—'}</span>
+              <span className="foot">
+                {busy.length ? `${busy.length} working right now` : 'none mid-turn'} · {live.length} open
+              </span>
+            </button>
+            {repo ? (
+              <>
+                <button type="button" className="kpi" onClick={() => goto('work')}>
+                  <span className="label">Open branches</span>
+                  <span className="value">{branches.length}</span>
+                  <span className="foot">
+                    {count('working')} working · {count('active')} in progress
+                  </span>
+                </button>
+                <button type="button" className="kpi" onClick={() => goto('merge')}>
+                  <span className="label">Merge order</span>
+                  <span className="value">{count('ready')}</span>
+                  <span className="foot">
+                    local candidates · {idle ? `${idle} idle · ` : ''}
+                    {count('stalled')} stalled
+                  </span>
+                </button>
+              </>
+            ) : (
+              <button type="button" className="kpi" onClick={() => goto('work')}>
+                <span className="label">Open threads</span>
+                <span className="value">{threads.filter((s) => s.activity !== 'idle').length}</span>
+                <span className="foot">active this week · no git repository, so no branches to merge</span>
+              </button>
+            )}
+            {planned && <><button type="button" className="kpi" onClick={() => goto('plan')}>
+              <span className="label">Tickets done · 7 days</span>
+              <span className="value">{work ? work.progress.incomplete ? '—' : work.velocity.done7 : '…'}</span>
+              <span className="foot">{work?.progress.incomplete ? 'Source refresh incomplete' : work ? `${work.velocity.estimates?.complete ? `${work.velocity.sp7} estimate units · ` : ''}${work.velocity.done30} in 30 days` : 'reading trackers'}</span>
+            </button>
+            <button type="button" className="kpi" onClick={() => goto('forecast')}>
+              <span className="label">Now + Next done in</span>
+              <span className="value" style={{ fontSize: 20 }}>
+                {!work ? '…' : work.progress.incomplete ? 'Awaiting refresh' : planned ? forecastText(work.velocity.forecast) : 'No plan yet'}
+              </span>
+              <span className="foot">
+                {!work ? '' : work.progress.incomplete ? work.velocity.forecastWhy : !planned ? 'no tracker has found any tickets' : work.velocity.forecast ? `${work.velocity.remaining.tickets} tickets · 85% of replays by ${dateIn(work.velocity.forecast.p85)}` : work.velocity.forecastWhy || ''}
+              </span>
+              {slowest && !work?.progress.incomplete && <SlowestNote f={slowest} />}
+            </button></>}
+          </div>
+
+          {tracked.length > 0 && <div className="tw-overview-scope">
+            <strong>Tracked work</strong>
+            <div>{tracked.map(t => <div key={t.id}>
+              <span>{t.label} · {t.tickets} ticket{t.tickets === 1 ? '' : 's'}</span>
+              {(t.error || t.complete === false) && <span className="warn-text"> · Check refresh</span>}
+              {scopeSummary(t) && <span className="muted"> · {scopeSummary(t)}</span>}
+            </div>)}</div>
+            <button className="btn small" onClick={() => goto('plan')}>Open Plan</button>
+          </div>}
+
+        </details>
+        <ProjectWidgets previewJob={previewJob} clearPreview={clearPreview} key={v.project.id} project={v.project} nav={{ project: (_id, tab, branch) => { if (branch) open(branch); else if (tab) goto(tab); }, thread: (id) => openThread?.(id) }} notify={notify} startAsk={widgetAsk} clearStartAsk={clearWidgetAsk} />
+      </div>
     </OpenThread.Provider>
   );
 }

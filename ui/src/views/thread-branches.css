@@ -1,0 +1,28 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+.thread-branches, .merge-order { font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+.thread-branches { margin-top:8px; border-top:1px solid var(--line); padding-top:6px; }
+.thread-branches :is(.branch-line,.peer-toggle,.branch-link,.peer-row,.peer-row > button), .merge-order {
+  display:flex; align-items:center; gap:6px; min-width:0;
+}
+.thread-branches .branch-line, .merge-order, .thread-branches .peer-row { flex-wrap:wrap; gap:4px 14px; }
+.thread-branches .branch-link { max-width:min(32ch,100%); color:var(--ink-2); }
+.thread-branches .branch-link code, .thread-branches .peer-toggle strong {
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:500;
+}
+.thread-branches svg { flex:none; }
+.thread-branches .peer-toggle { font-size:12px; min-height:28px; max-width:100%; }
+.thread-branches .peer-toggle span { color:var(--ink-3); white-space:nowrap; }
+.thread-branches .mark-first { margin-inline-start:auto; }
+.thread-branches .priority-confirm { padding-block:8px 2px; max-width:68ch; }
+.thread-branches .priority-confirm div { margin-bottom:8px; }
+.thread-branches .peer-list { max-height:min(34vh,360px); overflow:auto; padding-inline-end:6px; overscroll-behavior:contain; }
+.thread-branches .peer-list > p { margin:6px 0 10px; color:var(--ink-2); }
+.thread-branches .peer-row { padding-block:8px; border-top:1px solid var(--line); justify-content:space-between; }
+.thread-branches .peer-row > button { flex-wrap:wrap; text-align:start; }
+.thread-branches .risk-open { color:var(--ink); background:none; border:0; cursor:pointer; display:inline-flex; gap:4px; align-items:center; }
+.thread-branches .risk-open:hover { text-decoration:underline; }
+.merge-order { padding-block:8px; }
+.merge-order .mono { text-align:start; overflow-wrap:anywhere; }
+.merge-order > button:last-of-type:not(.mono) { margin-inline-start:auto; }
+.thread-branches [role=alert], .merge-order [role=alert] { color:var(--warn); }

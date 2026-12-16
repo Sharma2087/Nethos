@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Engine } from '../src/core/engine';
@@ -41,9 +41,34 @@ async function fixture() {
   return { now, root, session, project, snapshot, engine, coord, record, Coordinator, WorkRecord, restore, setTurn: (next: Turn) => { turn = next; session.updatedAt++; } };
 }
 
+test('a live tool approval has one recipient even without a readable transcript and disappears when inactive', async t => {
+  const f = await fixture();
+  t.after(f.restore);
+  const { cursorSource } = await import('../src/core/sources/cursor');
+  const prior = cursorSource.turn;
+  t.after(() => { cursorSource.turn = prior; });
+  cursorSource.turn = async () => undefined;
+  f.session.tool = 'cursor';
+  f.session.id = 'cursor:' + f.session.nativeId;
+  f.project.sessionIds = [f.session.id];
+  f.session.waiting = 'an approval in Cursor';
+  await f.coord.observe(f.snapshot, f.project);
+  const view = await f.coord.view(f.project.id);
+  const open = view.items.filter(i => i.status === 'open');
+  assert.equal(open.length, 1);
+  assert.equal(open[0].threadId, f.session.id);
+  assert.equal(open[0].question, f.session.waiting);
+  assert.equal(view.threads[0].item, open[0].id);
+  f.session.live = false;
+  await f.coord.observe(f.snapshot, f.project);
+  assert.equal((await f.coord.view(f.project.id)).items.some(i => i.status === 'open'), false);
+});
+
 test('the first Home response includes the waiting question even when the project is only visible because of that question', async (t) => {
   const f = await fixture();
   t.after(f.restore);
+  f.setTurn({ open: true, pending: { tool: 'AskUserQuestion', since: f.now,
+    question: { text: 'Which one do you want?', options: ['Memory', 'Disk'] } } });
   const [{ home }, { Engine }, { Follower }] = await Promise.all([
     import('../src/core/home'), import('../src/core/engine'), import('../src/core/follow'),
   ]);
@@ -100,6 +125,8 @@ test('mailbox and coordinator: queue/delivery persist timeline events and wait f
   const answered = await f.coord.view(f.project.id);
   assert.equal(answered.decisions.length, 1);
   assert.equal(answered.decisions[0].answer, answer);
+  assert.equal(answered.decisions[0].source, undefined);
+  assert.ok(!answered.events.some(e => e.text.startsWith('You answered')));
   assert.equal(answered.items[0].status, 'answered');
   await f.coord.observe(f.snapshot, f.project);
   assert.equal((await f.coord.view(f.project.id)).decisions.length, 1, 'the next scan does not log it again');
@@ -180,6 +207,96 @@ test('handling an approval does not turn a later shell command into a decision',
   await f.coord.observe(f.snapshot,f.project);
   const view = await f.coord.view(f.project.id);
   assert.equal(view.decisions.length,0);
-  assert.ok(view.events.some(e => e.text.includes('You handled an approval in Claude Code')));
+  assert.ok(view.events.some(e => e.kind === 'approval-handled' && e.text.includes('Approval prompt closed in Claude Code')));
+  assert.ok(view.events.every(e => !e.text.includes('You handled')));
   assert.ok(view.events.every(e => !e.text.includes('unrelated')));
+});
+
+test('a direct Claude reply refreshes live state, stays in its checkout and waits for transcript confirmation', async t => {
+  const f = await fixture();
+  t.after(f.restore);
+  const { saveSettings, DEFAULT_SETTINGS } = await import('../src/core/settings');
+  const bin = path.join(f.root,'fake-claude'), log = path.join(f.root,'request.json');
+  writeFileSync(bin, '#!' + process.execPath + '\n' + `
+    const fs = require('node:fs');
+    fs.writeFileSync('request.json', JSON.stringify([process.argv.slice(2),fs.readFileSync(0,'utf8')]));`, {mode:0o700});
+  saveSettings({...DEFAULT_SETTINGS,agent:{...DEFAULT_SETTINGS.agent,claudePath:bin}});
+  t.after(()=>saveSettings(DEFAULT_SETTINGS));
+  const nativeId = 'eeb056c7-3024-403a-a701-139ee0310949';
+  Object.assign(f.session, {id:'claude:'+nativeId,nativeId,live:false});
+  f.project.sessionIds = [f.session.id];
+  f.engine.settings.coord.send = true;
+  await f.coord.observe(f.snapshot,f.project);
+  const answer = 'Use the memory cache.';
+  f.engine.refresh = async () => ({...f.snapshot, sessions:[{...f.session,live:true}]});
+  await assert.rejects(f.coord.message(f.session.id,answer),/already open|open in Claude/);
+  f.engine.refresh = async () => f.snapshot;
+  await f.coord.message(f.session.id,answer);
+  assert.deepEqual(JSON.parse(readFileSync(log,'utf8')),[['-p','--resume',nativeId],answer]);
+  const requested = await f.coord.view(f.project.id);
+  assert.equal(requested.decisions.length,0);
+  assert.equal(requested.items[0].status,'handed');
+  assert.ok(requested.items[0].requestedAt);
+  f.setTurn({open:true,lastAsk:answer,lastAskAt:Date.now()+1});
+  await f.coord.observe(f.snapshot,f.project);
+  const confirmed = await f.coord.view(f.project.id);
+  assert.equal(confirmed.items[0].status,'sent');
+  assert.deepEqual(confirmed.decisions.map(d=>d.answer),[answer]);
+});
+
+test('thread navigation keeps direct children, branch history and exact parent membership separate from sibling projects', async t => {
+  const f = await fixture();
+  t.after(f.restore);
+  const child: Session = {...f.session, id:'claude:fork', nativeId:'fork', parentId:f.session.id, branches:['main','billing'],branchFrom:{billing:'main'}};
+  f.snapshot.sessions.push(child,{...child,id:'claude:wrong',projectId:'other'},{...child,id:'claude:hidden',closed:true},
+    {...child,id:'codex:other',tool:'codex'},{...child,id:'claude:log',kind:'subagent',parentId:child.id});
+  f.project.branches.push({name:'billing',sessionIds:[child.id]} as Project['branches'][number]);
+  const parent = await f.coord.thread(f.session.id);
+  assert.deepEqual(parent.side.map(x=>[x.id,x.branch]),[[child.id,'billing']]);
+  const view = await f.coord.thread(child.id);
+  assert.equal(view.parent?.id,f.session.id);
+  assert.deepEqual(view.side.map(x=>x.id),['claude:log']);
+  assert.deepEqual(view.branchHistory?.map(x=>[x.name,x.from,x.available]),[['main',undefined,false],['billing','main',true]]);
+});
+
+test('a custom parent answer is returned only at that thread’s check-in, never by a lane on the same checkout', async t => {
+  const f = await fixture();
+  t.after(f.restore);
+  const parent = f.session.id;
+  const lanes = ['one','two','three'].map(name => ({...f.session, id:'claude:lane-'+name, nativeId:'lane-'+name,
+    parentId:parent, meta:{desktopSpawn:true}}));
+  f.snapshot.sessions.push(...lanes);
+  f.project.sessionIds.push(...lanes.map(s=>s.id));
+  await f.coord.observe(f.snapshot,f.project);
+  assert.deepEqual((await f.coord.thread(parent)).side.map(s=>s.id).sort(), lanes.map(s=>s.id).sort());
+  const answer = 'Something different. Please keep the cache for one release.';
+  await f.record.queueMessage(parent, answer);
+  for (const lane of lanes) {
+    assert.equal((await f.coord.thread(lane.id)).parent?.id,parent);
+    assert.equal((await f.record.inbox({cwd:f.root,thread:lane.id})).messages.length,0);
+  }
+  const pickup = await f.record.inbox({cwd:f.root,thread:parent});
+  assert.deepEqual(pickup.messages.map(m=>m.text),[answer]);
+  assert.equal((await f.record.inbox({cwd:f.root,thread:parent})).messages.length,0);
+});
+
+test('stopping tracking removes an open request from active queues without resolving it or changing the source', async t => {
+  const f = await fixture();
+  t.after(f.restore);
+  const read = () => f.coord.view(f.project.id);
+  await f.coord.observe(f.snapshot,f.project);
+  const [request] = (await read()).items;
+  assert.equal(request.status,'open');
+  f.session.closed = true;
+  assert.equal((await f.coord.waitingEverywhere(f.snapshot))[0].items.length,0);
+  assert.equal(f.coord.threadsEverywhere().get(f.project.id)?.length,0);
+  await f.coord.observe(f.snapshot,f.project);
+  assert.equal((await read()).items.length,0);
+  assert.equal(request.status,'open');
+  f.session.closed = undefined;
+  await f.coord.observe(f.snapshot,f.project);
+  const after = await read();
+  assert.deepEqual(after.items.map(i=>[i.id,i.status]),[[request.id,'open']]);
+  assert.equal(after.decisions.length,0);
+  assert.equal(after.events.filter(e=>e.kind==='answered' || e.kind==='sent').length,0);
 });

@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { Project, Session, Snapshot } from './types';
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const projectKey = (p: Project) => p.def ? 'mapping:' + p.def : 'repository:' + p.id;
+export const projectKey = (p: Project) => p.def ? 'mapping:' + p.def : 'repository:' + p.id;
 
 export function threadReferenceIdentity(s: Session, owner?: Project) {
   return digest([s.id, s.nativeId, s.tool, s.cwd, s.createdAt ?? null, owner ? projectKey(owner) : null]);
@@ -36,6 +36,22 @@ export class ProjectThreadLinks {
     }
   }
 
+  /** Saved references keep their sources discoverable after the usual scan
+   * cutoff. Ownership and identity are checked again by view() before opening. */
+  retained(keys: Set<string>) {
+    const ids = new Set<string>();
+    for (const key of keys) {
+      try {
+        for (const row of this.read(key).links) {
+          if (typeof row.id === 'string' && row.id.startsWith(row.tool + ':')) ids.add(row.id);
+        }
+      } catch {
+        // The affected project's link view reports the read failure. Keep other readers usable.
+      }
+    }
+    return ids;
+  }
+
   private project(snap: Snapshot, id: string) {
     const project = snap.projects.find(p => p.id === id);
     if (!project) throw new Error('The project changed. Reopen it to manage its links.');
@@ -49,7 +65,7 @@ export class ProjectThreadLinks {
     for (const s of snap.sessions) {
       if (unique.has(s.id)) { candidates.delete(s.id); continue; }
       unique.add(s.id);
-      if (s.kind !== 'main' || s.projectId === target.id) continue;
+      if (s.closed || s.kind !== 'main' || s.projectId === target.id) continue;
       const owner = s.projectId ? projects.get(s.projectId) : undefined;
       if (s.projectId && !owner) continue;
       candidates.set(s.id, this.reference(s, owner));

@@ -10,6 +10,7 @@ import path from 'node:path';
 import type { Branch, Project, Session, Worktree } from '../src/core/types';
 import type { RecordClaim } from '../src/core/record/schema';
 import { activeClaims, claimExpiry, computeOverlaps, gather, overlapsFor, pairKey, pairUp, severityOf, sharedFiles, touching, type BranchWork } from '../src/core/record/overlap';
+import { collisionCheck } from '../src/core/record/ready';
 import { mergeTreeWorks } from '../src/core/work/integration';
 import { uncommittedNames } from '../src/core/git';
 
@@ -162,6 +163,19 @@ test('overlap: real conflicts, clean overlaps, two-sided edits and claims in a r
       claim({ id: 'c3', branch: 'brand-new', tool: 'codex', thread: 'codex:new-thread-01', verified: false, files: ['app.py'] }),
     ];
 
+    // The same checkout was used for both branches and has since returned to base.
+    const moved = {
+      ...project,
+      branches: project.branches.map(b=>({...b,sessionIds:b.isBase?['claude:t-one-0001','codex:t-two-0001']:[]})),
+    };
+    const idle=new Map([...sessions].map(([id,s])=>[id,{...s,live:false,branch:'base',reportedBranch:s.title}]));
+    const movedWork=await gather(moved,idle,[],NOW);
+    assert.deepEqual(movedWork.map(w=>w.branch).sort(),['one','two']);
+    assert.deepEqual(movedWork.find(w=>w.branch==='one')!.threads,['claude:t-one-0001']);
+    assert.equal((await computeOverlaps(moved,movedWork,()=>NOW))[0].merge,'conflict');
+    idle.get('claude:t-one-0001')!.live=true;
+    assert.deepEqual((await gather(moved,idle,[],NOW)).map(w=>w.branch).sort(),['base','two']);
+
     const before = snapshot(commonDir);
     const works = await gather(project, sessions, activeClaims(claims, NOW), NOW);
     const overlaps = await computeOverlaps(project, works, () => NOW);
@@ -188,6 +202,15 @@ test('overlap: real conflicts, clean overlaps, two-sided edits and claims in a r
 
     assert.equal(overlaps[0].severity, 'conflict', 'worst first');
     assert.ok(!overlaps.some((o) => o.a.branch === 'quiet' || o.b.branch === 'quiet'));
+
+    // A previous scan may still be finishing after a feature advances.
+    // Keep its input object unchanged and move the actual ref only.
+    g(root, 'commit', '--allow-empty', '-qm', 'new tip');
+    const unchecked = new Map<string, number>();
+    const oldResults = await computeOverlaps(project, works, () => NOW, undefined, unchecked);
+    assert.equal(collisionCheck(oldResults, 'two', unchecked.get('two')).state, 'unknown');
+    assert.ok(!oldResults.some(o => o.merge === 'conflict' && pairKey(o.a.branch, o.b.branch) === pairKey('one', 'two')));
+    assert.ok(oldResults.some(o => o.merge === 'clean' && pairKey(o.a.branch, o.b.branch) === pairKey('top', 'bottom')));
 
     // Two agents on branches they have only just made (no commit yet, so each reads as "never started")
     // claim the same file: the second is told about the first.

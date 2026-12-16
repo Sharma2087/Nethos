@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { ciTargets, healthRoutes, type Access } from './routes';
 import { statSync } from 'node:fs';
 import path from 'node:path';
 import type { Project } from '../types';
+import { historyStart, targetHistory, type TargetHistory } from './history';
 import { aheadBehind } from '../git';
 import { git } from '../util';
 import { CI_PROVIDERS, judgeCommit, explainCiError, readCiToken, type CiRun, type CiTarget } from './ci';
@@ -12,6 +14,8 @@ import { CI_PROVIDERS, judgeCommit, explainCiError, readCiToken, type CiRun, typ
 
 export interface CiStatus {
   target: CiTarget;
+  access?: Access;
+  readAt?: number;
   label: string;
   tokenHelp: string;
   connected: boolean;
@@ -25,6 +29,7 @@ export interface CiStatus {
   /** When the current red streak began. */
   failingSince?: number;
   failedJobs: string[];
+  jobDetailsUnavailable?: boolean;
 }
 
 export interface CommitRef {
@@ -44,10 +49,12 @@ export interface BaseHealth {
   sync: { remote: string; ahead: number; behind: number }[];
   fetchedAt?: number;
   checkout?: { path: string; branch?: string; dirty: number };
+  history?: TargetHistory;
+  /** Last seven calendar days in the same scope as history. */
   landings: CommitRef[];
   reverts: CommitRef[];
-  /** Commits pushed straight onto base (not through a merge) in 7 days. */
-  direct7: number;
+  /** Local non-merge commits on the first-parent line, past seven days. */
+  direct7?: number;
   checkedAt: number;
 }
 
@@ -74,8 +81,14 @@ interface HealthEntry {
 }
 
 const cache = new Map<string, HealthEntry>();
+function lastFetch(project: Project) {
+  try { return statSync(path.join(project.commonDir, 'FETCH_HEAD')).mtimeMs; }
+  catch { return undefined; }
+}
+
 const inputsFor = (project: Project) => JSON.stringify([
-  project.root, project.baseBranch, project.branches.find((b) => b.isBase)?.head, project.remotes,
+  healthRoutes.version(project),project.root, project.baseBranch, project.branches.find((b) => b.isBase)?.head,
+  project.branches.find((b) => b.isBase)?.upstream, project.remotes, lastFetch(project), historyStart(Date.now(), 1),
 ]);
 
 function withCheckout(health: BaseHealth, project: Project): BaseHealth {
@@ -87,6 +100,7 @@ function withCheckout(health: BaseHealth, project: Project): BaseHealth {
 /** The last health check, if one ran in the past hour; never starts one. */
 export const knownHealth = (project: Project): BaseHealth | undefined => {
   const hit = cache.get(project.id);
+  if (hit?.result?.ci.some(c=>c.readAt && Date.now()-c.readAt>=15*60_000))return undefined;
   return hit?.result && hit.inputs === inputsFor(project) && Date.now() - hit.result.checkedAt < 60 * 60_000
     ? withCheckout(hit.result, project) : undefined;
 };
@@ -96,7 +110,7 @@ export async function baseHealth(project: Project, force = false): Promise<BaseH
   const hit = cache.get(project.id);
   const same = hit?.inputs === inputs ? hit : undefined;
   if (!force && same?.pending) return withCheckout(await same.pending, project);
-  if (!force && same?.result && Date.now() - same.result.checkedAt < 90_000) return withCheckout(same.result, project);
+  if (!force && same?.result && !same.result.ci.some(c=>c.readAt && Date.now()-c.readAt>=15*60_000) && Date.now() - same.result.checkedAt < 90_000) return withCheckout(same.result, project);
 
   // Only the latest request owns this project's cache slot. Slow reads complete for their own callers.
   const pending = collectHealth(project);
@@ -125,52 +139,61 @@ async function collectHealth(project: Project): Promise<BaseHealth> {
         return { sha, at: Number(ct) * 1000, author, subject };
       });
 
-  const headRes = await git(root, ['log', '-1', fmt, ref, '--']);
-  const head = rows(headRes.stdout)[0];
+  const headRes = await git(root, ['--no-replace-objects', 'log', '-1', fmt, ref, '--']);
+  const head = headRes.code === 0 ? rows(headRes.stdout)[0] : undefined;
   const revision = head?.sha ?? ref;
-  const [landRes, revertRes, directRes] = await Promise.all([
-    git(root, ['log', '--first-parent', '--merges', '--since=7.days', fmt, revision, '--']),
-    git(root, ['log', '--since=14.days', '-i', '--grep=revert', fmt, revision, '--']),
+  const now = Date.now();
+  const fetchedAt = lastFetch(project);
+  // Pin one revision per remote for both the sync comparison and the history.
+  const remotes = await Promise.all(project.remotes.map(async r => {
+    const res = await git(root, ['--no-replace-objects', 'rev-parse', '--verify', '-q', `refs/remotes/${r.name}/${base}^{commit}`]);
+    return { ...r, head: res.code === 0 ? res.stdout.trim() : undefined };
+  }));
+  const upstream = project.branches.find(b => b.isBase)?.upstream;
+  const [history, revertRes, directRes, comparisons] = await Promise.all([
+    targetHistory(root, base, head?.sha, upstream, remotes, now),
+    git(root, ['log', '--since=14.days', '-i', '--grep=^revert', fmt, revision, '--']),
     git(root, ['rev-list', '--count', '--first-parent', '--no-merges', '--since=7.days', revision, '--']),
+    Promise.all(remotes.map(async r => {
+      const ab = r.head && head ? await aheadBehind(root, r.head, head.sha) : undefined;
+      return ab && { remote: r.name, ahead: ab.ahead, behind: ab.behind };
+    })),
   ]);
-
-  // Local base vs each remote's copy.
+  const sync = comparisons.filter(c => c !== undefined);
   const baseSha = head?.sha ?? '';
-  const sync: BaseHealth['sync'] = [];
-  for (const r of project.remotes) {
-    const res = await git(root, ['rev-parse', '--verify', '-q', `refs/remotes/${r.name}/${base}`]);
-    const sha = res.stdout.trim();
-    if (!sha || !baseSha) continue;
-    const ab = await aheadBehind(root, sha, baseSha);
-    if (ab) sync.push({ remote: r.name, ahead: ab.ahead, behind: ab.behind });
-  }
-  let fetchedAt: number | undefined;
-  try {
-    fetchedAt = statSync(path.join(project.commonDir, 'FETCH_HEAD')).mtimeMs;
-  } catch {
-    /* never fetched */
-  }
   // CI, one target per remote host/project.
-  const targets: CiTarget[] = [];
-  for (const r of project.remotes) {
-    for (const p of CI_PROVIDERS) {
-      const t = p.target(r.name, r.url);
-      if (t && !targets.some((x) => x.host === t.host && x.project === t.project)) targets.push(t);
-    }
-  }
+  const targets = ciTargets(project);
   const ci = await Promise.all(
     targets.map(async (t): Promise<CiStatus> => {
       const p = CI_PROVIDERS.find((x) => x.id === t.provider)!;
-      const { token, source } = await readCiToken(t);
-      const s: CiStatus = { target: t, label: p.label, tokenHelp: p.tokenHelp, connected: false, tokenSource: source, runs: [], current: [], verdict: 'unknown', failedJobs: [] };
+      const access=healthRoutes.route(project,t);
+      const s: CiStatus = { target: t, label: p.label, tokenHelp: p.tokenHelp, connected: false, access, runs: [], current: [], verdict: 'unknown', failedJobs: [] };
+      if(access.via==='local')return s;
+      if(access.via!=='direct'){
+        const snap=healthRoutes.snapshot(project,t,access,baseSha);
+        s.readAt=snap?.at;
+        s.error=snap?.error;
+        if(snap?.runs){
+          s.connected=true;
+          s.runs=snap.runs;
+          Object.assign(s,judgeRuns(t.provider, s.runs.filter(r=>r.sha===baseSha)));
+        }
+        return s;
+      }
+      const {token,source}=await readCiToken(t);
+      s.tokenSource=source;
       try {
         s.runs = await p.runs(t, base, token);
         s.connected = true;
         Object.assign(s, judgeRuns(t.provider, s.runs.filter(r => !!baseSha && r.sha === baseSha)));
         const failed = s.current.filter((r) => r.status === 'failed');
-        if (failed.length) s.failedJobs = (await Promise.all(failed.map((r) => p.failedJobs(t, r, token).catch(() => [] as string[])))).flat();
+        if (failed.length) {
+          const jobs = await Promise.allSettled(failed.map((r) => p.failedJobs(t, r, token)));
+          s.failedJobs = jobs.flatMap((job) => job.status === 'fulfilled' ? job.value : []);
+          if (jobs.some((job) => job.status === 'rejected')) s.jobDetailsUnavailable = true;
+        }
       } catch (e) {
-        s.error = explainCiError(e, !!token);
+        s.error = explainCiError(e, !!token, t.provider);
       }
       return s;
     }),
@@ -194,8 +217,7 @@ async function collectHealth(project: Project): Promise<BaseHealth> {
           ? `Pipeline on ${base} is still running`
           : ci.some(c=>c.connected)
             ? `No conclusive pipeline for this revision of ${base}`
-            : ci.length ? 'Remote checks are optional. Local history is available.'
-             : `No CI found for ${base}'s remotes`;
+            : `Local history for ${base}`;
 
   return {
     branch: base,
@@ -205,9 +227,10 @@ async function collectHealth(project: Project): Promise<BaseHealth> {
     ci,
     sync,
     fetchedAt,
-    landings: rows(landRes.stdout),
-    reverts: rows(revertRes.stdout).filter((c) => /^revert\b|^revert\(|\brevert[s]? /i.test(c.subject)),
-    direct7: Number(directRes.stdout.trim()) || 0,
+    history,
+    landings: history.entries.filter(c => c.at >= historyStart(now, 7)),
+    reverts: rows(revertRes.stdout).filter(c => /^revert(?:\(.*?\))?[!: ]/i.test(c.subject)),
+    direct7: directRes.code === 0 && /^\d+$/.test(directRes.stdout.trim()) ? Number(directRes.stdout.trim()) : undefined,
     checkedAt: Date.now(),
   };
 }

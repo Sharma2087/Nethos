@@ -3,14 +3,9 @@
 
 .tools-hub {
   container-type: inline-size;
-  padding: 20px 22px 14px;
-  margin-bottom: 24px;
-  border-radius: 16px;
-  border: 1px solid var(--line-strong);
-  background:
-    linear-gradient(124deg, color-mix(in srgb, var(--info) 8%, transparent), transparent 48%), var(--panel);
-  color: var(--ink);
-  box-shadow: var(--card-shadow);
+  margin-top: 16px;
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
 .tools-hub p,
@@ -91,10 +86,10 @@
   gap: 10px;
   color: var(--ink);
   text-align: left;
-  padding: 13px 10px;
+  padding: 9px;
   font-size: 13px;
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: 7px;
   cursor: pointer;
   transition:
     background 0.14s,
@@ -105,9 +100,8 @@
   border-color: var(--line-strong);
 }
 .th-options button[aria-pressed='true'] {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
-  box-shadow: inset 0 0 0 0.5px var(--accent);
+  border-color: var(--ink-2);
+  background: var(--panel-2);
 }
 .th-options small {
   margin-top: 3px;
@@ -121,31 +115,6 @@
   display: grid;
   min-width: 0;
   gap: 3px;
-}
-.th-badge {
-  color: var(--tone);
-  background: color-mix(in srgb, var(--tone) 11%, var(--panel));
-  display: inline-grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  flex: none;
-  border-radius: 10px;
-}
-.th-gmail {
-  --tone: var(--hot);
-}
-.th-linear {
-  --tone: var(--merged);
-}
-.th-claude {
-  --tone: var(--warn);
-}
-.th-codex {
-  --tone: var(--live);
-}
-.th-mcp {
-  --tone: var(--info);
 }
 .th-account {
   color: var(--live);

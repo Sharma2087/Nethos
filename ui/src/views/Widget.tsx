@@ -4,6 +4,7 @@
 import { activityColors } from '../../../src/core/widgets/appearance';
 import { LinkedView, linkedLayout } from './LinkedView';
 import { WidgetHtml } from './WidgetHtml';
+import { Icon } from '../icons';
 import { CopyImage } from './CopyImage';
 import { lazy, Suspense, useState, useMemo } from 'react';
 import type { Series, WidgetData, WidgetResult } from '../api';
@@ -207,7 +208,7 @@ function Table({ d, nav }: { d: Extract<WidgetData, { kind: 'table' }>; nav: Wid
 }
 
 /** One widget's content: a number, a chart (or its table), a table, or a written brief. */
-export function WidgetBody({ r, nav, asTable, onPlotReady }: { r: WidgetResult; nav: WidgetNav; asTable?: boolean; onPlotReady?: (design?:string) => void }) {
+export function WidgetBody({ r, nav, asTable, onPlotReady, onCanvasLayout }: { onCanvasLayout?:(html:string)=>void; r: WidgetResult; nav: WidgetNav; asTable?: boolean; onPlotReady?: (design?:string) => void }) {
   const chart=useMemo(()=>{
     const {appearance:a,chart:design}=r.spec;
     if (!design || !a) return design;
@@ -236,7 +237,7 @@ export function WidgetBody({ r, nav, asTable, onPlotReady }: { r: WidgetResult; 
   const linked=linkedLayout(r.spec);
   if ((r.spec.html || linked) && !asTable) return <>
     {linked?<LinkedView key={JSON.stringify([r.spec.id,r.spec.query,r.spec.projects,r.spec.appearance?.initial])} spec={r.spec} data={d} at={r.at} ready={onPlotReady}/>
-      :<WidgetHtml spec={r.spec} data={d} onPlotReady={onPlotReady}/>}
+      :<WidgetHtml key={JSON.stringify([r.spec.id,r.spec.html,r.spec.query,r.spec.projects])} spec={r.spec} data={d} onPlotReady={onPlotReady} onCanvasLayout={onCanvasLayout}/>}
     <details className="wm-options" onToggle={e => setTableOpen(e.currentTarget.open)}>
       <summary>Source data</summary>{tableOpen && <WidgetBody r={{...r,spec:{...r.spec,html:undefined}}} nav={nav} asTable/>}
     </details>
@@ -250,6 +251,8 @@ export function WidgetBody({ r, nav, asTable, onPlotReady }: { r: WidgetResult; 
       </div>
     );
   if (d.kind === 'chart') {
+    if (r.spec.kind === 'snapshot') return <Table d={{kind:'table',columns:d.columns.map((label,i)=>({key:'col'+i,label})),
+      rows:d.rows.map(row=>Object.fromEntries(d.columns.map((key,i)=>['col'+i,row[key]])))}} nav={nav}/>;
     const source = r.spec.kind === 'connector' ? 'tasks' : r.spec.query?.source;
     const countLabel = source && source[0].toUpperCase() + source.slice(1);
     const table = <Table d={{kind:'table',columns:d.columns.map(key => ({key,label:key === 'count' && countLabel ? countLabel : chartLabel(key)})),
@@ -279,11 +282,11 @@ export function WidgetBody({ r, nav, asTable, onPlotReady }: { r: WidgetResult; 
 }
 
 /** The same controls in Home's section title and a project's widget card. */
-export function WidgetHead({ r, scope, asTable, refreshing, toggleTable, refresh, edit, importUpdate, notify }: { r: WidgetResult; scope?: string; asTable?: boolean; refreshing?: boolean; toggleTable: () => void; refresh: () => void; edit: () => void; importUpdate?: () => void; notify: (m: string) => void }) {
+export function WidgetHead({ r, compact, scope, asTable, refreshing, toggleTable, refresh, edit, importUpdate, notify }: { r: WidgetResult; compact?:boolean; scope?: string; asTable?: boolean; refreshing?: boolean; toggleTable: () => void; refresh: () => void; edit: () => void; importUpdate?: () => void; notify: (m: string) => void }) {
   const chart = !r.spec.html && r.data?.kind === 'series';
   return (
     <span className="wg-head">
-      <span className="muted wg-asof" title={r.spec.connector?.mode === 'snapshot' ? 'Time of the last import' : `Refreshes ${refreshLabel(r.spec.refreshMin)}${r.spec.ask ? ` · you asked: ${r.spec.ask}` : ''}`}>
+      <span className="muted wg-asof" title={r.spec.kind==='snapshot'||r.spec.connector?.mode === 'snapshot' ? 'Time of the last import' : `Refreshes ${refreshLabel(r.spec.refreshMin)}${r.spec.ask ? ` · you asked: ${r.spec.ask}` : ''}`}>
         {r.running ? (r.spec.kind === 'connector' ? 'refreshing…' : 'writing…') : r.at ? (r.spec.kind === 'connector'
           ? <time title={new Date(r.at).toLocaleString()}>{since(r.at)}</time> : since(r.at)) : ''}
       </span>
@@ -298,11 +301,11 @@ export function WidgetHead({ r, scope, asTable, refreshing, toggleTable, refresh
           Copy text
         </button>
       )}
-      {r.spec.connector?.mode === 'snapshot' ? <button className="btn ghost small" onClick={importUpdate ?? edit} title="Preview a new JSON result for this snapshot">Import update</button> : <button className="btn ghost small" disabled={refreshing || r.running} onClick={refresh} title={r.spec.kind === 'brief' ? 'Write it again now' : r.spec.kind === 'connector' ? 'Read the connected tool now' : 'Work it out again now'}>
-        {refreshing || r.running ? <Spinner /> : 'Refresh'}
+      {r.spec.kind==='snapshot' ? <span className="muted">Snapshot</span> : r.spec.connector?.mode === 'snapshot' ? <button className="btn ghost small" onClick={importUpdate ?? edit} title="Preview a new JSON result for this snapshot">Import update</button> : <button className="btn ghost small" disabled={refreshing || r.running} onClick={refresh} title={r.spec.kind === 'brief' ? 'Write it again now' : r.spec.kind === 'connector' ? 'Read the connected tool now' : 'Work it out again now'}>
+        {refreshing || r.running ? <Spinner /> : compact ? <><Icon name="refresh" size={15}/><span className="snapshot-sr">Refresh</span></> : 'Refresh'}
       </button>}
       <button className="btn ghost small" onClick={edit} title="Change what it shows or how often it refreshes">
-        Edit
+        {compact ? <><Icon name="compose" size={15}/><span className="snapshot-sr">Edit</span></> : 'Edit'}
       </button>
     </span>
   );

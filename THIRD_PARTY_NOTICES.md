@@ -2,6 +2,10 @@
 
 The MIT license in this repository covers original Nethos code and documentation. Dependencies and fonts retain their own licenses. Product names identify compatible tools. Nethos is independent of their vendors.
 
+## Product marks
+
+The [local product icons](ui/public/marks/) come from [SVG Logos by Gil Barbara](https://github.com/gilbarbara/logos) via `@iconify-json/logos` 1.2.21 (CC0-1.0), except for the blue Microsoft Outlook mark from [Simple Icons 11.15.0](https://github.com/simple-icons/simple-icons/tree/11.15.0) (CC0-1.0). Names and marks belong to their respective owners. They identify integrations and do not imply endorsement.
+
 ## Field guide
 
 The unmodified Bricolage Grotesque, Instrument Sans and Geist Mono files in [the font directory](docs/field-guide/fonts/) include their copyright and SIL Open Font License texts. See the [guide design notes](docs/field-guide/DESIGN.md) for provenance and rebuild instructions.

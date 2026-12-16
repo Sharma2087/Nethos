@@ -13,7 +13,7 @@ const TITLES = ['Define response schema', 'Version the endpoint', 'Add client ne
 export const SAMPLE_TICKETS: TrackerTicket[] = TITLES.map((title, i) => {
   const platform = i >= 9;
   const done = i < 6 || i === 9;
-  return { id: `${platform ? 'PLAT' : 'HARBOR'}-${i + 1}`, canonicalId: `sample:release:issue-${i + 1}`, title, status: done ? 'done' : i === 7 ? 'blocked' : i === 6 ? 'active' : 'todo', rawStatus: done ? 'Done' : i === 7 ? 'Blocked' : 'Open', depends: i === 6 ? ['HARBOR-8'] : [], container: false, sp: [1, 2, 2, 3, 5, 3, 3, 2, 3, 2, 3, 2, 3, 5][i], capacityGroup: platform ? 'sample:team:platform' : 'sample:team:api', estimateUnit: platform ? 'Platform points' : 'API points', ...(done ? { startedAt: SAMPLE_DAYS[15] + 1000, doneAt: SAMPLE_DAYS[20 + (i === 9 ? 6 : i)] + 1000 } : {}) };
+  return { id: `${platform ? 'PLAT' : 'HARBOR'}-${i + 1}`, canonicalId: `sample:release:issue-${i + 1}`, title, status: done ? 'done' : i === 7 ? 'active' : 'todo', rawStatus: done ? 'Done' : i === 7 ? 'In progress' : 'To do', depends: i === 6 ? ['HARBOR-8'] : [], container: false, sp: [1, 2, 2, 3, 5, 3, 3, 2, 3, 2, 3, 2, 3, 5][i], capacityGroup: platform ? 'sample:team:platform' : 'sample:team:api', estimateUnit: platform ? 'Platform points' : 'API points', ...(done ? { startedAt: SAMPLE_DAYS[15] + 1000, doneAt: SAMPLE_DAYS[20 + (i === 9 ? 6 : i)] + 1000 } : {}) };
 });
 export function sampleRelease(source: SampleSource) {
   const tickets = SAMPLE_TICKETS.map((ticket) => ({ ...ticket, depends: [...ticket.depends] }));
@@ -41,4 +41,28 @@ export function sampleReceipt(state: SampleReceipt | undefined, action: 'queue' 
   return state;
 }
 export const SAMPLE_MODEL_CATALOG: ToolModels = { tool: 'codex', source: 'Fictional choices for the offline sample', efforts: ['low', 'medium', 'high'], models: [{ id: 'sample-model', label: 'Sample model', from: 'catalog', contextWindow: { defaultTokens: 300_000, maxTokens: 500_000 }, efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' }] };
-export const SAMPLE_ANSWER = 'Harbor is waiting on the compatibility decision in **HARBOR-8**. The Codex thread on `feature/api-compat`, in the sample checkout `/sample/harbor/worktrees/api-compat`, asks which error contract to preserve.\n\n1. Confirm the legacy envelope for existing clients and the new header for API v2.\n2. Return that decision at the thread’s next check-in.\n3. Review the API v2 rollout after the decision. The release has **7 of 12 items done** and **5 remaining**. Platform has only one completion in its sample history, so there is no reliable release date.\n\nChecked: fictional thread excerpt, release tickets and sample checkout metadata. No files, accounts or real threads were accessed.';
+export function sampleDelivery(receipt?: SampleReceipt) {
+  if (receipt === 'queued') return { label: 'Answer queued', reason: 'Your reply is waiting for the next Codex check-in.' };
+  if (receipt === 'returned') return { label: 'Answer picked up', reason: 'Codex received your reply. Check for a change and a passing test before closing the issue.' };
+}
+
+export function sampleAnswer(receipt?: SampleReceipt) {
+  const next = sampleDelivery(receipt)?.reason ??
+    'Open the Codex thread on `feature/api-compat` and confirm which error format older clients should receive.';
+  return '**HARBOR-8** is holding up the API v2 rollout. ' + next +
+    '\n\nThe full release has **7 of 12 items done**. The Platform team has only one recorded completion, so there is too little history to predict a release date.';
+}
+
+// Exercise the real sprint filters and dependency links with a subset of the
+// release. No site, ticket URL, credentials or remote reader in the sample.
+export function sampleSprint() {
+  const {feature} = sampleRelease('jira');
+  const tickets: TrackerTicket[] = feature.tickets.slice(5,8).map((t,i) => ({
+    ...t,
+    jiraStatusCategory: (['done','new','indeterminate'] as const)[i],
+    type: i === 2 ? 'Bug' : 'Story',
+    estimateField: { id:'sample-points', label:'Story points', unit:'points' },
+    assignee: ['Ari','Sam','Rae'][i],
+  }));
+  return populationOf([{...feature, tickets}]);
+}

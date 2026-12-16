@@ -29,10 +29,22 @@ interface DesktopRecord {
   effort?: string;
   turns?: number;
 }
-const desktopFiles = new Map<string, { mtimeMs: number; id?: string; rec: DesktopRecord }>();
+interface DesktopFile {
+  mtimeMs: number;
+  id?: string;
+  local?: string;
+  from?: string;
+  prior: string[];
+  rec: DesktopRecord;
+}
+const desktopFiles = new Map<string, DesktopFile>();
 
-async function desktopRecords(): Promise<Map<string, DesktopRecord>> {
+async function desktopRecords() {
   const out = new Map<string, DesktopRecord>();
+  const current = new Map<string, DesktopFile | null>();
+  const previous = new Map<string, string | null>();
+  const local = new Map<string, string>();
+  const parents = new Map<string, string>();
   const files: string[] = [];
   try {
     for (const acct of await fsp.readdir(DESKTOP)) {
@@ -43,7 +55,7 @@ async function desktopRecords(): Promise<Map<string, DesktopRecord>> {
       }
     }
   } catch {
-    return out;
+    return { out, parents, previous };
   }
   await Promise.all(
     files.map(async (f) => {
@@ -51,11 +63,22 @@ async function desktopRecords(): Promise<Map<string, DesktopRecord>> {
         const st = await fsp.stat(f);
         let hit = desktopFiles.get(f);
         if (!hit || hit.mtimeMs !== st.mtimeMs) {
-          // Only these four fields are kept; the rest of the file never leaves this function.
-          const d = JSON.parse(await fsp.readFile(f, 'utf8')) as { cliSessionId?: unknown; model?: unknown; effort?: unknown; completedTurns?: unknown };
+          // Desktop links use a different ID namespace from the CLI transcripts.
+          // Resolve them only within this account and organization.
+          const d = JSON.parse(await fsp.readFile(f, 'utf8')) as {
+            cliSessionId?: unknown; model?: unknown; effort?: unknown; completedTurns?: unknown;
+            sessionId?: unknown; spawnedFrom?: { sessionId?: unknown }; priorCliSessionIds?: unknown;
+          };
+          const scoped = (id: unknown) => typeof id === 'string' && /^local_[\w-]{1,100}$/.test(id)
+            ? JSON.stringify([path.dirname(f), id]) : undefined;
+          const own = d.sessionId === path.basename(f, '.json') ? scoped(d.sessionId) : undefined;
           hit = {
             mtimeMs: st.mtimeMs,
-            id: typeof d.cliSessionId === 'string' ? d.cliSessionId : undefined,
+            id: typeof d.cliSessionId === 'string' && UUID.test(d.cliSessionId) ? d.cliSessionId : undefined,
+            local: own,
+            from: own && scoped(d.spawnedFrom?.sessionId),
+            prior: own && Array.isArray(d.priorCliSessionIds)
+              ? d.priorCliSessionIds.filter((id): id is string => typeof id === 'string' && UUID.test(id)) : [],
             rec: {
               model: typeof d.model === 'string' && /^[\w.:[\]-]{1,80}$/.test(d.model) ? d.model : undefined,
               effort: typeof d.effort === 'string' && /^[a-z]{2,12}$/.test(d.effort) ? d.effort : undefined,
@@ -64,13 +87,38 @@ async function desktopRecords(): Promise<Map<string, DesktopRecord>> {
           };
           desktopFiles.set(f, hit);
         }
-        if (hit.id) out.set(hit.id, hit.rec);
+        if (hit.id) {
+          current.set(hit.id, current.has(hit.id) ? null : hit);
+          if (hit.local) local.set(hit.local, hit.id);
+          for (const id of hit.prior) previous.set(id, previous.has(id) ? null : hit.id);
+        }
       } catch {
         /* unreadable or mid-write: next scan */
       }
     }),
   );
-  return out;
+  for (const [id, hit] of current) {
+    previous.delete(id);
+    if (!hit) continue;
+    out.set(id, hit.rec);
+    const parent = hit.from && local.get(hit.from);
+    if (parent && parent !== id && current.get(parent)) parents.set(id, parent);
+  }
+  for (const [prior, id] of previous) if (!id || !current.get(id)) previous.delete(prior);
+  // A corrupt cycle must not make a whole family disappear.
+  for (const id of parents.keys()) {
+    const seen = new Set<string>();
+    let next: string | undefined = id;
+    while (next) {
+      if (seen.has(next)) {
+        for (const member of seen) parents.delete(member);
+        break;
+      }
+      seen.add(next);
+      next = parents.get(next);
+    }
+  }
+  return { out, parents, previous };
 }
 
 /** Parsed transcripts keyed by path; reused while size and mtime are unchanged. */
@@ -192,6 +240,7 @@ export function cleanPrompt(text: string): string {
 }
 
 function userText(rec: Record<string, unknown>): string | undefined {
+  if (rec.isMeta === true || rec.isCompactSummary === true) return;
   const msg = rec.message as { content?: unknown } | undefined;
   if (!msg) return;
   const c = msg.content;
@@ -205,7 +254,9 @@ function userText(rec: Record<string, unknown>): string | undefined {
       .map((b) => (b as { text?: string }).text ?? '')
       .join('\n');
   }
+  if (NOTICE.test(text)) return;
   const cleaned = cleanPrompt(text);
+  if (/^(?:This came from another Claude session\s*[—-]\s*not typed by your user\b|None of the sessions you started is working now; their notes are above\.)/i.test(cleaned)) return;
   return cleaned || undefined;
 }
 
@@ -220,11 +271,27 @@ function assistantText(rec: Record<string, unknown>): string | undefined {
   return t || undefined;
 }
 
-async function parseTranscript(file: string, size: number, mtimeMs: number): Promise<Session | undefined> {
+const CHILD_LOG = /^agent-([0-9a-f]{6,64})\.jsonl$/i;
+
+function childAgentId(session: Session) {
+  return session.kind === 'subagent' && session.transcriptPath
+    ? CHILD_LOG.exec(path.basename(session.transcriptPath))?.[1] : undefined;
+}
+
+// In the parent transcript a sidechain belongs to another conversation.
+// In a dedicated child log it is the conversation. Reject other agents' records.
+function ownRecord(record: Record<string, unknown>, agentId?: string) {
+  if (!agentId) return record.isSidechain !== true;
+  return record.agentId === undefined || record.agentId === agentId;
+}
+
+async function parseTranscript(file: string, size: number, mtimeMs: number, agentId?: string): Promise<Session | undefined> {
   const { head, tail } = await readHeadTail(file, 96 * 1024, 768 * 1024);
   const headRecs = parseJsonLines(head);
   const tailRecs = tail ? parseJsonLines(tail) : [];
-  const all = [...headRecs, ...tailRecs];
+  const records = [...headRecs, ...tailRecs];
+  // Ignore a sibling's timestamp and metadata as well as its messages.
+  const all = agentId ? records.filter(r => ownRecord(r, agentId)) : records;
 
   // A side chat (Claude desktop) is its own file that starts with a copy of its parent's records,
   // parent's session id included: the file name is its id, and its own records carry that id.
@@ -259,7 +326,7 @@ async function parseTranscript(file: string, size: number, mtimeMs: number): Pro
         if (r.sessionId === fileId && (ownFirst === undefined || t < ownFirst)) ownFirst = t;
       }
     }
-    if (r.isSidechain === true) continue;
+    if (!agentId && r.isSidechain === true) continue;
     if (typeof r.cwd === 'string') cwd = r.cwd;
     if (typeof r.gitBranch === 'string' && r.gitBranch && r.gitBranch !== 'HEAD') branch = r.gitBranch;
     // How the thread started decides its kind: a reply sent with `claude -p --resume` must not make it scripted.
@@ -275,7 +342,7 @@ async function parseTranscript(file: string, size: number, mtimeMs: number): Pro
         if (typeof r.summary === 'string') summary = r.summary;
         break;
       case 'last-prompt':
-        if (typeof r.lastPrompt === 'string') lastPromptRec = r.lastPrompt;
+        if (typeof r.lastPrompt === 'string' && !r.lastPrompt.includes('<cross-session-message')) lastPromptRec = cleanPrompt(r.lastPrompt);
         break;
       case 'user': {
         const t = userText(r);
@@ -348,12 +415,51 @@ function dedupe(sessions: Session[]): Session[] {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Claude writes child logs underneath the parent. They often repeat its
+ * sessionId, so never treat that field as a resumable identity for the child. */
+async function childTranscripts(parents: Session[], since: number) {
+  const children: Session[] = [];
+  let found = 0;
+  for (const parent of parents) {
+    if (!parent.transcriptPath || !UUID.test(parent.nativeId)) continue;
+    const root = parent.transcriptPath.slice(0, -6);
+    if (path.basename(root) !== parent.nativeId) continue;
+    const folder = path.join(root, 'subagents');
+    try {
+      if (!(await fsp.lstat(root)).isDirectory() || !(await fsp.lstat(folder)).isDirectory()) continue;
+      for (const entry of await fsp.readdir(folder, {withFileTypes: true})) {
+        const agentId = CHILD_LOG.exec(entry.name)?.[1];
+        if (!entry.isFile() || !agentId) continue;
+        const file = path.join(folder, entry.name);
+        try {
+          const {size,mtimeMs} = await fsp.lstat(file);
+          if (mtimeMs < since) continue;
+          found++;
+          const hit = cache.get(file);
+          if (hit && hit.size === size && hit.mtimeMs === mtimeMs) { children.push(hit.session); continue; }
+          const parsed = await parseTranscript(file, size, mtimeMs, agentId);
+          if (!parsed) continue;
+          const nativeId = parent.nativeId + '-' + path.basename(file, '.jsonl');
+          const session: Session = {
+            ...parsed, nativeId, id: 'claude:' + nativeId, kind:'subagent', parentId:parent.id,
+            live:false, busy:false,
+          };
+          cache.set(file, {size,mtimeMs,session});
+          children.push(session);
+        } catch { /* A rotating child log cannot hide other agents. */ }
+      }
+    } catch { /* No subagent folder for this conversation. */ }
+  }
+  return {children,found};
+}
+
 async function readMessages(session: Session): Promise<ThreadMessage[]> {
   if (!session.transcriptPath) return [];
   const { tail } = await readHeadTail(session.transcriptPath, 0, 1024 * 1024);
   const messages: ThreadMessage[] = [];
+  const agentId = childAgentId(session);
   for (const r of parseJsonLines(tail)) {
-    if (r.isSidechain === true) continue;
+    if (!ownRecord(r, agentId)) continue;
     if (r.type === 'user') {
       const t = userText(r);
       if (t) messages.push({ who: 'you', text: t });
@@ -388,6 +494,7 @@ export const claudeSource: SessionSource = {
       lastReport = undefined;
       return [];
     }
+    const childRoots = new Set<string>();
     const files: { file: string; size: number; mtimeMs: number }[] = [];
     for (const d of dirs) {
       const dir = path.join(PROJECTS, d);
@@ -398,12 +505,13 @@ export const claudeSource: SessionSource = {
         continue;
       }
       for (const n of names) {
+        if (UUID.test(n)) childRoots.add(path.join(dir,n));
         if (!n.endsWith('.jsonl')) continue;
         const file = path.join(dir, n);
         try {
           const st = await fsp.stat(file);
           const isLive = live.get(n.slice(0, -6))?.alive;
-          if (st.mtimeMs < ctx.since && !isLive) continue;
+          if (st.mtimeMs < ctx.since && !isLive && !ctx.retained?.has(n.slice(0,-6))) continue;
           files.push({ file, size: st.size, mtimeMs: st.mtimeMs });
         } catch {
           /* vanished */
@@ -432,7 +540,9 @@ export const claudeSource: SessionSource = {
         if (!s) return;
         const l = live.get(s.nativeId);
         const t = trails.get(file);
-        const dr = desktop.get(s.nativeId);
+        const dr = desktop.out.get(s.nativeId);
+        const spawnedBy = desktop.parents.get(s.nativeId);
+        const priorTo = !l?.alive && desktop.previous.get(s.nativeId);
         // The side-chat mark can sit past what parseTranscript reads; the full read finds it.
         const side = s.meta?.forkOf && t?.sideChat && s.kind === 'main' ? { kind: 'side' as const } : {};
         sessions.push({
@@ -441,7 +551,14 @@ export const claudeSource: SessionSource = {
           ...(t && t.seq.length > 1 ? { branches: t.seq, branchFrom: t.from } : {}),
           // The desktop app's own record is what the thread is set to now; the transcript says what it last ran on.
           ...(dr?.model ? { model: dr.model } : {}),
-          ...(dr ? { meta: { ...s.meta, desktopRecord: true, ...(dr.model && dr.model !== s.model ? { observedModel: s.model ?? '' } : {}) } } : {}),
+          // Keep each lane independently addressable. Never route a reply via its parent.
+          ...(spawnedBy ? { parentId: 'claude:' + spawnedBy } : {}),
+          ...(dr || priorTo ? { meta: {
+            ...s.meta, desktopRecord: true,
+            ...(spawnedBy ? { desktopSpawn: true } : {}),
+            ...(priorTo ? { previousFor: 'claude:' + priorTo } : {}),
+            ...(dr?.model && dr.model !== s.model ? { observedModel: s.model ?? '' } : {}),
+          } } : {}),
           ...(dr?.effort ? { effort: dr.effort } : {}),
           ...((dr?.turns ?? t?.turns) ? { stats: { ...s.stats, turns: dr?.turns ?? t?.turns } } : {}),
           live: !!l?.alive,
@@ -451,12 +568,16 @@ export const claudeSource: SessionSource = {
         });
       }),
     );
+    // Check the already-listed directory names before doing per-parent I/O.
+    const parents = sessions.filter(s => s.transcriptPath && childRoots.has(s.transcriptPath.slice(0,-6)));
+    const {children,found} = await childTranscripts(parents, ctx.since);
+    sessions.push(...children);
     const degraded: string[] = [];
     if (!liveReadable) degraded.push('live state');
     if (sessions.length >= 5 && !sessions.some((s) => s.reportedBranch)) degraded.push('branch');
     const newest = sessions.reduce<Session | undefined>((a, s) => (s.meta?.version && (!a || s.updatedAt > a.updatedAt) ? s : a), undefined);
     if (ctx.settings.sources.claudeAgents && !second) degraded.push('Claude Code’s own session list');
-    lastReport = { found: files.length, parsed: sessions.length, degraded, seenVersion: newest?.meta?.version as string | undefined, ...(second ? { second } : {}) };
+    lastReport = { found: files.length + found, parsed: sessions.length, degraded, seenVersion: newest?.meta?.version as string | undefined, ...(second ? { second } : {}) };
     return dedupe(sessions);
   },
 
@@ -467,7 +588,7 @@ export const claudeSource: SessionSource = {
   async turn(session) {
     if (!session.transcriptPath) return;
     const { head, tail } = await readHeadTail(session.transcriptPath, 0, 512 * 1024);
-    return claudeTurn(parseJsonLines(tail || head));
+    return claudeTurn(parseJsonLines(tail || head), childAgentId(session));
   },
 
   messages: readMessages,
@@ -493,17 +614,25 @@ function wrapUpQuestion(input: Record<string, unknown> | undefined): TurnQuestio
 }
 
 function askedQuestion(input: Record<string, unknown> | undefined): TurnQuestion | undefined {
-  const qs = Array.isArray(input?.questions) ? (input.questions as { question?: string; options?: { label?: string }[] }[]) : [];
-  const text = qs.map((q) => q.question ?? '').filter(Boolean).join('\n');
+  const qs = Array.isArray(input?.questions) ? input.questions : [];
+  const text = qs.map(q => typeof q?.question === 'string' ? q.question : '').filter(Boolean).join('\n');
   if (!text) return;
-  return { text, options: (qs[0]?.options ?? []).map((o) => o.label ?? '').filter(Boolean) };
+  // Never present the first question's alternatives as answers to several questions.
+  const choices = qs.length === 1 && Array.isArray(qs[0]?.options) ? qs[0].options : [];
+  const options: string[] = [], descriptions: string[] = [];
+  for (const choice of choices) {
+    if (typeof choice?.label !== 'string' || !choice.label.trim()) continue;
+    options.push(choice.label);
+    descriptions.push(typeof choice.description === 'string' ? choice.description.trim() : '');
+  }
+  return { text, options, ...(descriptions.some(Boolean) ? { descriptions } : {}) };
 }
 
 /**
  * Where a Claude conversation stands. A turn ends on an assistant message with
  * no tool call (or a stop record); a typed message starts the next one.
  */
-export function claudeTurn(recs: Record<string, unknown>[]): Turn {
+export function claudeTurn(recs: Record<string, unknown>[], agentId?: string): Turn {
   const turn: Turn = { open: false };
   const unknown = countUnknown('claude', recs);
   if (unknown) turn.unknown = unknown;
@@ -515,7 +644,7 @@ export function claudeTurn(recs: Record<string, unknown>[]): Turn {
   let replyAt: number | undefined;
   let open = false;
   for (const r of recs) {
-    if (r.isSidechain === true) continue;
+    if (!ownRecord(r, agentId)) continue;
     const at = typeof r.timestamp === 'string' ? Date.parse(r.timestamp) || undefined : undefined;
     const content = (r.message as { content?: unknown } | undefined)?.content;
     const blocks = (Array.isArray(content) ? content : []) as Block[];
@@ -528,7 +657,7 @@ export function claudeTurn(recs: Record<string, unknown>[]): Turn {
         const id=raw.match(/<task-id>([^<]+)<\/task-id>/)?.[1];
         if (id) background.delete(id);
       }
-      const text = r.isMeta === true || r.isCompactSummary === true || NOTICE.test(raw) ? undefined : userText(r);
+      const text = NOTICE.test(raw) ? undefined : userText(r);
       if (!text) continue;
       if (reply) turn.prior = { reply, question, at: replyAt };
       turn.lastAsk = clipText(text, 3000);

@@ -3,8 +3,7 @@
 
 import { useState } from 'react';
 import type { ViewModel } from '../model';
-import { SignalRow } from '../bits';
-import { BranchComparison } from './BranchComparison';
+import { BranchRiskList } from './BranchComparison';
 
 const RULE_LABEL: Record<string, string> = {
   overlap: 'Branch overlap',
@@ -17,40 +16,72 @@ const RULE_LABEL: Record<string, string> = {
   'merged-leftover': 'Cleanup',
 };
 
-export function SignalsView({ v, open, openThread }: { v: ViewModel; open: (b: string) => void; openThread:(id:string)=>void }) {
+export function SignalsView({
+  v,
+  open,
+  openThread,
+}: {
+  v: ViewModel;
+  open: (b: string) => void;
+  openThread: (id: string) => void;
+}) {
   const [rule, setRule] = useState<string>('');
   const [showInfo, setShowInfo] = useState(false);
-  const all = v.project.signals.filter((s) => showInfo || s.severity !== 'info');
+  const all = v.project.signals.filter((s) => showInfo || s.severity !== 'info')
+    .sort((a,b)=>Number(b.overlap?.merge==='conflict')-Number(a.overlap?.merge==='conflict'));
   const counts = new Map<string, number>();
   for (const s of all) counts.set(s.rule, (counts.get(s.rule) ?? 0) + 1);
-  const activeRule = counts.has(rule) ? rule : '';
-  const list = all.filter((s) => !activeRule || s.rule === activeRule);
+  const conflicts = all.filter((s) => s.overlap?.merge === 'conflict');
+  const activeRule = counts.has(rule) || (rule === 'conflicts' && conflicts.length) ? rule : '';
+  const list = activeRule === 'conflicts' ? conflicts : all.filter((s) => !activeRule || s.rule === activeRule);
 
   return (
     <>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap', alignItems: 'center' }}>
-        <div className="seg">
-          <button className={!activeRule ? 'sel' : ''} onClick={() => setRule('')}>
-            All {all.length}
+      <div className="risk-filters">
+        <h2>Branch risks</h2>
+        {conflicts.length > 0 && (
+          <button
+            className="btn small ghost"
+            aria-pressed={activeRule === 'conflicts'}
+            onClick={() => setRule(activeRule === 'conflicts' ? '' : 'conflicts')}
+          >
+            {conflicts.length} conflicting {conflicts.length === 1 ? 'pair' : 'pairs'}
           </button>
+        )}
+        <select
+          className="field"
+          aria-label="Filter branch risks"
+          value={activeRule}
+          onChange={(e) => setRule(e.target.value)}
+        >
+          <option value="">All risks ({all.length})</option>
+          {conflicts.length > 0 && <option value="conflicts">Merge conflicts ({conflicts.length})</option>}
           {[...counts].map(([r, n]) => (
-            <button key={r} className={activeRule === r ? 'sel' : ''} onClick={() => setRule(r)}>
-              {RULE_LABEL[r] ?? r} {n}
-            </button>
+            <option key={r} value={r}>
+              {RULE_LABEL[r] ?? r} ({n})
+            </option>
           ))}
-        </div>
+        </select>
         <label className="check">
-          <input type="checkbox" checked={showInfo} onChange={(e) => {
-            if (!e.target.checked && !all.some(s => s.rule === rule && s.severity !== 'info')) setRule('');
-            setShowInfo(e.target.checked);
-          }} />
-          Include notes (unpushed, cleanup)
+          <input
+            type="checkbox"
+            checked={showInfo}
+            onChange={(e) => {
+              if (!e.target.checked && !all.some((s) => s.rule === rule && s.severity !== 'info')) setRule('');
+              setShowInfo(e.target.checked);
+            }}
+          />
+          Include notes
         </label>
       </div>
-      {!list.length && <div className="empty">{!showInfo && v.project.signals.length ? 'No warnings or risks in this scan. Include notes to see other findings.' : 'No branch risks recorded in this scan.'}</div>}
-      {list.map(s => s.overlap
-        ? <BranchComparison openThread={openThread} repo={v.project} key={s.id} overlap={s.overlap} open={open} />
-        : <SignalRow key={s.id} s={s} onClick={() => s.branch && open(s.branch)} />)}
+      {!list.length && (
+        <div className="empty">
+          {!showInfo && v.project.signals.length
+            ? 'No warnings or risks in this scan. Include notes to see other findings.'
+            : 'No branch risks recorded in this scan.'}
+        </div>
+      )}
+      <BranchRiskList key={v.project.id} items={list} repo={v.project} open={open} openThread={openThread} />
     </>
   );
 }

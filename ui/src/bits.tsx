@@ -1,15 +1,18 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { BrandMark } from './BrandMark';
+import { Icon } from './icons';
+import { sessionClient } from './projectSessions';
 import { STATUS_LIMITS } from '../../src/core/status';
-import type { Branch, Session, Signal } from './api';
+import type { Branch, Session } from './api';
 import { stateText } from './format';
 
 export const TOOL_VARS: Record<string, string> = { claude: 'var(--claude)', codex: 'var(--codex)', cursor: 'var(--cursor)' };
 export const TOOL_LABEL: Record<string, string> = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor' };
 
-export const toolColor = (t: string) => TOOL_VARS[t] ?? 'var(--ink-3)';
-export const toolLabel = (t: string) => TOOL_LABEL[t] ?? t;
+export const toolColor = (t: string) => Object.hasOwn(TOOL_VARS, t) ? TOOL_VARS[t] : 'var(--ink-3)';
+export const toolLabel = (t: string) => Object.hasOwn(TOOL_LABEL, t) ? TOOL_LABEL[t] : t;
 
 /**
  * A branch name with its kind prefix (`claude/`, `feature/`) dimmed, so the part that names the work
@@ -27,15 +30,28 @@ export function BranchName({ name, short, block, style }: { name: string; short?
   );
 }
 
-/** Tool identity is always a colored dot plus its name, never color alone. */
+/** Keep provider names visible even if images are unavailable. */
 export function ToolTag({ tool, count }: { tool: string; count?: number }) {
   return (
     <span className="tag tool">
-      <span className="dot" style={{ background: toolColor(tool) }} />
+      <BrandMark name={tool} size={14}/>
       {toolLabel(tool)}
       {count !== undefined && count > 1 && <span className="muted">×{count}</span>}
     </span>
   );
+}
+
+export function ClientLabel({ client }: { client?: string }) {
+  if (!client) return null;
+  return <span className="session-client">
+    {client === 'terminal' ? <><Icon name="terminal" size={14}/>CLI</>
+      : client === 'desktop app' ? <><Icon name="monitor" size={14}/>Desktop</> : client}
+  </span>;
+}
+
+export function SessionTag({ session }: { session: Session }) {
+  const client = sessionClient(session);
+  return <span className="session-tag"><ToolTag tool={session.tool}/><ClientLabel client={client}/></span>;
 }
 
 export function ToolTags({ sessions }: { sessions: Session[] }) {
@@ -57,26 +73,6 @@ export function AheadBehind({ b, base }: { b: Branch; base: string }) {
     <span className="ab" title={`${b.ahead} commits not in ${base} · ${b.behind} commits in ${base} not here`}>
       <span className="a">+{b.ahead}</span> <span className="b">−{b.behind}</span>
     </span>
-  );
-}
-
-const SEV_ICON = { risk: '!', warn: '!', info: 'i' } as const;
-const SEV_LABEL = { risk: 'Risk', warn: 'Warning', info: 'Note' } as const;
-
-export function SignalRow({ s, onClick }: { s: Signal; onClick?: () => void }) {
-  return (
-    <div className="sig" onClick={onClick}>
-      <span className={`icon ${s.severity}`} aria-label={SEV_LABEL[s.severity]}>
-        {SEV_ICON[s.severity]}
-      </span>
-      <div style={{ minWidth: 0 }}>
-        <div className="t">{s.title}</div>
-        <div className="d">{s.detail}</div>
-      </div>
-      <span className={`tag ${s.severity}`} style={{ marginLeft: 'auto', alignSelf: 'flex-start' }}>
-        {SEV_LABEL[s.severity]}
-      </span>
-    </div>
   );
 }
 

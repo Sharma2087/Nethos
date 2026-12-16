@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { renderWidgetHtml } from './html-view';
 import type { WidgetData, WidgetResult, WidgetSpec } from './types';
 import type { DesignerChoice } from './drafts';
 
@@ -70,6 +71,7 @@ function table(d?:WidgetData): { columns:string[]; values:Cell[][]; more?:number
 }
 
 export function widgetContext(r:WidgetResult, turns:StudioTurn[], mode:StudioMode, includeRows:boolean, includeHistory:boolean, filter:string, provider:DesignerChoice) {
+  if (r.spec.kind === 'snapshot' || r.spec.localTable !== undefined) throw Error('File snapshots stay local. Chat is unavailable for this widget.');
   const {kind,title,metric,query,view,groupBy,days,limit,chart,appearance,html}=r.spec;
   const {columns,values,more}=table(r.data);
   const term = filter.trim().toLowerCase();
@@ -84,8 +86,14 @@ export function widgetContext(r:WidgetResult, turns:StudioTurn[], mode:StudioMod
   });
   const recent=includeHistory ? turns.filter(t=>t.provider===provider.provider && t.model===provider.model)
     .slice(-6).map(t=>({mode:t.mode,question:t.question,answer:t.answer.slice(0,1600)})) : [];
+  // Ask needs the aggregation, never the HTML or an implicit copy of hidden data.
+  let canvas;
+  if (html?.includes('<widget-canvas') && r.data) {
+    try {canvas=renderWidgetHtml(html,title,r.data).grid?.design;}
+    catch { /* Preserve access to source rows when the layout no longer matches. */ }
+  }
   const payload={
-    widget:{kind,title,metric,query,view,groupBy,days,limit,...(mode==='edit'?{chart,appearance,html}:{})},
+    widget:{kind,title,metric,query,view,groupBy,days,limit,canvas,...(mode==='edit'?{chart,appearance,html,cols:r.spec.place ? r.spec.cols : undefined}:{})},
     columns, bindings:r.data?.kind==='series'?['x','total']:columns,
     unit:r.data?.kind==='series'?r.data.unit:undefined,
     data:includeRows ? {note:r.note,stale:!!r.error,empty:r.data?.kind==='chart'?r.data.empty:undefined,

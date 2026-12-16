@@ -7,8 +7,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Markdown } from '../ui/src/markdown';
 import { diagramSupported } from '../ui/src/diagram';
-import { projectSessions } from '../ui/src/projectSessions';
-import type { Session, ThreadView } from '../ui/src/api';
+import { projectSessions, projectSessionTree, threadChildren, threadPreview } from '../ui/src/projectSessions';
+import type { Session, CoordView } from '../ui/src/api';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,7 +28,12 @@ test('chat search keeps duplicate titles distinct and finds terminal, desktop an
   const side = session('codex:3', { kind: 'subagent', parentId: terminal.id });
   const hidden = session('codex:4', { closed: true });
   const all = [terminal, desktop, side, hidden];
-  const watch = [{ id: desktop.id, phase: 'asked', feature: { title: 'Payments' } }] as ThreadView[];
+  const watch = {
+    generatedAt: Date.now(),
+    items: [{ id: 'ask', threadId: desktop.id, tool: desktop.tool, status: 'open', kind: 'asked', question: 'Keep this cache?' }],
+    threads: [{ id: desktop.id, updatedAt: desktop.updatedAt, tool: desktop.tool, phase: 'asked', feature: { title: 'Payments' },
+      item: 'ask', question: { text: 'Keep this cache?', options: [] }, waitsOn: [] }],
+  } as unknown as CoordView;
   assert.deepEqual(projectSessions(all, watch, '').map(r => [r.session.id, r.group]), [[desktop.id,'Needs you'],[terminal.id,'Recent']]);
   assert.deepEqual(projectSessions(all, watch, 'payments DESKTOP').map(r => r.session), [desktop]);
   assert.deepEqual(projectSessions(all, watch, 'cli cache').map(r => r.session), [terminal]);
@@ -38,7 +43,7 @@ test('chat search keeps duplicate titles distinct and finds terminal, desktop an
 
 test('opening a tool is distinct from an observed working turn or approval', () => {
   const rows = projectSessions([session('a', { live: true }), session('b', { busy: true }),
-    session('c', { live: true, waiting: 'approve' }), session('d', { waiting: 'old approval' })], [], '');
+    session('c', { live: true, waiting: 'approve' }), session('d', { waiting: 'old approval' })], undefined, '');
   assert.deepEqual(rows.map(r => r.group), ['Recent','Working','Needs you','Recent']);
 });
 
@@ -116,9 +121,9 @@ test('project images are explicit previews and nested image links have one actio
 test('identical chat rows show checkout or identity only when needed', () => {
   const a = session('codex:alpha',{cwd:'/demo/left/app'});
   const b = session('codex:bravo',{cwd:'/demo/right/app'});
-  assert.deepEqual(projectSessions([a,b],[],'').map(r => r.disambiguation), ['left/app','right/app']);
-  assert.deepEqual(projectSessions([a,{ ...b,cwd:a.cwd }],[],'').map(r => r.disambiguation), [a.id.slice(-8),b.id.slice(-8)]);
-  assert.equal(projectSessions([a],[],'')[0].disambiguation,undefined);
+  assert.deepEqual(projectSessions([a,b],undefined,'').map(r => r.disambiguation), ['left/app','right/app']);
+  assert.deepEqual(projectSessions([a,{ ...b,cwd:a.cwd }],undefined,'').map(r => r.disambiguation), [a.id.slice(-8),b.id.slice(-8)]);
+  assert.equal(projectSessions([a],undefined,'')[0].disambiguation,undefined);
 });
 
 test('Codex history skips setup, keeps event-only finals and deduplicates the same turn', async () => {
@@ -130,4 +135,88 @@ test('Codex history skips setup, keeps event-only finals and deduplicates the sa
     await writeFile(f, [message('user','<environment_context>setup</environment_context>'),message('user','Check it.'),final('First reply.'),message('user','And now?'),message('assistant','Second reply.'),final('Second reply.')].map(v => JSON.stringify(v)).join('\n'));
     assert.deepEqual((await codexSource.messages!(session('s',{transcriptPath:f}))).map(m=>m.text),['Check it.','First reply.','And now?','Second reply.']);
   } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+test('same id uses the newest record and separate ids retain independent recipients', () => {
+  const a = session('codex:1'), b = session('codex:2');
+  const newer = {...a, updatedAt: 200, title: 'Newest title'};
+  for (const input of [[a,b,newer],[newer,b,a]]) {
+    assert.deepEqual(projectSessions(input,undefined,'').map(row=>row.session),[newer,b]);
+    assert.equal(projectSessions(input,undefined,'Newest')[0].session.id,a.id);
+  }
+});
+
+test('Threads keeps linked desktop lanes, earlier transcripts and read-only agents under the right parent', () => {
+  const main = session('main', {tool:'claude',projectId:'demo'});
+  const child = (id:string,parentId = main.id,extra:Partial<Session> = {}) =>
+    ({...main,id,nativeId:id,parentId,meta:{desktopSpawn:true},...extra});
+  const parent = child('parent');
+  const a = child('a',parent.id,{branch:'seam/a',busy:true});
+  const b = child('b',parent.id,{live:true,waiting:'answer',branch:'seam/b'});
+  const c = child('c',parent.id,{branch:'seam/c'});
+  const sub = child('sub',a.id,{kind:'subagent',meta:{}});
+  const old = child('prior',undefined,{meta:{previousFor:parent.id}});
+  const other = child('another',main.id,{meta:{forkOf:main.id}});
+  const list = [a,b,c,sub,parent,main,b,old,other];
+  const {roots,waiting,next} = projectSessionTree(list,undefined,'',Date.now(),a.id);
+  assert.equal(roots.length,2);
+  const root = roots.find(n => n.session.id === main.id)!;
+  assert.deepEqual([root.section,root.group,root.selectedPath],['Needs you','Recent',true]);
+  const lane = root.children[0];
+  assert.equal(lane.session.id,parent.id);
+  assert.deepEqual(lane.children.map(n=>n.session.id),['a','b','c']);
+  assert.deepEqual(lane.history.map(n=>n.session.id),['prior']);
+  assert.deepEqual(lane.children[0].children.map(n=>n.session.id),['sub']);
+  assert.equal(waiting.length,1);
+  assert.equal(next?.session.id,b.id);
+  const search = projectSessionTree(list,undefined,'seam/c',Date.now());
+  assert.equal(search.next?.session.id,c.id);
+  assert.deepEqual(search.roots[0].children[0].children.map(n=>n.session.id),['c']);
+  const broken = [child('x','y'),child('y','x'),child('orphan','missing'),main,child('wrong',main.id,{projectId:'elsewhere'})];
+  assert.equal(projectSessionTree(broken,undefined,'',Date.now()).roots.length,broken.length);
+});
+
+test('the focused path shows the exact nested question, with sibling logs available on demand', () => {
+  const now = 1_900_000_000_000;
+  const parent = session('parent',{title:'Project',updatedAt:now-300});
+  const nested = (id:string,parentId:string,extra:Partial<Session>={}) =>
+    session(id,{title:id,parentId,updatedAt:now-150,meta:{desktopSpawn:true},...extra});
+  const middle = nested('Middle','parent');
+  const child = nested('Billing','Middle');
+  const sibling = nested('Check history','Middle',{kind:'subagent',meta:{},updatedAt:now});
+  const aside = nested('Aside','parent',{kind:'side',meta:{},updatedAt:now-42*86_400_000});
+  const sessions = [parent,middle,child,sibling,aside];
+  const question = 'Keep both handlers?';
+  const watch = {
+    generatedAt:now,
+    items:[{id:'ask',threadId:child.id,tool:child.tool,status:'open',kind:'asked',question}],
+    threads:[{id:child.id,tool:child.tool,updatedAt:child.updatedAt,phase:'asked',item:'ask',question:{text:question,options:[]},waitsOn:[]}],
+  } as unknown as CoordView;
+  const current = projectSessionTree(sessions,watch,'',now,undefined,3);
+  assert.equal(current.next?.session.id,child.id);
+  assert.equal(current.parent?.id,middle.id);
+  assert.equal(threadPreview(current.next!).title,question);
+  assert.equal(threadPreview(current.next!).source,child.title);
+  const root=current.roots[0];
+  assert.equal(root.pendingChildren,1);
+  assert.equal(root.children.length,1);
+  const path=threadChildren(root.children[0],false);
+  assert.equal(path.expanded,true);
+  assert.deepEqual(path.shown.map(c=>c.session.id),[child.id]);
+  assert.equal(path.remaining,1);
+  assert.equal(threadChildren(root.children[0],false,true).shown.length,2);
+  const find=projectSessionTree(sessions,watch,'Aside',now,undefined,3);
+  assert.equal(find.next?.session.id,aside.id);
+  assert.equal(find.parent?.id,parent.id);
+  assert.equal(threadPreview(find.next!).label,'Side chat');
+});
+
+test('a recent read-only log cannot displace the last conversation', () => {
+  const main = session('owner');
+  const background = session('bg',{kind:'subagent',parentId:main.id,updatedAt:104});
+  const transcript = session('prior',{meta:{previousFor:main.id},updatedAt:105});
+  const view=projectSessionTree([main,background,transcript],undefined,'',120,main.id,3);
+  assert.equal(view.next?.session.id,main.id);
+  assert.equal(threadChildren(view.roots[0],false).expanded,false);
+  assert.equal(threadChildren(view.roots[0],false,true).shown.length,2);
 });

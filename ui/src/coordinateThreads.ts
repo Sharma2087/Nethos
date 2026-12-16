@@ -1,7 +1,17 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import type { Decision, Project, RecordNote, ThreadView } from './api';
+import { confirmedRequest, requestState } from '../../src/core/coord/request-state';
+import type { Decision, InboxItem, Project, RecordNote, ThreadView } from './api';
+
+// A live approval may have no saved inbox item. Count the same threads on
+// the tab, the Overview link and the review list.
+export function threadsForReview(threads: ThreadView[], now: number, items?: readonly InboxItem[]) {
+  const byId = items && new Map(items.map(item => [item.id, item]));
+  return threads.filter(t => t.status && (byId
+    ? confirmedRequest(t, now, t.item ? byId.get(t.item) : undefined)
+    : requestState(t, now) === 'confirmed'));
+}
 
 export interface WorkingThreadGroup {
   key: string;

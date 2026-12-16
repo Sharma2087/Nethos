@@ -25,7 +25,7 @@ export const METRICS: MetricInfo[] = [
   {
     id: 'project_status',
     label: 'Project status',
-    what: 'One row per project: whether it needs you, agents working, branches ready to merge and stalled, what merged and how many tickets were done in the window, tickets left, and base CI.',
+    what: 'One row per project: whether it needs you, agents working, branches ready to merge and stalled, local branch landings and completed tickets in the window, tickets left, and base CI.',
     views: ['table'],
     groups: ['none'],
     windowed: true,
@@ -33,8 +33,8 @@ export const METRICS: MetricInfo[] = [
   },
   {
     id: 'merged_per_day',
-    label: 'Merged per day',
-    what: 'Branches that landed on the base branch each day (merge commits, fast-forwards and rebased copies).',
+    label: 'Local branch landings per day',
+    what: 'Branch records from local base history, including fast-forwards. An integration merge can include several branches.',
     views: ['bars', 'line', 'stat', 'table'],
     groups: ['none', 'project'],
     windowed: true,
@@ -185,7 +185,7 @@ function byProject(ctx: MetricContext, values: Map<string, number[]>, width: num
 const one = (label: string, values: number[]): Series[] => [{ key: 'all', label, slot: 0, values }];
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
-const planned = (w?: WorkView) => !!w?.features.some((f) => f.hasStatus);
+const planned = (w?: WorkView) => !w?.progress?.incomplete && !!w?.features.some((f) => f.hasStatus);
 
 export function compute(spec: WidgetSpec, ctx: MetricContext): { data: WidgetData; note: string } {
   if (spec.chart && spec.query) return computeChart(spec, ctx);
@@ -211,7 +211,7 @@ export function compute(spec: WidgetSpec, ctx: MetricContext): { data: WidgetDat
         const merged = p.landed.filter((l) => l.at >= since).length;
         const w = ctx.work.get(p.id);
         const v = planned(w) ? w!.velocity : undefined;
-        const tickets = v ? (days <= 7 ? v.done7 : sum(v.tickets.slice(-Math.min(days, v.tickets.length)))) : undefined;
+        const tickets = v && days <= v.tickets.length ? sum(v.tickets.slice(-days)) : undefined;
         const status = p.waiting > 0 ? 'Needs you' : working > 0 ? 'Moving' : n('ready') > 0 ? 'Ready to merge' : n('stalled') > 0 ? 'Stalled' : merged > 0 ? 'Landed, now quiet' : 'Quiet';
         return {
           _project: p.id,
@@ -238,14 +238,14 @@ export function compute(spec: WidgetSpec, ctx: MetricContext): { data: WidgetDat
             { key: 'working', label: 'Working', align: 'r' },
             { key: 'ready', label: 'Ready', align: 'r' },
             { key: 'stalled', label: 'Stalled', align: 'r' },
-            { key: 'merged', label: `Merged · ${days}d`, align: 'r' },
+            { key: 'merged', label: `Landed locally · ${days}d`, align: 'r' },
             { key: 'tickets', label: `Tickets · ${days}d`, align: 'r' },
             { key: 'left', label: 'Left', align: 'r' },
             { key: 'ci', label: 'Base CI' },
           ],
           rows,
         },
-        note: `As things stand now (Working is agents open in their tools); merged and tickets over the last ${days} days. Tickets and Left need a plan with tickets.`,
+        note: `Landings count branches in local history. Ticket totals require a complete tracker read for the selected period.`,
       };
     }
 
@@ -259,23 +259,26 @@ export function compute(spec: WidgetSpec, ctx: MetricContext): { data: WidgetDat
         }
         per.set(p.id, v);
       }
-      const series = group === 'project' && many ? byProject(ctx, per, days) : one('Merged', Array.from({ length: days }, (_, i) => sum([...per.values()].map((v) => v[i]))));
-      return { data: present(view, starts.map(String), 'day', series, 'merged', 'branches merged'), note: 'Branches that landed on each project’s base branch, by the day base took them in.' };
+      const series = group === 'project' && many ? byProject(ctx, per, days) : one('Landed locally', Array.from({ length: days }, (_, i) => sum([...per.values()].map((v) => v[i]))));
+      return { data: present(view, starts.map(String), 'day', series, 'merged', 'local branch landings'), note: 'Local base history counts branches. One merge request can include several branches.' };
     }
 
     case 'tickets_per_day': {
       const span = Math.min(days, 30);
       const per = new Map<string, number[]>();
-      let any = false;
+      const partial = ctx.projects.some(p => ctx.work.get(p.id)?.progress?.incomplete);
+      if (partial) return { data: { kind: 'stat', value: '—', label: 'Tracker refresh incomplete' },
+        note: 'Refresh the affected tracker to see a complete total.' };
       for (const p of ctx.projects) {
         const w = ctx.work.get(p.id);
         if (!planned(w)) continue;
-        any = true;
         per.set(p.id, w!.velocity.tickets.slice(-span));
       }
+      if (!per.size) return { data: { kind: 'stat', value: '—', label: 'No tracked tickets' },
+        note: 'Connect a ticket source in Plan.' };
       const x = dayStarts(ctx.now, span).map(String);
       const series = group === 'project' && many ? byProject(ctx, per, span) : one('Tickets done', Array.from({ length: span }, (_, i) => sum([...per.values()].map((v) => v[i] ?? 0))));
-      return { data: present(view, x, 'day', series, 'tickets', 'tickets done'), note: any ? 'Tickets on the day the tracker marked them done, or the last commit naming them.' : 'No project here has a plan with tickets yet.' };
+      return { data: present(view, x, 'day', series, 'tickets', 'tickets done'), note: 'Tickets on the day the tracker marked them done, or the last commit naming them.' };
     }
 
     case 'threads_by_phase': {

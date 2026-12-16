@@ -9,6 +9,12 @@ import './section-colors.css';
 import './rich-replies.css';
 import './sky-themes.css';
 import './threads.css';
+import './views/tools.css';
+import './views/health.css';
+import './views/overview-focus.css';
+import './views/home.css';
+import './views/commit-status.css';
+import './project-workspace.css';
 import { applyAppearance, cachedAppearance } from './appearance';
 
 import { upgradePreferences } from './upgrade';

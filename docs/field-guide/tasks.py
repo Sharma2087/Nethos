@@ -9,14 +9,14 @@ from figures import release, sequence, status_table, RUST
 def tickets():
     page = "ticket"
     y = start(page, "Trace a ticket from Nethos",
-              "Create the follow-up in your team’s tracker and keep the receipt in the project.")
+              "Use a Jira or Linear API connection with ticket creation enabled. The Codex sprint connection is read-only.")
     y = step(y, 1, "Choose where the work belongs",
              "In <b>Plan → Features</b> or an open feature, choose <b>Create ticket</b>. Select the destination project. "
              "For Jira, choose a work type and enter the parent epic key if applicable. For Linear, choose the team. "
              "Select the fix version or milestone when the work belongs to a release.")
     y = step(y, 2, "Create once, then verify",
              "Enter a title, check the destination and choose <b>Create in Jira</b> or <b>Create in Linear</b>. "
-             "Open <b>Ticket activity</b>. The issue key opens the external record. <b>Verified in tracker</b> means Nethos read the ticket back.")
+             "Open <b>Activity</b> in the feature or <b>Ticket activity</b> in the project. The key opens the issue. <b>Verified in tracker</b> means Nethos read the ticket back.")
     y = shot(y, "ticket-activity", "A receipt records when the ticket was submitted and when its details were last verified.")
     left = group(y, "Created · verification pending",
                  "Select <b>Verify</b> on the existing receipt. Check the issue key before doing anything else.", LEFT, 248)
@@ -27,7 +27,7 @@ def tickets():
               "In <b>Trackers → Vendor MCP access</b>, test the connection and save it. Choose <b>Vendor MCP</b> in the ticket form. "
               "Planning, discovery and full verification still use the tracker API connection.")
     note(y, "Bring relevant mail into the project",
-         "In the project’s <b>Inbox</b>, choose <b>Set up shared email</b>. Configure a shared Gmail or Outlook read once. "
+         "In <b>Inbox → Manage sources</b>, choose <b>Set up email</b> under <b>Shared across projects</b>. "
          "Set matching rules for each project, using a distinctive name or ticket prefix, then check which cached messages appear.")
     foot(page)
 
@@ -52,7 +52,7 @@ def ask():
 def loop():
     page = "loop"
     y = start(page, "Set up a project loop",
-              "Use Chats to answer one agent. When sessions from several tools share a deliverable, open Coordinate → Project loop → Set up workflow.")
+              "Use Threads to answer one agent. When sessions from several tools share a deliverable, open Coordinate → Project loop → Set up workflow manually.")
     y = sequence(y, [
         ("Define the goal", "Name the acceptance check."),
         ("Select the threads", "Check each tool and branch."),
@@ -78,11 +78,11 @@ def triage():
               "Expand <b>Supporting evidence</b> for the goal, thread excerpts and Git changes. Choose <b>Pin your answer</b> to inform the next review, or <b>Open thread</b> to follow up. " + see("loop"))
     y = shot(y, "loop-decision.png", "In the fictional Harbor project, two branches change the default route. The reviewer asks which behavior to preserve.")
     y = group(y, "A queued message has no reply",
-              "Choose <b>Check for response</b> in the thread. Pickup happens at check-in. A newer reply confirms the agent responded. " + see("reply"))
+              "Open <b>Delivery history</b> in the thread to check pickup. Read the latest reply before retrying. " + see("reply"))
     y = group(y, "An estimate looks wrong or has no date",
               "Refresh the feature’s tracker in <b>Plan</b>. Check the last complete read, included tickets and missing estimates. With little dated history, report the remaining work and target separately. " + see("estimate"))
     y = group(y, "The project is crowded with quiet threads",
-              "In <b>Coordinate → Review old threads</b>, check <b>Recorded branches landed</b> before choosing <b>Hide from tracking</b>. New activity or <b>Undo last hide</b> restores it. For missing items, shorten the inactivity period or extend the scan window and rescan.")
+              "Back in <b>Threads</b>, open <b>More actions</b> to keep a quiet thread in this project or stop tracking it. Restore it under <b>Stopped tracking</b>. Use <b>Coordinate → Review old threads</b> to review several together.")
     y = group(y, "Two threads are touching the same work",
               "Find both branches in <b>Coordinate → Workstreams</b>. Open a branch’s <b>Review packet</b> to check the agent’s handoff against merge, checkout and CI evidence. " + see("conflict-intent"))
     foot(page)
@@ -136,16 +136,21 @@ def tool_widget():
 
 def conflict_intent():
     page = "conflict-intent"
-    y = start(page, "Review a branch conflict",
-              "Two agents add a route. Git flags the same file. Can both handlers survive, and what should happen to requests without a route type?")
-    y = shot(y, "conflict-intent.png",
-             "In the fictional Harbor project, both threads selected a default. The reviewer proposes dispatching on request type. The owner still needs to decide the fallback.")
-    y = group(y, "Identify the requirements",
-              "In <b>Health → Branch risks</b>, open a file and choose <b>Review both branches</b>. Expand the citations to read the code and the original conversations. Check each branch’s goal against the owner’s request.")
-    y = group(y, "Ask the person or agent with context",
-              "Choose <b>Ask original thread</b> to draft a question about the fallback. Refresh the evidence after the reply. Use <b>Prepare integration checkout</b> for a manual resolution.")
-    y = group(y, "Test the proposed combination",
-              "Open <b>Intelligent integration → Check readiness</b>. Watch unfinished branches. Once both goals are met, choose <b>Auto-integrate</b>. Check the goals and one test file for each branch, then choose <b>Build and test locally</b>.")
-    note(y, "What earns a green check",
-         "Inspect both source and combined results. Read the independent review. Nethos never pushes. Use <b>Check combined CI</b> once the exact candidate commit is available on the remote.")
+    y = start(page, "Which branches conflict?",
+              "Two agents change how the API handles a missing header. Before asking either one to rewrite code, check what Git compared and which behavior the release needs.")
+    y = sequence(y, [
+        ("Against base", "Can this change land alone?"),
+        ("Between branches", "Can these two tips combine?"),
+        ("Integration test", "Do both behaviors still work?"),
+    ], RUST)
+    y = group(y, "Start with the target",
+              "Open the branch and check the local target commit. <b>All commits in</b> confirms the target contains that history, even through another branch. <b>Files match</b> or a matching patch can reflect a squash or cherry-pick. Check for uncommitted edits and compare the latest remote before deciding.")
+    y = group(y, "Read the pair separately",
+              "In a thread, expand the comparison for unmerged local branches active in the last 48 hours. Its file count describes the two committed tips. Both branches may merge cleanly into the base on their own and still conflict with each other.")
+    y = group(y, "Check the proposed behavior",
+              "In <b>Health → Branch risks</b>, expand the file count and choose a path. Compare both sides. A reviewer can receive code and thread excerpts. If you start a review, read the finding above each file and open <b>Evidence</b>. For Harbor, check both header values and the missing-header case.")
+    y = group(y, "Test a candidate separately",
+              "Where offered, <b>Set up integration test…</b> opens the setup. Review the goals and test files before confirming <b>Build and test locally</b>. Publishing a draft is a separate choice that can trigger remote CI. " + see("combined-checks"))
+    note(y, "When one branch must land first",
+         "Choose <b>Merge first…</b> in the thread and confirm the target. Other lanes can keep working. Connected agents see the hold at check-in. Git still allows external merges. Use <b>Clear priority</b> if the plan changes.")
     foot(page)

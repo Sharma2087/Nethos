@@ -132,6 +132,17 @@ test('commit caches: failed or malformed merge checks are retried instead of rem
   assert.equal(calls, 3);
 });
 
+test('an ambiguous Git result never becomes a cached conflict or a clean bill of health', async t => {
+  mergeCommitCache.configure();
+  t.after(() => mergeCommitCache.configure());
+  for (const [code, suffix] of [[1, '\0'], [1, '\0truncated'], [0, '\0unexpected\0'], [1, '\0\ufffd\0']] as const) {
+    const git = async () => ({ code, stdout: sha(3) + suffix, stderr: '' });
+    assert.equal(await conflicts({ git }, sha(1), sha(2)), undefined);
+  }
+  const git = async () => ({ code: 1, stdout: sha(3) + '\0one\0one\0two\0', stderr: '' });
+  assert.deepEqual(await conflicts({ git }, sha(1), sha(2)), ['one', 'two']);
+});
+
 test('commit caches: a failed changed-files lookup does not poison a later valid repository', async (t) => {
   const dir = scratch();
   t.after(() => { changedCommitCache.configure(); mergeCommitCache.configure(); rmSync(dir, { recursive: true, force: true }); });

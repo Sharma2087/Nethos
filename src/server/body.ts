@@ -12,7 +12,7 @@ export class RequestBodyError extends Error {
 }
 
 /** HTTP chunks may split a single UTF-8 character, including inside a project key or label. */
-export function readBody(req: Readable): Promise<any> {
+export function readBody(req: Readable, maxBytes = MAX_BODY_BYTES): Promise<any> {
   return new Promise((resolve, reject) => {
     const decoder = new TextDecoder('utf-8', { fatal: true });
     let bytes = 0;
@@ -28,7 +28,7 @@ export function readBody(req: Readable): Promise<any> {
       // Drain the remainder without retaining it so the server can send the error response.
       if (failed) return;
       bytes += chunk.length;
-      if (bytes > MAX_BODY_BYTES) return fail(413, 'The request body is too large.');
+      if (bytes > maxBytes) return fail(413, 'The request body is too large.');
       try {
         text += decoder.decode(chunk, { stream: true });
       } catch {

@@ -1,0 +1,169 @@
+// Copyright (c) 2026 Rahul Sharma and Nethos contributors
+// SPDX-License-Identifier: MIT
+
+import { sessionHierarchy } from '../../src/core/session-hierarchy';
+import { questionFocus } from './threadMessaging';
+import { comparePriority, reviewPriorities, type Priority } from '../../src/core/coord/priority';
+import { requestState, waitingStatus, type RequestTurn } from '../../src/core/coord/request-state';
+import { freshStatus, STATUS_LIMITS } from '../../src/core/status';
+import type { CoordView, InboxItem, Session, ThreadDetail, ThreadView } from './api';
+
+export interface Activity {
+  session: Session;
+  thread?: ThreadView;
+  request?: InboxItem;
+  possible?: boolean;
+  priority?: Priority;
+}
+
+// Use the same evidence for the compact row and the full reader. A saved
+// question may still be present after the answer was sent or the turn resumed.
+function currentRequest(session: Session, turn: RequestTurn,
+    item: InboxItem | undefined, scannedAt: number, now: number): Pick<Activity, 'request' | 'possible'> {
+  if (!item || session.closed || item.threadId !== session.id || item.tool !== session.tool ||
+      !(now - scannedAt < STATUS_LIMITS.unseenMs)) return {};
+  if (session.status && !waitingStatus(session.status, now)) return {};
+  const state = requestState({ ...turn, live: turn.live ?? session.live }, now, item);
+  return state ? { request: item, possible: state === 'possible' } : {};
+}
+
+export function readerStatus(d: ThreadDetail, now: number) {
+  return activityStatus({ session: d.session, ...currentRequest(d.session, d, d.item, d.scannedAt, now) }, now);
+}
+
+/** Bind the coordinator to the same exchange shown in the project scan. A saved
+ * item by itself is insufficient: the thread may have moved on or been closed. */
+export function sessionActivity(sessions: Session[], coord: CoordView | undefined, now: number) {
+  const threads = new Map(coord?.threads.map(t => [t.id, t]));
+  const open = new Map(coord?.items.filter(i => i.status === 'open').map(i => [i.id, i]));
+  const priorities = reviewPriorities(coord?.threads ?? []);
+  const byId = new Map<string, Activity>();
+  for (const session of sessions) {
+    if (session.closed || (byId.get(session.id)?.session.updatedAt ?? -Infinity) >= session.updatedAt) continue;
+    const entry: Activity = { session };
+    byId.set(session.id, entry);
+    const t = threads.get(session.id);
+    if (!t || t.tool !== session.tool || t.updatedAt !== session.updatedAt || t.branch !== session.branch) continue;
+    entry.thread = t;
+    if (!coord) continue;
+    const { request: item, possible } = currentRequest(session, t, t.item ? open.get(t.item) : undefined, coord.generatedAt, now);
+    if (!item) continue;
+    entry.request = item;
+    entry.possible = possible;
+    const priority = priorities.get(session.id);
+    if (priority && !entry.possible) entry.priority = { ...priority, since: item.at };
+  }
+  return byId;
+}
+
+export function overviewActivity(sessions: Session[], coord: CoordView | undefined, now: number, all?: Map<string, Session>) {
+  const byId = sessionActivity(sessions, coord, now);
+  const rows = activityRows(byId.values(), now);
+  const names = new Map<string, number>();
+  const candidates = all ?? new Map(rows.map(({ entry }) => [entry.session.id, entry.session]));
+  for (const { entry: {session: s} } of rows) {
+    const key = s.tool + ':' + s.title;
+    names.set(key, (names.get(key) ?? 0) + 1);
+  }
+  return { byId, rows, ...sessionHierarchy(candidates, byId), names, now };
+}
+
+/** Only skip the queue when its sole request matches a verified, visible exchange. */
+export function singleReviewTarget(focus: ReturnType<typeof overviewActivity>, requests?: readonly ThreadView[]) {
+  if (requests?.length !== 1) return;
+  const entry = focus.byId.get(requests[0].id);
+  if (entry?.request && entry.request.id === requests[0].item && activityStatus(entry, focus.now).kind === 'waiting') {
+    return entry.request;
+  }
+}
+
+/** Never let a recent subagent log bury an actual question. */
+function compareActivity(a: Activity, b: Activity) {
+  if (a.priority && b.priority) return comparePriority(a.priority, b.priority);
+  if (a.priority || b.priority) return a.priority ? -1 : 1;
+  return Number(b.session.kind === 'main') - Number(a.session.kind === 'main') ||
+    b.session.updatedAt - a.session.updatedAt || a.session.id.localeCompare(b.session.id);
+}
+
+export function plain(text = '') {
+  return text.replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, '$1').replace(/^(?:#+\s+|[-*•>]\s+|\d+\.\s+)/, '')
+    .replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
+}
+
+const sentences = new Intl.Segmenter(undefined, { granularity: 'sentence' });
+function parts(text: string) {
+  return Array.from(sentences.segment(text), part => part.segment.trim());
+}
+
+/** Extract one attributable line locally. Keep the original words, including
+ * qualifications and negations. Full text is available in the thread. */
+export function activityCopy({ session, thread, request }: Activity) {
+  const title = plain(session.title) || 'Untitled thread';
+  const question = plain(thread?.question?.text && request?.kind === 'asked' ? thread.question.text : request?.question);
+  const focusQuestion = request?.kind === 'asked' ? questionFocus(thread?.question?.text || request.question) : undefined;
+  const headline = request?.kind !== 'asked' ? title : focusQuestion ? focusQuestion.headline :
+    thread?.question || !question.includes('?') ? question :
+      parts(question).findLast(line => /[?？]/.test(line)) || question;
+  const seen = new Set([headline, title, question].map(s => s.toLowerCase()));
+  const usable = (s: string) => s && !seen.has(s.toLowerCase()) && !/[?？]/.test(s);
+  const replyText = thread?.replyAt && thread.lastAskAt && thread.replyAt < thread.lastAskAt ? '' : thread?.reply;
+  const lines = (replyText ?? '').slice(0, 8000).replace(/```[\s\S]*?(?:```|$)/g, '')
+    .split('\n').map(s => plain(s.trim())).filter(s => s && !/^([|#]|https?:\/\/)/.test(s))
+    .flatMap(parts).filter(s => usable(s) && !/^(?:ok(?:ay)?|sure|done|thanks|great|here you go)[!.:, ]*$/i.test(s));
+  const reason = lines.find(s => /\b(?:because|requires?|still|blocked?|fails?|failed|depends|cannot|would|risk)\b/i.test(s));
+  // A completed turn may have reported a dependency. Quote it without inferring a
+  // live request or changing the turn's status. Retain negations and time qualifiers.
+  const report = !request && thread?.phase === 'finished' && !thread.awaitingReceipt && !thread.queued
+    ? lines.findLast(s => /\b(?:blocked|(?:awaiting|pending|needs?|requires?) (?:your )?approval)\b/i.test(s)) : undefined;
+  const focus = request ? reason || lines.at(-1) : lines[0];
+  // Keep a short explanation and its consequence together when they fit.
+  const pair = lines.join(' ');
+  const reply = report || (lines.length === 2 && pair.length <= 120 ? pair : focus);
+  const ask = plain(thread?.lastAsk || session.lastPrompt);
+  const note = plain(session.note || thread?.feature?.title);
+  const line = focusQuestion?.line || reply || (usable(note) ? note : '') || (ask && !seen.has(ask.toLowerCase()) ? ask : '') ||
+    (request && title !== headline ? title : '');
+  const source = focusQuestion?.line ? 'Question context' : reply ? 'Agent reply' : line && line === ask ? 'Your request' : 'Thread';
+  return { title, headline, line, source, question, report };
+}
+
+/** Status is evidence about the latest turn, independent of the wording of its reply. */
+export function activityStatus(entry: Activity, now: number) {
+  const { request, possible, session, thread } = entry;
+  const state = session.status ?? thread?.status;
+  const unknown = { kind: 'unknown', label: 'Unconfirmed', detail: 'No current, consistent status for this turn.' };
+  if ([session.status, thread?.status].some(s => s && (s.disagreement || !freshStatus(s, now)))) return unknown;
+  if (session.status && thread?.status && session.status.status !== thread.status.status) return unknown;
+  if (thread && (thread.phase === 'asked' || thread.phase === 'approval') && state && state.status !== 'needs-you') return unknown;
+  if (possible) return { kind: 'possible', label: 'Possible question', detail: 'Inferred from the reply. Check the chat before answering.' };
+  if (request) return { kind: 'waiting', label: 'Waiting for you',
+    detail: request.kind === 'asked' ? 'Question' : state?.reason === 'sign-in' ? 'Sign-in needed' : 'Approval requested' };
+  switch (state?.status) {
+    case 'working': return { kind: 'running', label: 'Running', detail: state.reason };
+    case 'handed-back': return { kind: 'finished', label: 'Finished turn', detail: 'The agent finished its turn. Project completion is unverified.' };
+    case 'stopped': return { kind: 'stopped', label: 'Stopped', detail: state.reason };
+    case 'self-waiting': return { kind: 'paused', label: 'Waiting on tool', detail: state.reason };
+    case 'open-idle':
+    case 'quiet': return { kind: 'idle', label: 'Idle', detail: state.reason };
+    default: return unknown;
+  }
+}
+
+/** Keep ambiguous questions in history. Pending delivery does not prove a request. */
+export function activityGroup({session,thread}: Activity, kind: string, now: number, days: number) {
+  const localOnly = !thread && !session.status;
+  const recent = session.updatedAt > 0 && now - session.updatedAt < days * 86_400_000;
+  if (kind === 'waiting' || (localOnly && session.live && session.waiting)) return 'Needs you';
+  if (kind === 'running' || (localOnly && session.busy)) return 'Working';
+  if (thread?.awaitingReceipt || thread?.queued || kind === 'paused' || (recent && kind === 'stopped')) return 'Paused';
+  return session.tracking === 'kept' ? 'Kept' : 'Recent';
+}
+
+export function activityRows(entries: Iterable<Activity>, now: number) {
+  return Array.from(entries, entry => {
+    const status = activityStatus(entry, now);
+    // A subagent's recent output should never displace a main thread.
+    const rank = status.kind === 'waiting' ? 0 : entry.session.kind !== 'main' ? 3 : status.kind === 'running' ? 1 : 2;
+    return { entry, status, rank };
+  }).sort((a, b) => a.rank - b.rank || compareActivity(a.entry, b.entry));
+}

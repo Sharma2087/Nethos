@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { useEffect, useState } from 'react';
+import { JiraFilters, groupedRows, IssueLine } from './JiraFollow';
 import { api } from '../api';
 import type { ConnectedScope, MailRules, ReadCatalog, ReadPreview } from '../../../src/core/follow/types';
 
@@ -47,24 +48,25 @@ export function CodexScope({ project, scope, change, search, workspaces }: { wor
         <div><button className="btn small ghost" disabled={busy} onClick={listTeams}>{scope.workspace?'Workspace '+scope.workspace+' · Change':'Choose workspace'}</button>
         {teams && <span role="status"> No workspaces returned. Check the account in Codex.</span>}</div>)}
       <label className="tf-label" htmlFor="inbox-channel">Slack channel</label>
-      <div className="fc-input"><input id="inbox-channel" className="field" placeholder={scope.workspace ? 'Search this workspace' : search ? '#release, release or channel ID' : 'Channel ID, such as C01234567'}
-        disabled={busy} value={scope.name || scope.channel} onChange={e=>{
+      <div className="fc-input channel-search"><input id="inbox-channel" className="field" placeholder={scope.workspace ? 'Search this workspace' : search ? '#release, release or channel ID' : 'Channel ID, such as C01234567'}
+        disabled={busy || (!!scope.workspace && !search)} value={scope.name || scope.channel} onChange={e=>{
           const v=e.target.value.trim().replace(/^#/,''); setResults(undefined); setError('');
-          change({service:'slack',workspace:scope.workspace,...(!scope.workspace && /^[CG][A-Z0-9]{6,}$/.test(v) ? {channel:v} : {channel:'',name:v})});
+          const id = !scope.workspace && /^[CG][A-Z0-9]{6,}$/.test(v);
+          change({service:'slack',workspace:scope.workspace,...(id ? {channel:v} : {channel:'',name:v})});
         }} onKeyDown={e=>{if(e.key==='Enter' && search && scope.name && !busy) void lookup();}}/>
         {search && <button className="btn small" disabled={busy || !scope.name} onClick={lookup}>{busy?'Finding…':'Find channels'}</button>}
       </div>
       {scope.channel && <span className="tf-help">Selected {scope.name && '#'+scope.name+' · '}{scope.channel}</span>}
       {results && <div className="gs-act">{results.length ? results.map(c=><button className="btn small" key={c.id} onClick={()=>{change({service:'slack',workspace:scope.workspace,name:c.name,channel:c.id}); setResults(undefined);}}>#{c.name} · {c.team || c.id}</button>) : scope.workspace ? 'No matching joined channels. Check the workspace or try a shorter prefix.' : 'No matching joined channels. Check the workspace or paste a channel ID.'}</div>}
       {error && <span role="alert">{error}</span>}
-      <span className="tf-help">{scope.workspace ? 'Select a search result for this workspace.' : 'Search the default workspace or paste a channel ID.'} Up to 50 recent posts. Select a saved post to read available replies.</span>
+      <span className="tf-help">{!search && scope.workspace ? 'Search is unavailable for this workspace. Check the Codex connection.' :
+        !search ? 'Channel search isn’t available. Copy the channel ID from Slack’s channel details.' :
+        scope.workspace ? 'Choose a channel from this workspace.' : 'Search by name with or without #, or paste a channel ID.'} Up to 50 recent posts.</span>
     </div>;
   }
   if (scope.service === 'jira') return <>
-    <label className="tf">Jira Cloud site<input className="field" value={scope.site} placeholder="team.atlassian.net" onChange={e=>change({...scope,site:e.target.value})}/></label>
-    <label className="tf">Project key<input className="field" value={scope.key} placeholder="HBR" onChange={e=>change({...scope,key:e.target.value})}/></label>
-    <label className="tf full"><span><input type="checkbox" checked={!!scope.currentSprint} onChange={e=>change({...scope,currentSprint:e.target.checked})}/> Only issues in open sprints</span>
-    <span className="tf-help">Atlassian in Codex reads up to 50 recent issues. Plan manages the separate forecast scope.</span></label>
+    <span className="tf full tf-help">These filters apply to Inbox. For sprint progress and estimates, use Plan → Trackers → Jira.</span>
+    <JiraFilters project={project} scope={scope} change={change}/>
   </>;
   const fields: [keyof MailRules,string][] = [['from','From'],['recipient','To or Cc, including aliases'],['subject','Subject'],['opening','First two lines'],['body','Anywhere in the body']];
   return <>
@@ -74,6 +76,11 @@ export function CodexScope({ project, scope, change, search, workspaces }: { wor
 }
 
 export function PreviewRows({preview}: {preview:ReadPreview}) {
+  if (preview.examples.some(i=>i.jira)) return <section className="jira-preview" aria-label="Jira preview">
+    <div role="status">{preview.count} {preview.count===1?'issue':'issues'} · {preview.summary}</div>
+    {preview.coverage && <p>{preview.coverage}</p>}
+    <div className="jira-results" tabIndex={0}>{groupedRows(preview.examples,i=><IssueLine key={i.id} item={i}/>,undefined,()=>preview.sprints)}</div>
+  </section>;
   return <div className="read-preview" role="status"><strong>{preview.count ? preview.count+(preview.count===1?' match':' matches') : 'Read succeeded · No matches'} · {preview.summary}</strong>
     {preview.coverage && <p>{preview.coverage}</p>}
     {preview.examples.map(item=><div key={item.id}>{item.where} · {item.title}</div>)}

@@ -7,10 +7,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { aheadBehind } from '../src/core/git';
+import { aheadBehind, detectBaseBranch, listBranches } from '../src/core/git';
 import { sqliteJson } from '../src/core/util';
 
-test('aheadBehind: work that reached base as rebased or cherry-picked copies has nothing left to merge', async () => {
+test('aheadBehind distinguishes commit identity, equivalent patches and reworked changes with identical metadata', async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'nethos-git-'));
   const g = (...args: string[]) =>
     execFileSync('git', ['-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8' }).trim();
@@ -35,14 +35,16 @@ test('aheadBehind: work that reached base as rebased or cherry-picked copies has
     g('cherry-pick', 'feat');
     writeFileSync(path.join(dir, 'c.txt'), 'c, reworked\n');
     g('commit', '-q', '-a', '--amend', '--no-edit');
-    assert.equal(await ahead(), 0);
+    assert.equal(await ahead(), 2, 'neither original commit is in the target history');
+    assert.equal((await aheadBehind(dir, g('rev-parse','base'),g('rev-parse','feat')))?.matchingPatches, 1,
+      'only the identical patch matches, even with the same author, timestamp and subject');
 
     // A new commit is still to merge, even when base has an older one with the same subject.
     g('checkout', '-q', 'feat');
     commit('d.txt', 'd\n', 'add d');
     g('checkout', '-q', 'base');
     commit('e.txt', 'e\n', 'add d', '2020-01-01T00:00:00');
-    assert.equal(await ahead(), 1);
+    assert.equal(await ahead(), 3);
 
     // A branch that is only a merge keeps it: its conflict resolution may be what base lacks.
     g('checkout', '-q', '-b', 'side', 'base~1');
@@ -87,6 +89,7 @@ printf '%s\\n' "$5" >> "$(dirname "$0")/calls"
 case "$6" in
   'select 1') echo '[{"x":1}]' ;;
   'invalid') echo 'syntax error' >&2; exit 1 ;;
+  'private query') exit 1 ;;
   *) case "$5" in
        *'&immutable=1') echo '[{"x":7}]' ;;
        *) echo 'unable to open database file' >&2; exit 1 ;;
@@ -101,4 +104,24 @@ esac
   await assert.rejects(sqliteJson(db, 'select x from t'), /unable to open database file/);
   const uri = `file:${encodeURI(db)}?mode=ro`;
   assert.deepEqual(readFileSync(calls, 'utf8').trim().split('\n'), [uri, uri, uri + '&immutable=1', uri, uri]);
+  await assert.rejects(sqliteJson(db, 'private query'), e=>{
+    assert.doesNotMatch(String(e), /Command failed|private query|file:/);
+    return true;
+  });
+});
+
+test('Automatic prefers an available remote default, then a conventional branch before a feature checkout', async t => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'nethos-base-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args]);
+  git('init', '-q', '-b', 'feature/checkout');
+  git('commit', '--allow-empty', '-qm', 'Initial');
+  const detect = async () => detectBaseBranch(dir, 'feature/checkout', await listBranches(dir));
+  assert.equal(await detect(), 'feature/checkout');
+  git('branch', 'trunk');
+  assert.equal(await detect(), 'trunk');
+  git('branch', 'main');
+  assert.equal(await detect(), 'main');
+  git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk');
+  assert.equal(await detect(), 'trunk');
 });

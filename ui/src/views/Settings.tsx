@@ -67,7 +67,7 @@ function BackgroundChecks({ overview, current, interval }: { overview: Overview;
       <option value="">Choose a project…</option>
       {overview.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
     </select>
-    {selected && <div className="help">{interval ? 'Saved scan interval · ' + interval + ' seconds' : 'Manual scans only. Choose Rescan to run checks or save an interval above.'} · Stop a watch here or in Coordinate → Project loop.</div>}
+    {selected && <div className="help">{interval ? 'Saved scan interval · ' + interval + ' seconds' : 'Manual scans · A watch refreshes local data every 3 minutes'} · Stop a watch here or in Coordinate → Project loop.</div>}
     {error ? <p role="alert">{error} <button type="button" className="btn small" onClick={() => setRetry(retry+1)}>Retry</button></p>
       : project ? <IntegrationDesk key={project.id} project={project} background />
         : selected && <span role="status">Reading branches…</span>}
@@ -201,30 +201,24 @@ export function SettingsModal({
           </button>
         </div>
         <div className="modal-body"><fieldset className="settings-form" disabled={!!pending}>
-          <div className="settings-cards">
-            <div className="settings-card section-surface tone-teal">
-              <span className="section-symbol"><Icon name="plug" size={17}/></span>
-              <b>Connected tools</b>
-              <span className="muted">Set up email, Slack, Jira, Google Drive or your company’s tools, see which are signed in, and pick which matter to each project.</span>
-              <button className="btn small tonal" onClick={openTools}>
-                Open Connected tools
-              </button>
+          <div className="settings-shortcuts">
+            <div>
+              <Icon name="plug" size={17}/>
+              <span><b>Connected tools</b>Choose how each project reads messages, mail and issues.</span>
+              <button className="btn small" onClick={openTools}>Open Connected tools</button>
             </div>
-            <div className="settings-card section-surface tone-indigo">
-              <span className="section-symbol"><Icon name="home" size={17}/></span>
-              <b>Home</b>
-              <span className="muted">Add sections (Slack, email, Jira, code branches, a timeline), move them and resize them.</span>
-              <button className="btn small tonal" onClick={customizeHome}>
-                Customize Home
-              </button>
+            <div>
+              <Icon name="home" size={17}/>
+              <span><b>Home</b>Add, reorder and resize sections.</span>
+              <button className="btn small" onClick={customizeHome}>Customize Home</button>
             </div>
-            <div className="settings-card section-surface tone-gold">
-              <span className="section-symbol"><Icon name="terminal" size={17}/></span>
-              <b>Desktop guide</b>
-              <span className="muted">Get directions to a control or walk through a sample project.</span>
-              <button className="btn small tonal" onClick={() => openGuide('enable')}>Show guide</button>
-              <button className="link-quiet" onClick={() => openGuide('settings-help')}>Settings handbook</button>
-              <button className="link-quiet" onClick={() => openGuide('tour')}>Replay welcome tour</button>
+            <div>
+              <Icon name="document" size={17}/>
+              <span><b>Desktop guide</b>
+                <button className="link-quiet" onClick={() => openGuide('settings-help')}>Settings handbook</button>
+                <button className="link-quiet" onClick={() => openGuide('tour')}>Replay welcome tour</button>
+              </span>
+              <button className="btn small" onClick={() => openGuide('enable')}>Show guide</button>
             </div>
           </div>
           <div className="section-title">Appearance</div>
@@ -329,7 +323,8 @@ export function SettingsModal({
                   <label htmlFor="project-base-branch">Base branch</label>
                   <BaseBranchSelect id="project-base-branch" project={project} value={po.baseBranch ?? ''}
                     choose={name => setPo({ baseBranch: name || undefined })} />
-                  <div className="help" id="project-base-branch-help">Ahead, behind and merged status use this branch in {tildify(project.root)}. Automatic follows the repository’s detected base.</div>
+                  <div className="help" id="project-base-branch-help">Ahead, behind and merged status use this branch in {tildify(project.root)}. Automatic follows the repository’s detected base.
+                    {project.sessionBaseBranch && <> Comparing against <code>{project.baseBranch}</code> this session. Changing the saved branch ends the temporary choice.</>}</div>
                 </>}
                 <label>Hide project</label>
                 <label className="check">

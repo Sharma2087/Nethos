@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { BrandMark } from '../BrandMark';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Icon, type IconName } from '../icons';
 import './inbox-setup.css';
@@ -8,13 +9,13 @@ import './inbox-setup.css';
 const marks = { channels: 'hash', mail: 'mail', issues: 'layers', tool: 'plug' } satisfies Record<string, IconName>;
 export type IntegrationKind = keyof typeof marks;
 
-export function IntegrationMark({ kind }: { kind: IntegrationKind }) {
-  return <span className={'integration-mark mark-' + kind}><Icon name={marks[kind]} size={18} /></span>;
+export function IntegrationMark({ kind, brand, size = 20 }: { kind: IntegrationKind; brand?: string; size?: number }) {
+  return <span className="integration-mark"><BrandMark name={brand} fallback={marks[kind]} size={size}/></span>;
 }
 
-export function IntegrationRow({ kind, title, children, actions }: { kind: IntegrationKind; title: string; children: ReactNode; actions?: ReactNode }) {
+export function IntegrationRow({ kind, brand, title, children, actions }: { kind: IntegrationKind; brand?: string; title: string; children: ReactNode; actions?: ReactNode }) {
   return <div className="integration-row">
-    <IntegrationMark kind={kind} />
+    <IntegrationMark kind={kind} brand={brand} />
     <div className="integration-copy"><strong>{title}</strong>{children}</div>
     {actions && <div className="integration-actions">{actions}</div>}
   </div>;

@@ -1,0 +1,16 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+.commit-label, .commit-status > summary, .commit-ids {
+  display:inline-flex; align-items:center; min-width:0; gap:6px; overflow-wrap:anywhere;
+}
+.commit-label svg, .commit-status > summary > svg { flex:none; }
+.commit-label:is([data-kind=merged],[data-kind=contained]) svg { color:var(--ok,#3fb77d); }
+.commit-label[data-kind=matching] svg { color:var(--warn); }
+.commit-status { min-width:0; font-size:12px; line-height:1.55; color:var(--ink-2); }
+.commit-status > summary { list-style:none; flex-wrap:wrap; min-height:28px; cursor:pointer; }
+.commit-status > summary::-webkit-details-marker { display:none; }
+.commit-status[open] > summary > svg { transform:rotate(90deg); }
+.commit-status > summary:hover { color:var(--ink); }
+.commit-status > div { margin:3px 0 6px; overflow-wrap:anywhere; }
+.commit-ids { gap:4px 16px; flex-wrap:wrap; font-variant-numeric:tabular-nums; }
+.thread-branches .commit-status[open] { flex-basis:100%; }

@@ -1,21 +1,60 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, type FeatureView, type Lane, type PlanFile, type Project, type WorkView } from '../api';
-import { BranchName, Progress, Spinner, StateBadge, ToolTag } from '../bits';
+import { Progress, Spinner, ToolTag } from '../bits';
+import { featureStatus } from '../featureStatus';
+import { CommitLabel } from './CommitStatusLine';
 import { ago, dateIn } from '../format';
+import { Icon } from '../icons';
 import { TicketMap } from './DepGraph';
-import { HealthPill, LANE_LABEL, NO_ESTIMATE, Trend, forecastBasis, forecastText, trendOf } from './Plan';
-import { featureTimeline } from '../../../src/core/work/feature-timeline';
+import { HealthPill, LANE_LABEL, NO_ESTIMATE, forecastBasis, forecastText, targetLabel, trendOf } from './Plan';
+import { featureTimeline, recentFeatureActivity, type FeatureEvent } from '../../../src/core/work/feature-timeline';
 import { TrackerTickets } from './TrackerTickets';
 import { featureProgress } from '../featureProgress';
 import { TicketState } from './TicketState';
+import { JiraIssueInfo } from './JiraIssueInfo';
 import './feature-progress.css';
 
 const WHY: Record<string, string> = { plan: 'you set this', tracker: 'linked in the tracker', tickets: 'a ticket depends on it', stacked: 'a branch is built on its branch' };
 const REMOTE = new Set(['jira', 'linear', 'github']);
 const stamp = (time: number) => new Date(time).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+const day = (at: number) => new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: new Date(at).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+
+function ActivitySummary({ events, partial }: { events: FeatureEvent[]; partial: boolean }) {
+  const { completed, landed } = recentFeatureActivity(events);
+  const recent = [
+    completed && `${completed} ticket${completed === 1 ? '' : 's'} completed`,
+    landed && `${landed} change${landed === 1 ? '' : 's'} landed`,
+  ].filter(Boolean);
+  const latest = events[0];
+  const summary = recent.length ? `Last 7 days · ${recent.join(' · ')}`
+    : latest ? `${day(latest.at)} · ${latest.label}` : 'No dated events';
+  return <>{summary}{partial && ' · Partial history'}</>;
+}
+
+function FeatureHistory({ events, undated }: { events: FeatureEvent[]; undated: number }) {
+  const [limit, setLimit] = useState(4);
+  if (!events.length && !undated) return <p className="muted">No dated ticket changes or linked Git records in this scope.</p>;
+  return <div>
+    {undated > 0 && <p className="muted">{undated} completed {undated === 1 ? 'ticket has' : 'tickets have'} no reliable date.</p>}
+    {events.length > 0 && <ol className="tw-timeline">
+      {events.slice(0, limit).map((event,index) => {
+        const previous = events[index-1];
+        const repeated = previous?.label === event.label && day(previous.at) === day(event.at);
+        return <li key={event.id} className={repeated ? 'same-event' : undefined}>
+          {repeated ? <span aria-hidden="true"/> : <time dateTime={new Date(event.at).toISOString()} title={stamp(event.at)}>{day(event.at)}</time>}
+          <div>
+            {!repeated && <strong>{event.label}</strong>}
+            <div>{event.url ? <a href={event.url} target="_blank" rel="noreferrer">{event.detail} ↗</a> : event.detail}</div>
+          </div>
+        </li>;
+      })}
+    </ol>}
+    {events.length > limit && <button className="btn small ghost" onClick={() => setLimit(count => count + 8)}>Show older activity ({events.length - limit})</button>}
+  </div>;
+}
 
 export function FeatureDrawer({
   project,
@@ -24,6 +63,7 @@ export function FeatureDrawer({
   close,
   savePlan,
   openBranch,
+  covered,
   notify,
   refreshWork,
 }: {
@@ -33,6 +73,7 @@ export function FeatureDrawer({
   close: () => void;
   savePlan: (p: PlanFile) => void;
   openBranch: (b: string) => void;
+  covered?: boolean;
   notify: (m: string) => void;
   refreshWork: (source?: string) => Promise<WorkView>;
 }) {
@@ -40,38 +81,69 @@ export function FeatureDrawer({
   const byId = useMemo(() => new Map(work.features.map((x) => [x.id, x])), [work]);
   const [note, setNote] = useState(f?.note ?? '');
   const [showDone, setShowDone] = useState(false);
+  const [issue, setIssue] = useState('');
+  const [allBranches, showAllBranches] = useState(false);
+  const [wide, setWide] = useState(false);
   const [showExcluded, setShowExcluded] = useState(false);
+  useEffect(()=>setIssue(''), [project.id, id, showDone, showExcluded]);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string>();
   const [syncNote, setSyncNote] = useState<string>();
   const running = useRef(false);
+  const panel = useRef<HTMLDialogElement>(null);
   const dismiss = useRef<HTMLButtonElement>(null);
+  const blocker = useRef<HTMLTableRowElement>(null);
   useLayoutEffect(() => {
     const trigger = document.activeElement;
+    const node = panel.current;
+    node?.showModal();
     dismiss.current?.focus({preventScroll:true});
-    return () => { if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({preventScroll:true}); };
+    return () => {
+      node?.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({preventScroll:true});
+    };
   }, [id]);
   const progress = useMemo(() => f && featureProgress(f), [f]);
+  const timeline = useMemo(() => f && progress
+    ? featureTimeline({ ...f, tickets: progress.counted }, work.features, project.landed ?? [])
+    : [], [f, progress, work.features, project.landed]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [close]);
-
-  if (!f || !progress) return <>
-    <div className="scrim" onClick={close} />
-    <aside className="drawer wide" aria-label="Feature no longer in scope"><div className="drawer-head feature-source-actions">
+  const modal = {
+    ref: panel,
+    'data-covered': covered || undefined,
+    onCancel: (e: React.SyntheticEvent<HTMLDialogElement>) => {
+      if (e.target !== panel.current) return;
+      e.preventDefault();
+      close();
+    },
+    onClick: (e: React.MouseEvent<HTMLDialogElement>) => {
+      if (e.target !== panel.current) return;
+      const bounds = e.currentTarget.getBoundingClientRect();
+      if (e.clientX < bounds.left || e.clientX > bounds.right || e.clientY < bounds.top || e.clientY > bounds.bottom) close();
+    },
+  };
+  if (!f || !progress) return <dialog {...modal} className="drawer feature-drawer" aria-label="Feature no longer in scope">
+    <div className="drawer-head feature-source-actions">
       <strong>Feature no longer in this scope</strong><button className="btn small ghost" ref={dismiss} aria-label="Close feature" onClick={close}>×</button>
-    </div><div className="drawer-body"><p className="muted">Check the tracker scope or choose another feature from Plan.</p></div></aside>
-  </>;
+    </div><div className="drawer-body"><p className="muted">Check the tracker scope or choose another feature from Plan.</p></div>
+  </dialog>;
   const plan = work.plan;
   const entry = plan.features[f.id] ?? {};
   const update = (patch: Partial<PlanFile['features'][string]>) => savePlan({ ...plan, features: { ...plan.features, [f.id]: { ...entry, ...patch } } });
-  const remaining = progress.counted.filter((t) => t.status !== 'done' && t.status !== 'dropped');
+  const remaining = progress.counted.filter((t) => t.status !== 'done' && t.status !== 'dropped')
+    .sort((a, b) => Number(b.status === 'blocked') - Number(a.status === 'blocked'));
+  const firstBlocked = remaining.find(t => t.status === 'blocked');
+  const revealBlocker = () => {
+    const row = blocker.current;
+    if (!row) return;
+    const note = row.querySelector('details');
+    if (note) note.open = true;
+    row.scrollIntoView({ block: 'nearest' });
+    row.focus({ preventScroll: true });
+  };
   const shown = [...(showDone ? progress.counted : remaining), ...(showExcluded ? progress.excluded : [])];
   const excluded = new Set(progress.excluded);
-  const branchState = new Map(project.branches.map((b) => [b.name, b]));
+  const status = featureStatus(f,project);
   const candidates = work.features.filter((g) => g.id !== f.id && g.lane !== 'done' && !f.dependsOn.some((d) => d.id === g.id));
   const tracker = work.trackers.find((t) => t.id === f.tracker);
   const mirrorIds = new Set(f.tracker === 'docs' ? f.tickets.map((ticket) => ticket.canonicalId?.split(':', 1)[0]).filter((source) => !!source && REMOTE.has(source)) : []);
@@ -92,15 +164,16 @@ export function FeatureDrawer({
     catch (error) { setSyncError((error as Error).message); }
     finally { running.current = false; setSyncing(false); }
   };
-  const timeline = featureTimeline(f, work.features, project.landed ?? []).slice(0, 8);
+  const undated = f.counts.done - timeline.filter(e => e.kind === 'completion').length;
+  const partial = undated > 0 || f.scopeComplete === false || f.historyComplete === false || sources.some(s => s.error || s.complete === false);
+  const pastTarget = f.target && f.hasStatus && f.counts.remaining > 0 && new Date(f.target + 'T00:00:00').getTime() < new Date().setHours(0, 0, 0, 0);
+  const resizeLabel = wide ? 'Narrow feature panel' : 'Expand feature panel';
   const assignees = shown.some(t => t.assignee);
   const dependencies = shown.some(t => t.depends.length || t.waitsOn?.length);
   const openDoc = (p: string) => api.open(`${project.root}/${p}`, 'cursor').catch((e) => notify(String(e.message)));
 
   return (
-    <>
-      <div className="scrim" onClick={close} />
-      <aside className="drawer wide" aria-label={f.title}>
+      <dialog {...modal} className={wide ? 'drawer feature-drawer wide' : 'drawer feature-drawer'} data-tracker={f.tracker} aria-label={f.title}>
         <div className="drawer-head feature-drawer-head">
           <div className="feature-head-row">
             <div className="feature-head-title">
@@ -109,16 +182,14 @@ export function FeatureDrawer({
                 <b style={{ fontSize: 15 }}>{f.title}</b>
               </div>
               <div className="drawer-meta">
-                {f.area && <span>{f.area}</span>}
+                {f.area && f.area !== f.title && <span>{f.area}</span>}
                 {f.url && (
                   <a href={f.url} target="_blank" rel="noreferrer">
                     Open in {tracker?.label ?? 'tracker'} ↗
                   </a>
                 )}
                 {f.doc && (
-                  <span className="mono link" onClick={() => openDoc(f.doc!)}>
-                    {f.doc}
-                  </span>
+                  <button type="button" className="link feature-doc" title={f.doc} onClick={() => openDoc(f.doc!)}>Open document ↗</button>
                 )}
               </div>
             </div>
@@ -126,17 +197,16 @@ export function FeatureDrawer({
               <select className="field small" aria-label="Planning lane" value={f.lane} onChange={(e) => update({ lane: e.target.value as Lane })}>
                 {(Object.keys(LANE_LABEL) as Lane[]).map((l) => <option key={l} value={l}>{LANE_LABEL[l]}</option>)}
               </select>
+              <button type="button" className="btn small ghost feature-resize" onClick={() => setWide(!wide)} title={resizeLabel} aria-label={resizeLabel}>
+                <Icon name={wide ? 'shrink' : 'expand'} size={16} />
+              </button>
               <button className="btn small ghost" onClick={close} ref={dismiss} aria-label="Close">✕</button>
             </div>
           </div>
           <div className="kv">
-            {f.counts.total > 0 && <Progress done={f.counts.done} total={f.counts.total - f.counts.dropped} label={`${f.counts.done} of ${f.counts.total - f.counts.dropped} done`} />}
-            {f.counts.remaining > 0 && (
-              <span className={`tag ${f.forecast ? 'info' : ''}`} title={f.forecast ? forecastBasis(f.forecast) : f.forecastWhy || NO_ESTIMATE}>
-                {f.forecast ? `Expected in ${forecastText(f.forecast)}` : 'No forecast date'} <Trend p={f.forecast} />
-              </span>
-            )}
-            <HealthPill f={f} />
+            {f.hasStatus && f.counts.total > f.counts.dropped && <Progress done={f.counts.done} total={f.counts.total - f.counts.dropped} label={`${f.counts.done} of ${f.counts.total - f.counts.dropped} done`} />}
+            {!f.hasStatus && <span className="muted">Ticket status unavailable</span>}
+            {f.hasStatus && f.counts.active + f.counts.review > 0 && <span>{f.counts.active + f.counts.review} in progress</span>}
             {f.criticalPath.length > 1 && (
               <span className="tag" title={f.criticalPath.join(' → ')}>
                 {f.criticalPath.length} tickets in a chain
@@ -162,34 +232,93 @@ export function FeatureDrawer({
           </div>}
         </div>
         <div className="drawer-body">
-          {progress.estimateTotal > 0 && <section className="feature-estimates" aria-label="Estimate coverage">
-            <div className="feature-coverage">
-              <strong>{progress.estimated} of {progress.estimateTotal} tickets estimated</strong>
-              {progress.unestimatedLeft > 0 && <span className="warn-text">{f.hasStatus ? `${progress.unestimatedLeft} open without an estimate` : `${progress.estimateTotal - progress.estimated} without an estimate`}</span>}
-            </div>
-            {progress.scales.length > 0 && <ul className="feature-scales">
-              {progress.scales.map((scale) => <li key={scale.key}>
-                {progress.scales.length > 1 && <span className="muted">{scale.label || 'Separate scale'} · includes {scale.example}</span>}
-                <span>{progress.estimated < progress.estimateTotal ? 'Known ' : ''}{scale.unit} · {f.hasStatus ? `${scale.done.toLocaleString()} done · ${scale.left.toLocaleString()} left` : `${(scale.done + scale.left).toLocaleString()} total`}</span>
-              </li>)}
-            </ul>}
-            {progress.latestChange && <div className="muted small">Latest ticket change <time dateTime={new Date(progress.latestChange).toISOString()}>{stamp(progress.latestChange)}</time></div>}
-            {(!!f.warnings?.length || sources.some((source) => source.error)) && <details className="feature-estimate-details">
-              <summary>Scope and estimate details</summary>
-              <ul>{[...new Set([...sources.flatMap((source) => source.error ? [`${source.label} · ${source.error}`] : []), ...(f.warnings ?? [])])].map((message) => <li key={message}>{message}</li>)}</ul>
-            </details>}
-          </section>}
-          {f.counts.remaining > 0 && <WhatsLeft f={f} setTarget={(target) => update({ target })} />}
+          <section className="feature-standing" aria-label="Where it stands">
+            <h3>Where it stands</h3>
+            <dl>
+              {firstBlocked && <><dt className="warn-text">Blocked</dt><dd>
+                <button type="button" className="feature-blocked warn-text" onClick={revealBlocker}>
+                  {firstBlocked.id} · {firstBlocked.title}{f.counts.blocked > 1 && ' + ' + (f.counts.blocked - 1)}
+                  <Icon name="chevronDown" size={13}/>
+                </button>
+              </dd></>}
+              {status.active && <><dt>Ledger</dt><dd>{status.active}</dd></>}
+              {status.blockers && <><dt>Blockers</dt><dd>{status.blockers}</dd></>}
+              {status.review && <><dt>Check</dt><dd>{status.review}</dd></>}
+              {status.next && <><dt>Next in ledger</dt><dd>{status.next}</dd></>}
+              {!status.next && !status.review && !firstBlocked && !status.active && <><dt>Tickets</dt><dd>
+                {!f.hasStatus ? 'Status missing from the source.' : !remaining.length ? 'No open tickets in this scope.'
+                  : remaining.length + (remaining.length === 1 ? ' ticket left' : ' tickets left') +
+                    (f.counts.review ? ' · ' + f.counts.review + ' in review' : '')}
+              </dd></>}
+              {status.branches.length > 0 && <><dt>Local Git</dt><dd>
+                {status.branches.slice(0,allBranches ? undefined : 3).map(({name,branch,status:s})=>
+                  <div className="feature-ref" key={name}>
+                    <button className="link-quiet" type="button" onClick={()=>openBranch(name)} title={s?.detail}>
+                      <code>{name}</code>
+                      {s ? <CommitLabel status={s}/> : <span>Refresh to verify</span>}
+                      {s?.dirty ? <span className="warn-text">{s.dirty} uncommitted</span> : s?.inUse && <span>In use</span>}
+                      {!branch?.sameTree && !!branch?.matchingPatches && <span className="warn-text">Check matching patches</span>}
+                      <Icon name="chevronRight" size={14}/>
+                    </button>
+                    {Object.hasOwn(plan.branches,name) && <button type="button" className="link-quiet" aria-label={'Unassign '+name} onClick={()=>{
+                      const { [name]: _drop, ...rest } = plan.branches;
+                      savePlan({ ...plan, branches:rest });
+                    }}>Unassign</button>}
+                  </div>)}
+                {status.branches.length > 3 && <button type="button" className="link-quiet" aria-expanded={allBranches} onClick={()=>showAllBranches(!allBranches)}>
+                  {allBranches ? 'Show fewer' : 'Show all '+status.branches.length+' branches'}
+                </button>}
+              </dd></>}
+            </dl>
+            {(status.savedNext || status.savedBlockers) &&
+              <details className="feature-note"><summary>Ledger details</summary>
+                {status.savedNext && <p>Next in ledger · {status.savedNext}</p>}
+                {status.savedBlockers && <p>Blockers in ledger · {status.savedBlockers}</p>}
+              </details>}
+          </section>
+          <TrackerTickets key={f.id} projectId={project.id} projectName={project.name} work={work} feature={f}
+            activity={{ summary: <ActivitySummary events={timeline} partial={partial} />, history: <FeatureHistory events={timeline} undated={undated} /> }}
+            refresh={() => void refreshWork().catch(() => notify('Ticket recorded. Use Refresh to read it.'))} />
+
+          {(progress.estimateTotal > 0 || f.counts.remaining > 0) && <details className="feature-schedule">
+            <summary className="feature-disclosure">
+              <Icon name="chevronRight" size={14} />
+              Schedule
+              <span>
+                {f.target && <span className={pastTarget ? 'warn-text' : undefined}>{pastTarget ? 'Target passed' : 'Target'} {targetLabel(f.target)}</span>}
+                {f.target && !pastTarget && <HealthPill f={f} />}
+                {!f.target && f.forecast && f.counts.remaining > 0 && <span>Expected in {forecastText(f.forecast)}</span>}
+                {progress.unestimatedLeft > 0 && <span>{progress.unestimatedLeft} unestimated</span>}
+                {!f.target && !f.forecast && !progress.unestimatedLeft && <span>{f.counts.remaining > 0 ? 'Set a target' : 'Estimates'}</span>}
+              </span>
+            </summary>
+            {f.counts.remaining > 0 && <WhatsLeft f={f} setTarget={(target) => update({ target })} />}
+            {progress.estimateTotal > 0 && <section className="feature-estimates" aria-label="Estimate coverage">
+              <div className="feature-coverage">
+                <strong>{progress.estimated} of {progress.estimateTotal} tickets estimated</strong>
+              </div>
+              {progress.scales.length > 0 && <ul className="feature-scales">
+                {progress.scales.map((scale) => <li key={scale.key}>
+                  {progress.scales.length > 1 && <span className="muted">{scale.label || 'Separate scale'} · includes {scale.example}</span>}
+                  <span>{progress.estimated < progress.estimateTotal ? 'Known ' : ''}{scale.unit} · {f.hasStatus ? `${scale.done.toLocaleString()} done · ${scale.left.toLocaleString()} left` : `${(scale.done + scale.left).toLocaleString()} total`}</span>
+                </li>)}
+              </ul>}
+              {progress.latestChange && <div className="muted small">Latest ticket change <time dateTime={new Date(progress.latestChange).toISOString()}>{stamp(progress.latestChange)}</time></div>}
+              {(!!f.warnings?.length || sources.some((source) => source.error)) && <details className="feature-estimate-details">
+                <summary>Scope and estimate details</summary>
+                <ul>{[...new Set([...sources.flatMap((source) => source.error ? [`${source.label} · ${source.error}`] : []), ...(f.warnings ?? [])])].map((message) => <li key={message}>{message}</li>)}</ul>
+              </details>}
+            </section>}
+          </details>}
           <div className="feature-ticket-heading">
-            <h3>Tickets <span>{shown.length}</span></h3>
-            <label className="check">
+            <h3>{!showDone && !showExcluded && f.hasStatus ? 'Open tickets' : 'Tickets'} <span>{shown.length}</span></h3>
+            {progress.counted.length > remaining.length && <label className="check">
               <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} /> Show done and dropped
-            </label>
+            </label>}
             {progress.excluded.length > 0 && <label className="check">
               <input type="checkbox" checked={showExcluded} onChange={(e) => setShowExcluded(e.target.checked)} /> Show excluded ({progress.excluded.length})
             </label>}
           </div>
-          <TrackerTickets key={f.id} projectId={project.id} projectName={project.name} work={work} feature={f} refresh={() => void refreshWork().catch(() => notify('Ticket recorded. Use Refresh to read it.'))} />
           {shown.length > 0 ? <div className="feature-ticket-scroll" role="region" aria-label="Tickets in this feature" tabIndex={0}><table className="table compact feature-tickets">
             <thead>
               <tr>
@@ -201,8 +330,8 @@ export function FeatureDrawer({
               </tr>
             </thead>
             <tbody>
-              {shown.map((t) => (
-                <tr key={t.id}>
+              {shown.map((t) => <Fragment key={t.id}>
+                <tr ref={t === firstBlocked ? blocker : undefined} tabIndex={t === firstBlocked ? -1 : undefined}>
                   <td className="feature-ticket-item"><div className="feature-ticket-meta">
                     {t.url ? (
                       <a href={t.url} target="_blank" rel="noreferrer">
@@ -211,12 +340,17 @@ export function FeatureDrawer({
                     ) : (
                       t.id
                     )}{t.type && <span>{t.type}</span>}</div>
-                    <span>{t.title}</span>
+                    {f.tracker === 'jira' && t.url ? (
+                      <button type="button" className="ji-trigger" aria-expanded={issue===t.id} onClick={()=>setIssue(issue===t.id ? '' : t.id)}>
+                        <Icon name={issue===t.id ? 'chevronDown':'chevronRight'} size={14}/>{t.title}
+                      </button>
+                    ) : <span>{t.title}</span>}
                   </td>
                   <td className="r num" title={t.estimateField ? `${t.estimateField.label} (${t.estimateField.id})` : undefined}>{excluded.has(t) ? <span className="muted small">Excluded</span> : t.sp ?? <span className="muted small">Unestimated</span>}</td>
                   {dependencies && <td className="mono muted" style={{ fontSize: 12 }}>
-                    {t.depends.join(', ') || '—'}
-                    {t.waitsOn && <div className="tag warn">waits on {t.waitsOn.join(', ')}</div>}
+                    {t.waitsOn?.length ? <div className="warn-text">Waiting on {t.waitsOn.join(', ')}</div> : null}
+                    {t.depends.filter(key => !t.waitsOn?.includes(key)).join(', ')}
+                    {!t.depends.length && !t.waitsOn?.length && '—'}
                   </td>}
                   {assignees && <td className="muted">{t.assignee ?? '—'}</td>}
                   <td>
@@ -226,46 +360,21 @@ export function FeatureDrawer({
                         on {t.aheadOn}
                       </div>
                     )}
-                    {t.doneAt && <div className="muted" style={{ fontSize: 12 }}>{ago(t.doneAt)} ago</div>}
+                    {t.status === 'done' && t.doneAt && <div className="muted" style={{ fontSize: 12 }}>{ago(t.doneAt)} ago</div>}
                   </td>
                 </tr>
-              ))}
+                {issue === t.id && f.tracker === 'jira' && t.url && <tr>
+                  <td colSpan={3 + Number(!!dependencies) + Number(!!assignees)}>
+                    <JiraIssueInfo key={JSON.stringify([project.id,t.url,t.updatedAt])} projectId={project.id} ticket={t} readIssue={api.jiraIssueDetail}/>
+                  </td>
+                </tr>}
+              </Fragment>)}
             </tbody>
           </table></div> : <p className="muted feature-tickets-empty">{progress.counted.length ? 'No open tickets. Show done and dropped to review completed work.' : 'No tickets in the current scope.'}</p>}
 
-          <div className="section-title">Activity <span className="hint">Tracker and git evidence</span></div>
-          {timeline.length ? <ol className="tw-timeline">
-            {timeline.map((event) => <li key={event.id}>
-              <div><strong>{event.label}</strong><small>{event.url ? <a href={event.url} target="_blank" rel="noreferrer">{event.detail} ↗</a> : event.detail}</small></div>
-              <time className="muted" dateTime={new Date(event.at).toISOString()}>{new Date(event.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</time>
-            </li>)}
-          </ol> : <p className="muted">No dated tracker completion or linked git landing is available in this window.</p>}
-          {f.resume && (f.resume.active || f.resume.next || f.resume.blockers) && (
-            <>
-              <div className="section-title">Where it stands · from the ledger’s resume pointer</div>
-              <div className="card">
-                {f.resume.active && (
-                  <div>
-                    <span className="muted">Active:</span> {f.resume.active}
-                  </div>
-                )}
-                {f.resume.next && (
-                  <div>
-                    <span className="muted">Next:</span> {f.resume.next}
-                  </div>
-                )}
-                {f.resume.blockers && (
-                  <div>
-                    <span className="muted">Blockers:</span> {f.resume.blockers}
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-
           {f.related && f.related.length > 0 && (
-            <>
-              <div className="section-title">Design and reading</div>
+            <details className="feature-schedule">
+              <summary className="feature-disclosure"><Icon name="chevronRight" size={14}/>Related documents <span>{f.related.length}</span></summary>
               <div className="kv" style={{ marginBottom: 12 }}>
                 {f.related.map((d) =>
                   d.url ? (
@@ -273,18 +382,20 @@ export function FeatureDrawer({
                       {d.title} ↗
                     </a>
                   ) : (
-                    <span key={d.path} className="tag link" title={d.path} onClick={() => d.path && openDoc(d.path)}>
-                      {d.title}
-                    </span>
+                    <button type="button" key={d.path} className="link-quiet" title={d.path} onClick={() => d.path && openDoc(d.path)}>
+                      {d.title} ↗
+                    </button>
                   ),
                 )}
               </div>
-            </>
+            </details>
           )}
 
-          <div className="section-title">Depends on</div>
-          <div className="kv" style={{ marginBottom: 12 }}>
-            {f.dependsOn.length === 0 && <span className="muted">Nothing. It can go in the first wave.</span>}
+          {(!!f.dependsOn.length || !!candidates.length) && <details className="feature-schedule">
+            <summary className="feature-disclosure"><Icon name="chevronRight" size={14}/>Dependencies
+              <span>{f.dependsOn.length ? f.dependsOn.map(d=>byId.get(d.id)?.key ?? d.id).join(', ') : 'None'}</span>
+            </summary>
+            <div className="kv">
             {f.dependsOn.map((d) => {
               const g = byId.get(d.id);
               return (
@@ -299,61 +410,34 @@ export function FeatureDrawer({
                 </span>
               );
             })}
-            <select className="field small" value="" onChange={(e) => e.target.value && update({ dependsOn: [...(entry.dependsOn ?? []), e.target.value] })}>
+            {!!candidates.length && <select className="field small" aria-label="Add dependency" value="" onChange={(e) => e.target.value && update({ dependsOn: [...(entry.dependsOn ?? []), e.target.value] })}>
               <option value="">Add dependency…</option>
               {candidates.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.key} · {g.title}
                 </option>
               ))}
-            </select>
-          </div>
-
-          <div className="section-title">Branches</div>
-          {f.branches.length === 0 && (
-            <div className="muted" style={{ marginBottom: 12 }}>
-              No open branch. Name a branch after a ticket ({f.tickets[0]?.id ?? `${f.key}-1`}) or assign one from “Branches with no feature”.
+            </select>}
             </div>
-          )}
-          {f.branches.map((b) => {
-            const br = branchState.get(b);
-            return (
-              <div key={b} className="mrow" onClick={() => openBranch(b)}>
-                <BranchName name={b} style={{ flex: 1 }} />
-                {br && <StateBadge workingSeenAt={br.workingSeenAt} state={br.state} evidence={br.evidence} />}
-                {br && <span className="muted">{ago(br.lastActivityAt)} ago</span>}
-                {plan.branches[b] !== undefined && (
-                  <button
-                    className="btn ghost small"
-                    title="Undo your assignment"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const { [b]: _drop, ...rest } = plan.branches;
-                      savePlan({ ...plan, branches: rest });
-                    }}
-                  >
-                    Unassign
-                  </button>
-                )}
-              </div>
-            );
-          })}
+          </details>}
 
           <TicketMap scope={project.name + ' · ' + f.title} tickets={f.tickets} counted={progress.counted} label="Ticket order"
             recommendation={f.recommended?.length ? `The ledger recommends ${f.recommended.join(' → ')}` : undefined} />
 
-          <div className="section-title">Your note</div>
-          <textarea className="field" rows={3} style={{ width: '100%' }} value={note} placeholder="Scope, owner, anything to remember…" onChange={(e) => setNote(e.target.value)} />
+          <details className="feature-schedule">
+            <summary className="feature-disclosure"><Icon name="chevronRight" size={14}/>{f.note || note ? 'Your note' : 'Add a note'}
+              {note !== (f.note ?? '') && <span className="warn-text">Unsaved</span>}
+            </summary>
+          <textarea className="field" aria-label="Your note" rows={3} style={{ width: '100%' }} value={note} placeholder="Scope, owner, anything to remember…" onChange={(e) => setNote(e.target.value)} />
           <button className="btn small" style={{ marginTop: 6 }} disabled={note === (f.note ?? '')} onClick={() => update({ note })}>
             Save note
           </button>
+          </details>
         </div>
-      </aside>
-    </>
+      </dialog>
   );
 }
 
-/** Tickets to go, when they should be done and on what basis, and the follow-ups the estimate leaves out. */
 /** Your date for the feature; its health is judged against it. */
 function TargetRow({ f, save }: { f: FeatureView; save: (target?: string) => void }) {
   const [value, setValue] = useState(f.target ?? '');
@@ -372,8 +456,6 @@ function TargetRow({ f, save }: { f: FeatureView; save: (target?: string) => voi
           Clear
         </button>
       )}
-      {f.target && value === f.target && <HealthPill f={f} />}
-      {!f.target && <span className="muted">set one to see whether it will make it</span>}
     </li>
   );
 }
@@ -382,48 +464,35 @@ function WhatsLeft({ f, setTarget }: { f: FeatureView; setTarget: (target?: stri
   const fc = f.forecast;
   const trend = trendOf(fc);
   const half = fc ? Math.floor(fc.days / 2) : 0;
-  const going = f.counts.active + f.counts.review;
-  const lastDone = Math.max(0, ...f.tickets.map((t) => t.doneAt ?? 0));
   const sev = Object.entries(f.followUps?.bySeverity ?? {}).sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
   return (
-    <>
-      <div className="section-title">What’s left</div>
-      <ul className="left-list">
+    <ul className="left-list">
+      {fc ? (
         <li>
           <b>
-            {f.counts.remaining} ticket{f.counts.remaining === 1 ? '' : 's'}
-          </b>
-          {going > 0 && ` · ${going} in progress`}
-          {f.counts.blocked > 0 && <span className="warn-text"> · {f.counts.blocked} blocked</span>}
+            Expected {dateIn(fc.p50)} – {dateIn(fc.p85)}
+          </b>{' '}
+          ({forecastText(fc)}). {forecastBasis(fc)}
         </li>
-        {fc ? (
-          <li>
-            <b>
-              Expected {dateIn(fc.p50)} – {dateIn(fc.p85)}
-            </b>{' '}
-            ({forecastText(fc)}). {forecastBasis(fc)}
-          </li>
-        ) : (
-          <li className="muted">{f.forecastWhy || NO_ESTIMATE}</li>
-        )}
-        {fc && trend && (
-          <li className={trend.tone === 'warn' ? 'warn-text' : undefined}>
-            {trend.icon} <b>{trend.label}</b>: {fc.recent} done in the last {half} days, {fc.before} in the {half} before.
-            {trend.tone === 'warn' && ' If it stays this slow, the dates move out.'}
-          </li>
-        )}
-        <TargetRow f={f} save={setTarget} />
-        {f.health && f.target && <li className={f.health.state === 'on' || f.health.state === 'unknown' ? undefined : 'warn-text'}>{f.health.why}</li>}
-        {lastDone > 0 && <li>Last ticket done {ago(lastDone)} ago.</li>}
-        {f.followUps && f.followUps.open > 0 && (
-          <li>
-            <b>
-              {f.followUps.open} open follow-up{f.followUps.open === 1 ? '' : 's'}
-            </b>{' '}
-            ({sev.map(([k, n]) => `${n} ${k}`).join(' · ')}) are not in the estimate: review findings and deferrals the ledger keeps beside its tickets.
-          </li>
-        )}
-      </ul>
-    </>
+      ) : (
+        <li className="muted">{f.forecastWhy || NO_ESTIMATE}</li>
+      )}
+      {fc && trend && (
+        <li className={trend.tone === 'warn' ? 'warn-text' : undefined}>
+          {trend.icon} <b>{trend.label}</b>: {fc.recent} done in the last {half} days, {fc.before} in the {half} before.
+          {trend.tone === 'warn' && ' If it stays this slow, the dates move out.'}
+        </li>
+      )}
+      <TargetRow f={f} save={setTarget} />
+      {f.health && f.target && f.health.why !== f.forecastWhy && <li className={f.health.state === 'on' || f.health.state === 'unknown' ? undefined : 'warn-text'}>{f.health.why}</li>}
+      {f.followUps && f.followUps.open > 0 && (
+        <li>
+          <b>
+            {f.followUps.open} open follow-up{f.followUps.open === 1 ? '' : 's'}
+          </b>{' '}
+          {sev.length > 0 && <>({sev.map(([k, n]) => `${n} ${k}`).join(' · ')}) </>}outside this estimate.
+        </li>
+      )}
+    </ul>
   );
 }

@@ -1,25 +1,30 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { BrandMark } from '../BrandMark';
 import { UsageBadge } from '../AccountUsage';
 import { GuideBot } from '../GuideBot';
 import { workingAt } from '../format';
-import { StatusChip } from '../StatusChip';
+import { Icon } from '../icons';
+import { useStatusClock } from '../StatusChip';
+import { readerStatus } from '../overviewFocus';
 import { pendingThreadQuestion } from '../../../src/core/coord/types';
 import { PeerReviewDialog } from './PeerReviewDialog';
+import { JiraProgress, useJiraProgress } from './JiraProgress';
 import { ThreadLinkPicker } from './ProjectThreadLinks';
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
-import { api, replyEditor, subscribe, type Session, type ThreadDetail } from '../api';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { api, replyEditor, subscribe, type Session, type ThreadDetail, type Project } from '../api';
+import { ThreadBranches } from './ThreadBranches';
 import { ModelPicker } from '../ModelPicker';
 import { useModelCatalog } from '../useModelCatalog';
-import { BranchName, Spinner, ToolTag, toolLabel } from '../bits';
+import { BranchName, Spinner, SessionTag, toolLabel } from '../bits';
 import { Markdown } from '../markdown';
 import { ago, since, tildify } from '../format';
 import { threadDrafts } from '../threadDrafts';
-import { currentThreadExchange, mailboxReceipt, previousThreadMessages, replyEvidence, replyObservations } from '../threadMessaging';
+import { replyRoute, questionFocus, currentThreadExchange, mailboxReceipt, previousThreadMessages, replyEvidence, replyObservations } from '../threadMessaging';
 import './thread-messaging.css';
-import { ContextDetails, ContextStrip, useThreadContext } from './ThreadContextPanel';
-import { contextLine } from '../threadContext';
+import { ContextDetails, ThreadTools, useThreadContext } from './ThreadContextPanel';
+import { contextLine, meterTone } from '../threadContext';
 
 const compact = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 export type ThreadAskTarget = Pick<Session, 'id' | 'title' | 'tool'> & { pendingQuestion?: string };
@@ -36,6 +41,9 @@ function ThreadContents({
   id,
   stamp,
   embedded = false,
+  fullChat = false, returnLabel = 'Overview',
+  toggleList, listCollapsed, backToOverview,
+  projectSnapshot, onTracked,
   close,
   notify,
   openBranch,
@@ -47,6 +55,13 @@ function ThreadContents({
   /** Changes when the server has news, so the drawer reads again. */
   stamp: unknown;
   embedded?: boolean;
+  fullChat?: boolean;
+  returnLabel?: string;
+  toggleList?: () => void;
+  listCollapsed?: boolean;
+  backToOverview?: () => void;
+  projectSnapshot?: Project;
+  onTracked?: (change: import('../../../src/core/types').ThreadTrackingChange, title: string) => void;
   close: () => void;
   notify: (m: string) => void;
   openBranch: (projectId: string, branch: string) => void;
@@ -58,7 +73,8 @@ function ThreadContents({
   const [err, setErr] = useState<string>();
   const draft = useSyncExternalStore(useCallback((listener: () => void) => threadDrafts.subscribe(id, listener), [id]), useCallback(() => threadDrafts.get(id), [id]), useCallback(() => threadDrafts.get(id), [id]));
   const text = draft.text;
-  const setText = (next: string) => threadDrafts.text(id, next, d?.replyEdit?.key);
+  const route = d ? replyRoute(d) : 'native';
+  const setText = (next: string) => threadDrafts.text(id, next, d?.replyEdit?.key, route);
   const editKey = d?.replyEdit?.key;
   const staleDraft = !!d && draft.replyKey !== undefined && draft.replyKey !== (editKey ?? null);
   const anotherEditor = d?.replyEdit?.owner === 'other';
@@ -70,13 +86,35 @@ function ThreadContents({
     return key ? replyEditor(key) : undefined;
   };
   const [busy, setBusy] = useState<string>();
+  const [confirmStop, setConfirmStop] = useState(false);
   const [reviewDetail, setReviewDetail] = useState<ThreadDetail>();
-  const [fullReply, setFullReply] = useState(embedded);
+  const [fullReply, setFullReply] = useState(embedded || fullChat);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [outgoing, setOutgoing] = useState<{ text: string; stamp: number; queued: boolean }>();
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
   // The model and effort for a reply sent from here; '' keeps the thread's own.
   const pick = draft;
-  const [leaveMessage, setLeaveMessage] = useState(draft.loop?.kind==='conflict');
+  const [explain, setExplain] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
+  const [familyOpen, setFamilyOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const contextId = useId();
+  const familyId = useId();
+  const contextClose = useRef<HTMLButtonElement>(null);
+  const familyButton = useRef<HTMLButtonElement>(null);
+  const familySummary = useRef<HTMLElement>(null);
+  const contextOrigin = useRef<HTMLButtonElement | null>(null);
+  const deliveryButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (contextOpen && contextOrigin.current !== familyButton.current) contextClose.current?.focus({preventScroll:true});
+  }, [contextOpen]);
+  useEffect(() => {
+    if (contextOpen && familyOpen) familySummary.current?.focus();
+  }, [contextOpen, familyOpen]);
+  const contextButton = useRef<HTMLButtonElement>(null);
+  const transcript = useRef<HTMLDivElement>(null);
+  const initialized = useRef(false);
+  const follow = useRef(true);
   const [failedDestination, setFailedDestination] = useState<string>();
   const [launchNotice, setLaunchNotice] = useState<{text: string; error?: boolean}>();
   const [replyUpdated, setReplyUpdated] = useState(false);
@@ -85,6 +123,7 @@ function ThreadContents({
   const heading = useRef<HTMLHeadingElement>(null);
   const replyId = useId();
   const replyRef = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const mounted = useRef(true);
   const latestId = useRef(id);
   const request = useRef(0);
@@ -92,8 +131,8 @@ function ThreadContents({
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; request.current++; }; }, []);
 
-  const sendAvailable = d?.deliver.send.ok && (d.session.tool === 'claude' || d.session.tool === 'codex');
-  const { catalog, error: modelsError, retry: retryModels } = useModelCatalog(!!sendAvailable);
+  const sendAvailable = route === 'send';
+  const { catalog, error: modelsError, retry: retryModels } = useModelCatalog(contextOpen && optionsOpen && sendAvailable);
 
   const load = useCallback(() => {
     const serial = ++request.current;
@@ -111,7 +150,7 @@ function ThreadContents({
     load();
   }, [load, stamp]);
   // How full its context is, what it runs in and its MCP servers: read again whenever the thread moves on.
-  const context = useThreadContext(id, d?.session.updatedAt);
+  const context = useThreadContext(id, d?.session.updatedAt, contextOpen);
 
   useEffect(() => subscribe(event => {
     if (event.type === 'reply-edit' && event.thread === id) void load();
@@ -143,6 +182,7 @@ function ThreadContents({
 
   // A draft written for this thread starts the reply, once.
   useEffect(() => {
+    if (d?.item?.requestedAt) return;
     const answer = d?.item?.status === 'handed' ? d.item.answer : d?.item?.draft?.answer;
     if (answer) threadDrafts.seed(id,answer);
   }, [d, id]);
@@ -159,9 +199,13 @@ function ThreadContents({
   }, [embedded]);
 
   const s = d?.session;
+  const clock = useStatusClock();
+  const overviewStatus = d ? readerStatus(d, clock) : undefined;
+  const backLabel = fullChat ? 'Back to ' + returnLabel : embedded ? 'Back to thread list' : 'Close thread drawer';
   const tool = s ? toolLabel(s.tool) : '';
   const projectId = d?.project?.id;
   const verifiedBranch = d?.verifiedBranch;
+  const jira = useJiraProgress(s?.kind === 'main' && s.id === id && d?.threadLinkIdentity ? projectId : undefined, id, stamp);
   const renderBranch = (name: string) => name === verifiedBranch && projectId
     ? <button className="link-quiet mono" onClick={() => openBranch(projectId, name)}><BranchName name={name} /></button>
     : <BranchName name={name} />;
@@ -197,15 +241,41 @@ function ThreadContents({
     }
   });
 
+  useEffect(() => {
+    if (!outgoing) return;
+    if (d && (d.session.updatedAt > outgoing.stamp || (d.lastAskAt ?? 0) > outgoing.stamp)
+        && d.lastAsk?.trim() === outgoing.text.trim()) {
+      setOutgoing(undefined);
+      return;
+    }
+    // A successful launch is not proof of a reply. Check for a new transcript
+    // for a short time without repeatedly scanning the user's other projects.
+    let checks = 0;
+    const timer = setInterval(() => {
+      if (++checks >= 10) clearInterval(timer);
+      if (!document.hidden) void load();
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [outgoing, d?.lastAsk, d?.lastAskAt, d?.session.updatedAt, load]);
+
   const send = () =>
     run(
-      'send',
+      route,
       async () => {
         const submitted = threadDrafts.get(id);
-        await api.threadMessage(id, submitted.text, { model: submitted.model || undefined, effort: submitted.effort || undefined, reviewGuard: submitted.loop, editor:editorFor(submitted) });
+        const queued = route === 'codex';
+        if (queued && d?.deliver.codexQueue) {
+          await api.threadQueueCodex(id, d.deliver.codexQueue, submitted.text, submitted.loop, editorFor(submitted));
+        } else if (route === 'send') {
+          await api.threadMessage(id, submitted.text, { model: submitted.model || undefined, effort: submitted.effort || undefined, reviewGuard: submitted.loop, editor:editorFor(submitted) });
+        } else throw new Error('Refresh the thread before replying.');
+        if (mounted.current) {
+          follow.current = true;
+          setOutgoing({ text: submitted.text, stamp: s?.updatedAt ?? 0, queued });
+        } else notify(queued ? 'Queued in Codex.' : 'Next turn requested in ' + tool + '.');
         threadDrafts.submitted(id, submitted.revision);
       },
-      `Next turn requested for “${s?.title ?? id}” in ${tool}. Check its transcript for a response.`,
+      '',
     );
 
   const queueTooLong = text.length > 2000 || text.split(/\r\n?|\n|\u2028|\u2029/).length > 40;
@@ -218,76 +288,211 @@ function ThreadContents({
         await api.threadQueue(id, submitted.text, submitted.loop,editorFor(submitted));
         threadDrafts.submitted(id, submitted.revision);
       },
-      'Queued for the next Nethos check-in. This does not start or wake the agent.',
+      'Queued in Nethos. Waiting for this thread to check in.',
     );
   };
 
-  const nativeFirst = d?.deliver.best === 'native' || d?.phase === 'approval';
-  const best = d?.deliver.best === 'send' ? 'send' : 'queue';
-  const primary = best === 'send' ? send : queue;
-  const showComposer = !!d && d.phase !== 'approval' && (!nativeFirst || (leaveMessage && d.deliver.queue.ok));
+  const showComposer = route !== 'native';
+  const primary = route === 'queue' ? queue : send;
+  const label = route === 'send' ? 'Send' : route === 'codex' ? 'Queue in Codex' : 'Queue for check-in';
+  const changedRoute = !!text.trim() && !!draft.route && draft.route !== route;
+  useEffect(() => {
+    if (d && text.trim() && !draft.route) threadDrafts.bindRoute(id, route);
+  }, [route, text, draft.route, id, d]);
+  const closeContext = () => {
+    setContextOpen(false);
+    setFamilyOpen(false);
+    setOptionsOpen(false);
+    const origin = contextOrigin.current;
+    (origin?.isConnected ? origin : contextButton.current)?.focus({preventScroll:true});
+  };
+  const escape = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return;
+    const target = e.target as HTMLElement;
+    // Portalled review dialogs own their own Escape key.
+    if (!e.currentTarget.contains(target)) return;
+    const disclosure = target.closest<HTMLDetailsElement>('details[open]');
+    if (disclosure && e.currentTarget.contains(disclosure)) {
+      disclosure.open = false;
+      disclosure.querySelector('summary')?.focus();
+    } else if (contextOpen) closeContext();
+    else if (explain) {
+      setExplain(false);
+      deliveryButton.current?.focus();
+    } else if (confirmStop) setConfirmStop(false);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  useEffect(() => {
+    if (!d || !transcript.current) return;
+    const viewport = transcript.current;
+    if (initialized.current && !follow.current) return;
+    const frame = requestAnimationFrame(() => {
+      const current = replyRef.current;
+      if (!current) return;
+      // A long answer opens at its beginning. Keep the last prompt visible
+      // above shorter answers, without moving a reader browsing history.
+      if (outgoing || (d.phase !== 'asked' && d.phase !== 'approval' && d.deliver.queued.some(m => m.status === "queued"))) viewport.scrollTop = viewport.scrollHeight;
+      else viewport.scrollTop += Math.min(current.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 18,
+        viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight);
+      initialized.current = true;
+      setReplyUpdated(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [d?.reply, d?.lastAsk, d?.session.id, d?.phase, d?.deliver.queued.length, outgoing]);
+  useEffect(() => {
+    const area = transcript.current;
+    if (!area) return;
+    const resize = new ResizeObserver(() => {
+      const current = replyRef.current;
+      if (!current || !follow.current || !area.clientHeight) return;
+      const top = current.getBoundingClientRect().top - area.getBoundingClientRect().top;
+      if (top > 18) area.scrollTop += top - 18;
+    });
+    resize.observe(area);
+    return () => resize.disconnect();
+  }, []);
   const differentBranches = s?.reportedBranch && d?.checkoutBranch && s.reportedBranch !== d.checkoutBranch;
-  const deliveryButtons = [
-    ...(d?.deliver.send.ok ? [{ key: 'send', label: 'Start next turn', action: send, why: d.deliver.send.why, disabled: false }] : []),
-    ...(d?.deliver.queue.ok ? [{ key: 'queue', label: 'Queue for check-in', action: queue, why: d.deliver.queue.why, disabled: queueTooLong }] : []),
-  ].sort((a, b) => Number(b.key === best) - Number(a.key === best));
   const canReply = !!s && !err;
-  const canDeliver = canReply && !staleDraft && !anotherEditor;
+  const canDeliver = canReply && !staleDraft && !anotherEditor && !changedRoute;
+  const disabled = !canDeliver || !text.trim() || !!busy || (route === 'queue' && queueTooLong);
   const previous = d ? previousThreadMessages(d) : [];
+  const historyStart = historyOpen ? 0 : Math.max(0, previous.length - 4);
   const reply = d ? replyEvidence(d) : undefined;
   const queued = d?.deliver.queued.filter((message) => message.status === 'queued').length ?? 0;
+  const needsResponse = d?.phase === 'asked' || d?.phase === 'approval';
+  const toolIssues = context?.session.filter(m => m.state === 'needs-sign-in' || m.state === 'failed').length ?? 0;
+  const sideKey = (chat: ThreadDetail['side'][number]) => JSON.stringify([chat.title, chat.branch, chat.kind]);
+  const sideNames = new Set<string>();
+  const repeatedSideNames = new Set<string>();
+  for (const chat of d?.side ?? []) {
+    const key = sideKey(chat);
+    if (sideNames.has(key)) repeatedSideNames.add(key);
+    sideNames.add(key);
+  }
   const questionOptions = d?.question?.options ?? d?.item?.options ?? [];
   const question = d?.phase === 'asked' ? d.question?.text ?? d.item?.question : undefined;
-  const exchange = currentThreadExchange(reply?.text, question, fullReply);
+  const choices = !!question && !!questionOptions.length && showComposer;
+  const prepare = (option?: string) => {
+    threadDrafts.choose(id, option, editKey, route);
+    composer.current?.focus({ preventScroll: true });
+  };
+  const focus = useMemo(() => questionFocus(question), [question]);
+  const contained = focus && question && reply?.text.includes(question.trim());
+  const exchange = currentThreadExchange(contained ? undefined : reply?.text, focus ? undefined : question, fullReply);
+  const fullContext = contained && reply?.text.trim() !== question?.trim() ? reply?.text : undefined;
+  const explanation = choices && !!exchange.question && !!exchange.text && !focus;
 
   const imageScope = projectId ? { project: projectId, thread: id } : undefined;
+  const saveTracking = async (action: import('../../../src/core/types').ThreadTrackingChange['action'], receipt?: string) => {
+    if (!s || !projectId || !d?.threadLinkIdentity) throw new Error('Refresh this thread before changing tracking.');
+    const change = { project:projectId, id:s.id, identity:d.threadLinkIdentity, updatedAt:s.updatedAt, expected:s.tracking ?? 'auto' as const, action };
+    setConfirmStop(false);
+    await api.trackThread(change);
+    onTracked?.(change, s.title);
+    if (receipt) notify(receipt + (onTracked ? ' Undo restores tracking only.' : ' Stopped tracking in this project.'));
+    else if (!onTracked) notify(action==='keep' ? 'Kept in this project' : action==='stop' ? 'Stopped tracking in this project' : 'Tracking updated');
+  };
+  const updateTracking = (action: import('../../../src/core/types').ThreadTrackingChange['action']) =>
+    run('track', () => saveTracking(action));
   const secondaryActions = d && s && <>
-    <button className="btn small" disabled={!!err || !d.threadLinkIdentity} onClick={() => setReviewDetail(d)}>Get a second opinion</button>
-    {projectId && <button className="btn small ghost" disabled={!!busy || !!err}
-      title={s.closed ? 'Track this thread again' : 'Hide this thread from Nethos tracking until new activity'}
-      onClick={() => run('track', () => api.track(projectId, { sessions: [s.id], closed: !s.closed }), s.closed ? 'Tracking again.' : 'Hidden from tracking until new activity.')}>
-      {busy === 'track' ? <Spinner /> : s.closed ? 'Restore tracking' : 'Hide from tracking'}
-    </button>}
+    {text.trim() && <button className="btn small ghost" onClick={() => void run('copy', () => navigator.clipboard.writeText(text), 'Reply copied.')}>Copy reply</button>}
+    {projectId && <button className="btn small ghost" disabled={!!err} onClick={() => askAbout(projectId, { ...s, pendingQuestion: pendingThreadQuestion(d) })}>Ask about this thread</button>}
+    <button className="btn small ghost" disabled={!!err || !d.threadLinkIdentity} onClick={() => setReviewDetail(d)}>Get a second opinion</button>
+    {projectId && s.kind === 'main' && d.threadLinkIdentity && <>
+      {jira.view && (!s.closed || jira.view.auto) && <button className="btn small ghost" disabled={!!busy || !!err}
+        onClick={() => jira.open('updates')}>Jira updates…</button>}
+      {!s.closed && <button className="btn small ghost" disabled={!!busy || !!err}
+        onClick={() => updateTracking(s.tracking === 'kept' ? 'auto' : 'keep')}>
+        {s.tracking === 'kept' ? 'Use automatic tracking' : 'Keep in ' + d.project?.name}
+      </button>}
+      <button className="btn small ghost" disabled={!!busy || !!err} onClick={() => {
+        if (s.closed) updateTracking(s.tracking === 'stopped' ? 'restore' : 'auto');
+        else if (jira.view?.key) jira.open('stop');
+        else if (queued || d.item || s.busy || s.waiting || draft.loop ||
+          ['working','needs-you','self-waiting'].includes(s.status?.status ?? '') ||
+          ['working','asked','approval'].includes(d.phase)) setConfirmStop(true);
+        else updateTracking('stop');
+      }}>{s.closed ? 'Restore tracking' : jira.view?.key ? 'Stop tracking…' : 'Stop tracking'}</button>
+    </>}
   </>;
 
   const contents = <>
       <header className="drawer-head thread-head">
         <div className="thread-heading">
+          {backToOverview && <button type="button" title="Back to Overview" aria-label="Back to Overview" className="btn small ghost chat-back" onClick={backToOverview}><Icon name="chevronLeft" size={16}/>Overview</button>}
+          {toggleList && <button type="button" title={listCollapsed ? 'Show threads' : 'Hide threads'} aria-label={listCollapsed ? 'Show threads' : 'Hide threads'} aria-expanded={!listCollapsed}
+            className="btn small ghost chat-list-toggle" onClick={toggleList}><Icon name="sidebar" size={16}/></button>}
           <h2 className="thread-title" ref={heading} tabIndex={-1} id={titleId}>{s?.title || 'Thread'}</h2>
-          <button className="btn small ghost thread-close" onClick={close} aria-label={embedded ? "Back to chat list" : "Close thread drawer"} title={embedded ? "Back to chat list" : "Close thread drawer"}>
-            {embedded ? <><span className="chat-close-wide" aria-hidden="true">×</span><span className="chat-back-compact" aria-hidden="true">‹ Chats</span></> : '×'}
+          {d && <button className="btn small ghost context-toggle" ref={contextButton} aria-expanded={contextOpen} aria-controls={contextOpen ? contextId : undefined}
+            aria-label="Thread context" title="Thread context" onClick={e => {
+              if (contextOpen) return closeContext();
+              contextOrigin.current = e.currentTarget;
+              setContextOpen(true);
+            }}>
+            <Icon name="sidebar" size={16}/><span>Context</span></button>}
+          <button className="btn small ghost thread-close" onClick={close} aria-label={backLabel} title={backLabel}>
+            {fullChat ? '‹ ' + backLabel : embedded ? <><span className="chat-close-wide" aria-hidden="true">×</span><span className="chat-back-compact" aria-hidden="true">‹ Threads</span></> : '×'}
           </button>
         </div>
         {d && s && (
           <>
             <div className="thread-meta">
-              <ToolTag tool={s.tool} />
-              <UsageBadge tool={s.tool} />
-              <StatusChip status={d.session.status} />
-              {s.updatedAt > 0 && <span className="muted" title={new Date(s.updatedAt).toLocaleString()}>Active {since(s.updatedAt)}</span>}
-              {!!queued && <span className="tag" title="Waiting for the thread’s next Nethos check-in">{queued} queued</span>}
+              <SessionTag session={s} />
+              {overviewStatus && <span className="activity-status" data-state={overviewStatus.kind} title={overviewStatus.detail}>{overviewStatus.label}</span>}
+              {d.parent && <button type="button" className="link-quiet thread-family-link" title={d.parent.title}
+                aria-label={'Open parent thread ' + d.parent.title} onClick={() => openThread(d.parent!.id)}>
+                <Icon name="chevronLeft" size={12}/> Parent thread</button>}
+              {!!d.side.length && <button type="button" className="link-quiet thread-family-link" ref={familyButton}
+                aria-expanded={contextOpen && familyOpen} aria-controls={contextOpen ? familyId : undefined}
+                onClick={e => {
+                  if (contextOpen && familyOpen) return closeContext();
+                  contextOrigin.current = e.currentTarget;
+                  setFamilyOpen(true);
+                  setContextOpen(true);
+                }}>
+                {d.side.length} {d.side.length === 1 ? 'subthread' : 'subthreads'} <Icon name={contextOpen && familyOpen ? 'chevronDown' : 'chevronRight'} size={12}/>
+              </button>}
+              {s.updatedAt > 0 && !reply?.at && <span className="muted" title={new Date(s.updatedAt).toLocaleString()}>{since(s.updatedAt)}</span>}
+              <div className="thread-head-actions">
+                {destination && <button className="btn small" disabled={!!busy || !!err} onClick={() => void open(destination)}>
+                  {busy === 'open' ? <><Spinner /> Opening…</> : destination.label}
+                </button>}
+                {failedDestination && failedDestination === destination?.key && d.destinations.slice(1).map(other =>
+                  <button className="btn small" key={other.key} disabled={!!busy || !!err} onClick={() => void open(other)}>{other.label}</button>)}
+                <details className="chat-actions" onClick={e => {
+                  if ((e.target as Element).closest('button')) e.currentTarget.open = false;
+                }} onBlur={e => {
+                  if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
+                }} onKeyDown={e => {
+                  if (e.key === 'Escape' && e.currentTarget.open) { e.preventDefault(); e.stopPropagation(); e.currentTarget.open = false; e.currentTarget.querySelector('summary')?.focus(); }
+                }}><summary aria-label="More actions" title="More actions" className="btn small ghost"><Icon name="more"/></summary><div>{secondaryActions}</div></details>
+              </div>
             </div>
             {launchNotice && <div className={launchNotice.error ? 'thread-feedback bad' : 'thread-feedback muted'} role={launchNotice.error ? 'alert' : 'status'}>{launchNotice.text}</div>}
             {differentBranches && <div className="thread-scope-notice">Thread last reported <code>{s.reportedBranch}</code> · checkout at last scan <code>{d.checkoutBranch}</code></div>}
-            {context && (!embedded || contextLine(context) || context.session.length > 0) && <ContextStrip c={context} />}
-            <div className="thread-head-actions">
-              {destination && <button className={nativeFirst ? 'btn small primary' : 'btn small'} disabled={!!busy || !!err} onClick={() => void open(destination)}>
-                {busy === 'open' ? <><Spinner /> Opening…</> : destination.label}
-              </button>}
-              {projectId && <button className={nativeFirst ? "btn small" : "btn small primary"} disabled={!!err} onClick={() => askAbout(projectId, { ...s, pendingQuestion: pendingThreadQuestion(d) })}>Ask about this thread</button>}
-              {failedDestination && failedDestination === destination?.key && d.destinations.slice(1).map(other =>
-                <button className="btn small" key={other.key} disabled={!!busy || !!err} onClick={() => void open(other)}>{other.label}</button>)}
-              <details className="chat-actions" onBlur={e => {
-                if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
-              }} onKeyDown={e => {
-                if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.open = false; e.currentTarget.querySelector('summary')?.focus(); }
-              }}><summary className="btn small">More actions</summary><div>{secondaryActions}</div></details>
-            </div>
+            {confirmStop && <div className="thread-follow-notice" role="group" aria-label="Confirm stop tracking">
+              <span>Stop tracking this thread here? {queued ? 'Queued messages may still be delivered.' : 'Work and pending requests stay open in ' + tool + '.'}</span>
+              <button className="btn small" disabled={!!busy} onClick={() => updateTracking('stop')}>Stop tracking</button>
+              <button className="btn small ghost" onClick={() => setConfirmStop(false)}>Cancel</button>
+            </div>}
+            {projectId && verifiedBranch && !err && !s.closed && !differentBranches &&
+              (!d.checkoutBranch || d.checkoutBranch === verifiedBranch) &&
+              (projectSnapshot?.id !== projectId || projectSnapshot.baseBranch !== verifiedBranch) &&
+              <ThreadBranches key={JSON.stringify([projectId,id,verifiedBranch])} project={projectId} thread={id} branch={verifiedBranch}
+                openBranch={openBranch} openThread={openThread}/>}
           </>
         )}
       </header>
 
-      <div className="drawer-body thread-content">
+      <div className="thread-workspace">
+      <div className="thread-conversation">
+      <div className="drawer-body thread-content" ref={transcript} onScroll={e => {
+        const el = e.currentTarget;
+        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+      }}>
+        <div className="conversation-page">
         {err && <div className="thread-alert" role="alert">{err} <button className="link-quiet" onClick={() => void load()}>Refresh thread</button></div>}
         {!d && !err && <p className="muted" role="status"><GuideBot working /> Reading thread…</p>}
         {d && s && (
@@ -302,44 +507,89 @@ function ThreadContents({
               }}>Jump to reply</button>
             </div>}
 
+            {previous.length > 4 && <button type="button" className="link-quiet chat-history" aria-expanded={historyOpen}
+              onClick={() => setHistoryOpen(!historyOpen)}>{historyOpen ? 'Show recent messages' : 'Show ' + (previous.length - 4) + ' earlier messages'}</button>}
+            {previous.slice(historyStart).map((message, index) => (
+              <article key={historyStart + index} className={'conversation-turn ' + message.who}>
+                <div className="conversation-byline">
+                  {message.who === 'thread' && <BrandMark name={s.tool} size={16}/>}
+                  {message.who === 'you' ? 'You' : tool}
+                  {message.at && <time title={new Date(message.at).toLocaleString()}>{since(message.at)}</time>}
+                </div>
+                <div className="turn-text">{message.who === 'thread' ? <Markdown scope={imageScope} text={message.text}/> : message.text}</div>
+              </article>
+            ))}
             <section className="thread-current" tabIndex={-1} ref={replyRef} aria-label="Current exchange">
               <div className="thread-section-head">
                 <div>
-                  <h3>{d.phase === 'asked' ? 'Waiting for your reply' : d.phase === 'approval' ? 'Approval requested' : 'Latest reply'}</h3>
+                  <BrandMark name={s.tool} size={16}/><h3>{tool}</h3>
+                  <span className="muted small">{d.phase === 'asked' ? overviewStatus?.kind === 'waiting' ? 'Question' : 'Last question'
+                    : d.phase === 'approval' ? 'Approval' : reply ? 'Latest reply' : ''}</span>
                   {reply?.at && <time className="muted small" dateTime={new Date(reply.at).toISOString()} title={new Date(reply.at).toLocaleString()}>{since(reply.at)}</time>}
                 </div>
-                <button className="link-quiet small" disabled={!!busy} onClick={() => void run('refresh', async () => {})}>
-                  {busy === 'refresh' ? 'Checking…' : 'Check for response'}
+                <button className="link-quiet small" disabled={!!busy} onClick={() => void run('refresh', api.refresh)}>
+                  {busy === 'refresh' ? 'Checking…' : 'Refresh'}
                 </button>
               </div>
+              {overviewStatus?.kind === 'running' && !d.running && !reply && !question && <p className="thread-now" role="status"><GuideBot working /> Waiting for the next reply…</p>}
               {workingAt(d.session.status, Date.now()) && d.session.status?.strength === 'confirmed' && d.running && <p className="thread-now" role="status"><GuideBot working /> Running {d.running.tool}{d.running.since ? ` for ${ago(d.running.since)}` : ''}</p>}
-              {d.phase === 'approval' && <p className="thread-now">{tool} is waiting on {d.waiting ?? d.item?.question ?? 'your approval'}. Open {tool} to respond.</p>}
+              {d.phase === 'approval' && <p className="thread-now">{overviewStatus?.kind === 'waiting' ?
+                <>{tool} is waiting on {d.waiting ?? d.item?.question ?? 'your approval'}. Open {tool} to respond.</> :
+                <>Check the approval in {tool}. {d.waiting ?? d.item?.question}</>}</p>}
               <div id={replyId}>
+                {focus && <div className="question-focus">
+                  <p>{focus.headline}</p>
+                  {focus.line && <p>{focus.line}</p>}
+                  <details key={question}>
+                    <summary>Full context</summary>
+                    {choices && !contained && reply?.text && <Markdown scope={imageScope} text={reply.text}/>}
+                    {fullContext ? <Markdown scope={imageScope} text={fullContext} /> :
+                      focus.paragraphs.map((sentence, index) => <p key={index}>{sentence}</p>)}
+                  </details>
+                </div>}
                 {exchange.question && <div className="thread-question"><Markdown scope={imageScope} text={exchange.question} /></div>}
-                {exchange.text && <div className="thread-reply"><Markdown scope={imageScope} text={exchange.text} /></div>}
-                {!reply && !exchange.question && d.phase !== 'working' && d.phase !== 'approval' && <p className="muted small">No readable reply yet.</p>}
+                {explanation && reply && <details className="answer-context" key={question}>
+                  <summary>Full context</summary><Markdown scope={imageScope} text={reply.text}/>
+                </details>}
+                {!(choices && (focus || explanation)) && exchange.text && <>
+                  {(focus || exchange.question) && <div className="reply-caption">Latest reply</div>}
+                  <div className="thread-reply"><Markdown scope={imageScope} text={exchange.text} /></div>
+                </>}
+                {!reply && !focus && !exchange.question && overviewStatus?.kind !== 'running' && d.phase !== 'approval' && <p className="muted small">{previous.length ? 'No reply recorded yet.' : 'No transcript available. Open the original chat to view it.'}</p>}
               </div>
-              {exchange.clipped && <button className="link-quiet small thread-read-more" aria-expanded={fullReply} aria-controls={replyId} onClick={() => setFullReply(!fullReply)}>
+              {exchange.clipped && !(choices && (focus || explanation)) && !embedded && !fullChat && <button className="link-quiet small thread-read-more" aria-expanded={fullReply} aria-controls={replyId} onClick={() => setFullReply(!fullReply)}>
                 {fullReply ? 'Show less' : 'Read full reply'}
               </button>}
-              {showComposer && d.phase === 'asked' && !!questionOptions.length && <div className="item-options">
-                {questionOptions.map((option) => <button key={option} className={`btn small${text === option ? ' sel' : ''}`} aria-pressed={text === option} disabled={!canReply} onClick={() => setText(option)}>{option}</button>)}
+              {choices && <div className="thread-answers" role="group" aria-label="Choose or write an answer">
+                {questionOptions.map((option, index) => {
+                  const description = d.question?.descriptions?.[index];
+                  const label = option.replace(/\s*\(recommended\)\s*$/i, '') || option;
+                  const selected = draft.alternate !== undefined && text === option;
+                  return <button type="button" key={index} aria-pressed={selected}
+                    disabled={!canDeliver || !!busy || !!draft.loop} onClick={() => prepare(option)}>
+                    <span className="answer-index">{index < 26 ? String.fromCharCode(65 + index) : index + 1}</span>
+                    <span><strong>{label}</strong>{label !== option && <small>Recommended</small>}
+                      {description && <span className="answer-description">{description}</span>}</span>
+                    <Icon name={selected ? 'check' : 'chevronRight'} size={15}/>
+                  </button>;
+                })}
+                <button type="button" disabled={!canReply || !!busy || staleDraft || !!draft.loop} onClick={() => prepare()}
+                  aria-pressed={draft.alternate === undefined && !!text.trim()}>
+                  <span className="answer-index"><Icon name="compose" size={14}/></span><span>Something else</span>
+                </button>
               </div>}
             </section>
 
-            <div className="thread-disclosures">
-              {previous.length > 0 && <details className="thread-disclosure" onToggle={event => setHistoryOpen(event.currentTarget.open)}>
-                <summary><span>Previous messages</span><span className="muted">{previous.length}</span></summary>
-                <div className="thread-disclosure-body thread-msgs">
-                  {historyOpen && previous.map((message, index) => <div className={`thread-msg ${message.who}`} key={index}>
-                    <div className="who">{message.who === 'you' ? 'You' : tool}{message.at ? ` · ${since(message.at)}` : ''}</div>
-                    <div className="body">{message.who === 'thread' ? <Markdown scope={imageScope} text={message.text} /> : message.text}</div>
-                  </div>)}
-                </div>
-              </details>}
-
-              {d.deliver.queued.length > 0 && <details className="thread-disclosure">
-                <summary><span>Delivery history</span><span className="muted">{queued ? `${queued} waiting` : d.deliver.queued.length}</span></summary>
+            {outgoing && <article className="conversation-turn you submitted-turn">
+              <div className="conversation-byline" role="status">You · {outgoing.queued ? 'Queued in Codex' : 'Turn requested'}</div>
+              <div className="turn-text">{outgoing.text}</div>
+            </article>}
+            {!outgoing && d.item?.status === 'handed' && d.item.requestedAt && <article className="conversation-turn you submitted-turn">
+              <div className="conversation-byline" role="status">You · Turn requested · Awaiting confirmation</div>
+              <div className="turn-text">{d.item.answer}</div>
+            </article>}
+            {d.deliver.queued.length > 0 && <details key={queued} className="thread-disclosure delivery-ledger" open={queued > 0 && !needsResponse}>
+                <summary><span>Delivery history</span><span className="muted">{queued ? `${queued} queued for check-in` : d.deliver.queued.length}</span></summary>
                 <div className="thread-disclosure-body thread-mailbox">
                   {d.deliver.queued.map((message) => {
                     const receipt = mailboxReceipt(message);
@@ -357,68 +607,12 @@ function ThreadContents({
                 </div>
               </details>}
 
-              {(d.side.length > 0 || d.parent) && <details className="thread-disclosure">
-                <summary><span>Related chats</span><span className="muted">{d.side.length + Number(!!d.parent)}</span></summary>
-                <div className="thread-disclosure-body">
-                  {d.parent && <button className="thread-side" onClick={() => openThread(d.parent!.id)}><span className="t">{d.parent.title}</span><span className="muted small">Parent</span></button>}
-                  {d.side.map((chat) => <button className="thread-side" key={chat.id} onClick={() => openThread(chat.id)}><span className="t">{chat.title}</span><span className="muted num">{ago(chat.updatedAt)}</span></button>)}
-                </div>
-              </details>}
-
-              {context && <details className="thread-disclosure">
-                <summary><span>Context and tools</span><span className="muted">{contextLine(context) ?? context.runner.name}</span></summary>
-                <div className="thread-disclosure-body">
-                  <ContextDetails c={context} />
-                </div>
-              </details>}
-
-              <details className="thread-disclosure">
-                <summary><span>Thread details</span>{differentBranches && <span className="muted">Why this branch?</span>}</summary>
-                <div className="thread-disclosure-body">
-                  <dl className="thread-meta-list">
-                    {d.project && <><dt>Project</dt><dd>{d.project.name}</dd></>}
-                    {s.reportedBranch && s.reportedBranch !== d.checkoutBranch && <><dt>Thread reported</dt><dd>{renderBranch(s.reportedBranch)}</dd></>}
-                    {d.checkoutBranch && <><dt>Checkout branch</dt><dd>{renderBranch(d.checkoutBranch)}</dd></>}
-                    {verifiedBranch && verifiedBranch !== d.checkoutBranch && verifiedBranch !== s.reportedBranch && <><dt>Linked branch</dt><dd>{renderBranch(verifiedBranch)}</dd></>}
-                    {!verifiedBranch && !d.checkoutBranch && !s.reportedBranch && s.branch && <><dt>Last seen on</dt><dd>{renderBranch(s.branch)}</dd></>}
-                    <dt>Checkout</dt><dd className="mono">{tildify(s.worktreePath ?? s.cwd)}{s.meta?.cwdMissing ? ' · folder missing' : ''}</dd>
-                    <dt>Thread ID</dt><dd className="mono">{s.id}</dd>
-                    {s.model && <><dt>Model</dt><dd>{s.model}{s.effort ? ` · ${s.effort}` : ''}</dd></>}
-                    {s.kind !== 'main' && <><dt>Kind</dt><dd>{s.kind === 'side' ? 'Side chat' : s.kind}</dd></>}
-                    <dt>Started</dt><dd>{since(s.createdAt)}</dd>
-                    {!!(s.stats?.turns || s.stats?.tokens) && <><dt>Usage</dt><dd>{[s.stats?.turns ? `${s.stats.turns} turns` : '', s.stats?.tokens ? `${compact(s.stats.tokens)} tokens` : ''].filter(Boolean).join(' · ')}</dd></>}
-                    {d.feature && <><dt>Feature</dt><dd>{d.feature.title}<small className="thread-provenance">{d.feature.matchReason || 'Associated in Plan'}{d.feature.observedAt ? ' · Plan read ' + since(d.feature.observedAt) : ''}</small></dd></>}
-                    {!!d.waitsOn.length && <><dt>Dependencies</dt><dd>{d.waitsOn.map((dependency) => <div key={dependency.id}>{dependency.title} · {dependency.done ? 'Done' : `${dependency.remaining} tickets left`}</div>)}</dd></>}
-                    <dt>Source</dt><dd>{tool} transcript and reported activity{d.scannedAt ? ` · Project scanned ${since(d.scannedAt)}` : ''}</dd>
-                  </dl>
-                  {s.kind === 'main' && d.threadLinkIdentity && <ThreadLinkPicker identity={d.threadLinkIdentity} thread={s.id} projects={projects.filter(p => p.id !== projectId)} notify={notify} />}
-                </div>
-              </details>
-
-              <details className="thread-disclosure">
-                <summary><span>Reply options</span></summary>
-                <div className="thread-disclosure-body muted small">
-                  {d.item?.draft?.basis?.length ? <details><summary>Sources for the draft</summary><ul>{d.item.draft.basis.map((source,i)=><li key={i}>{source}</li>)}</ul></details> : null}
-                  {sendAvailable && <ModelPicker
-                    catalog={s.tool === 'claude' ? catalog?.claude : catalog?.codex}
-                    error={modelsError} retry={retryModels}
-                    model={pick.model}
-                    effort={pick.effort}
-                    onChange={(model, effort) => threadDrafts.pick(id, model, effort)}
-                    keep={{ model: `Thread model${s.model ? ` · ${s.model}` : ''}`, modelId: s.model, effort: s.effort ? `Thread effort (${s.effort})` : 'Thread effort', effortId: s.effort }}
-                    disabled={!!busy}
-                  />}
-                  {d.deliver.send.ok && <p>Start next turn resumes the eligible idle chat in the background with the selected model and effort.</p>}
-                  {d.deliver.queue.ok && <p>Queue holds up to 2,000 characters and 40 lines. A check-in returns the message to the caller for this thread. {s.tool === 'cursor' ? 'Checkout-based pickup does not verify the exact Cursor chat.' : 'The receipt records delivery to that caller.'}</p>}
-                  <p>Drafts stay in this Nethos window until it closes.</p>
-                </div>
-              </details>
-            </div>
           </>
         )}
+        </div>
       </div>
 
-      {d && s && <footer className="thread-composer">
+      {d && s && <footer className="thread-composer"><div className="conversation-page">
         {feedback && <div className={`thread-feedback ${feedback.error ? 'bad' : 'muted'}`} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</div>}
         {showComposer ? <>
         {d.item?.drafting ? <div className="item-draft muted" role="status"><GuideBot working /> Drafting a reply…</div>
@@ -428,58 +622,197 @@ function ThreadContents({
           : anotherEditor ? <div className="thread-feedback muted" role="status">Another Nethos window is editing this reply. You can keep a draft here.</div>
           : editError && <div className="thread-feedback" role="status">{editError}</div>}
         {draft.loop && <div className="muted small">{draft.loop.kind === 'conflict' ? 'From branch review · recipient and both revisions checked on reply.' : draft.loop.kind === 'handoff' ? 'Handoff · source commit and recipient checked again on reply.' : 'From your workflow · question checked again on reply.'} <button className="link-quiet" onClick={() => threadDrafts.detach(id)} disabled={!!busy}>Use as a manual draft</button></div>}
-        <textarea
+        {changedRoute && <div role="status" className="thread-feedback">Delivery changed. <button className="link-quiet" onClick={() => threadDrafts.bindRoute(id, route)}>
+          {route === 'send' ? 'Use direct reply' : route === 'codex' ? 'Use Codex queue' : 'Use check-in queue'}</button></div>}
+        <div className="reply-box">
+        <textarea ref={composer}
           className="field item-answer"
           rows={2}
           value={text}
           aria-label={`Reply to ${s.title}`}
-          placeholder={best === 'send' ? 'Write a reply…' : 'Leave a message for the next check-in…'}
+          placeholder={choices ? 'Write your answer…' : route === 'queue' ? 'Message for the next check-in…' : 'Message ' + tool + '…'}
           disabled={!canReply}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && text.trim() && !busy && canDeliver) {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              primary();
+              if (!disabled && !e.repeat) void primary();
             }
           }}
         />
         <div className="item-actions thread-composer-actions">
-          {deliveryButtons.map((button) => (
-            <button key={button.key} className={`btn small${button.key === best ? ' primary' : ''}`} disabled={!canDeliver || !text.trim() || !!busy || button.disabled} onClick={button.action} title={button.disabled ? 'Queued messages hold up to 2,000 characters and 40 lines.' : button.why || undefined}>
-              {busy === button.key ? <Spinner /> : button.label}
-            </button>
-          ))}
+          <button type="button" ref={deliveryButton} className="route-note" aria-label="How replies are delivered" aria-expanded={explain} onClick={() => setExplain(!explain)} title="How replies are delivered">
+            {route === 'send' ? 'Direct reply' : route === 'codex' ? 'Next turn' : d.deliver.canEnableSending ? 'Sending is off' : d.deliver.queue.seen ? 'Last check-in ' + ago(d.deliver.queue.seen) + ' ago' : 'No check-ins yet'} <Icon name={explain ? 'chevronDown' : 'chevronRight'} size={12}/>
+          </button>
           {d.item?.kind === 'asked' && projectId && <button className="btn small ghost" disabled={!canReply || !!busy || d.item.drafting} onClick={() => {
             threadDrafts.redraft(id);
             void run('draft', () => api.coordDo(projectId, 'draft', { item: d.item!.id }));
           }}>{d.item.draft ? 'Redraft' : 'Draft a reply'}</button>}
+          <button type="button" className="btn small primary" disabled={disabled} onClick={primary} title={label + ' (⌘↵)'}>
+            {busy === route ? <Spinner /> : label}
+          </button>
         </div>
-        {(best === 'queue' || !!text.trim()) && <div className="thread-composer-note muted small">
-          {best === 'queue' ? queueTooLong ? 'Queue allows up to 2,000 characters and 40 lines.' : d.deliver.queue.why : 'Resumes this idle thread.'}
-          {!!text.trim() && !(best === 'queue' && queueTooLong) && <kbd title={`⌘↵ ${best === 'send' ? 'starts next turn' : 'queues for check-in'}`}>⌘↵</kbd>}
+        </div>
+        {explain && <div className="thread-feedback delivery-info muted small">
+          {route === 'codex' ? 'Codex queues your message for this thread ID using its current model. The CLI receives the text as a command argument.' :
+            d.deliver.canEnableSending ? 'Sending allows a background turn with your tool permissions or a follow-up in the Codex queue.' : d.deliver.send.why}
+          {d.deliver.canEnableSending && projectId && <button className="link-quiet" disabled={!!busy}
+            onClick={() => void run('enable', () => api.coordDo(projectId, 'settings', { send: true }), 'Sending enabled for all projects. Review your draft before sending.')}>Enable sending for all projects</button>}
+          {d.deliver.queue.ok && <div>{d.deliver.queue.why}</div>}
+          {route !== 'queue' && d.deliver.queue.ok && <button className="btn small" disabled={disabled || queueTooLong} onClick={queue}>Queue for check-in</button>}
         </div>}
-        </> : <div className="thread-native-reply">
-          <span>{d.phase === 'approval' ? 'Review the approval in the original conversation.' :
+        {(route !== 'send' || !!text.trim()) && <div className="thread-composer-note muted small">
+          {route === 'codex' ? 'For the next Codex turn. Any open prompt stays open.' :
+           route === 'send' ? 'Starts a new turn in this thread.' :
+           queueTooLong ? 'Queue allows up to 2,000 characters and 40 lines.' :
+           question && (s.live || s.busy) ? 'A queued reply won’t close the open prompt in ' + tool + '.' :
+           'Only delivered when this thread checks in with Nethos.'}
+          {!!text.trim() && !disabled && <kbd title={label}>⌘↵</kbd>}
+        </div>}
+        </> : (d.phase !== 'approval' || !!text.trim()) && <div className="thread-native-reply">
+          <span>{s.kind !== 'main' ? 'Read-only ' + (s.kind === 'side' ? 'side chat' : s.kind) + '.' :
+            d.phase === 'approval' ? 'Review the approval in the original conversation.' :
             destination?.kind === 'chat' ? `Reply directly in ${tool}.` :
             destination?.kind === 'terminal' ? 'Reply in the terminal running this conversation.' :
             `Select “${s.title}” in ${tool} to reply.`}</span>
-          {d.phase !== 'approval' && d.deliver.queue.ok && <button className="btn small" disabled={!!err} onClick={() => setLeaveMessage(true)}>
-            {text.trim() ? 'Review draft for check-in' : 'Leave a message for check-in'}</button>}
-          {(!d.deliver.queue.ok || d.phase === 'approval') && text.trim() && <details><summary>Saved draft</summary><p>{text}</p></details>}
+          {text.trim() && <details><summary>Saved draft</summary><p>{text}</p></details>}
         </div>}
         {showComposer && d.deliver.queue.ok && s.tool === 'cursor' && <p className="thread-queue-note">Cursor can pick up by checkout. Nethos cannot confirm which chat received the message.</p>}
-        {showComposer && nativeFirst && <button className="link-quiet" onClick={() => setLeaveMessage(false)}>Back to conversation</button>}
+        </div>
       </footer>}
+      </div>
+      {contextOpen && d && s && <aside id={contextId} className="context-rail" aria-label="Thread context">
+        <div className="rail-title"><strong>Context</strong><button type="button" className="btn small ghost" ref={contextClose} aria-label="Close context" onClick={closeContext}>×</button></div>
+        <div className="rail-location">
+          {d.project && <strong>{d.project.name}</strong>}
+          {(verifiedBranch || d.checkoutBranch || s.branch) && <div>{renderBranch((verifiedBranch || d.checkoutBranch || s.branch)!)}</div>}
+          {jira.view && (!s.closed || jira.view.auto) && <button type="button" className="link-quiet jira-thread-link" disabled={!!busy || !!err}
+            onClick={() => jira.open('updates')}>
+            <BrandMark name="jira" size={14}/>{jira.view.key ? (jira.view.auto ? '' : 'Check ') + jira.view.key : 'Jira updates'}
+            {jira.view.auto && <span className="muted">{s.closed || jira.view.paused ? 'Comments paused' : 'Automatic comments'}</span>}
+            <Icon name="chevronRight" size={13}/>
+          </button>}
+          {(s.model || context?.runner.model) && <div className="muted small">{[s.model || context?.runner.model, s.effort || context?.runner.effort].filter(Boolean).join(' · ')}</div>}
+        </div>
+        <div className="thread-disclosures">
+              {d.parent && <button className="thread-side parent-thread" onClick={() => openThread(d.parent!.id)}>
+                <span className="thread-relative"><span className="muted small">Parent thread</span><span className="t" title={d.parent.title}>{d.parent.title}</span>
+                  {d.parent.branch && <span className="mono muted small">{d.parent.branch}</span>}</span>
+                <Icon name="chevronRight" size={14}/></button>}
+              {d.side.length > 0 && <details id={familyId} className="thread-disclosure" open={familyOpen} onToggle={e => setFamilyOpen(e.currentTarget.open)}>
+                <summary ref={familySummary}><span>Subthreads</span><span className="muted">{d.side.length}</span></summary>
+                <div className="thread-disclosure-body thread-relatives">
+                  {d.side.map(chat => <button className="thread-side" key={chat.id} onClick={() => openThread(chat.id)}>
+                    <span className="thread-relative">
+                      <span className="t" title={chat.title}>{chat.title || 'Untitled thread'}</span>
+                      <span className="muted small">{[chat.kind === 'side' ? 'Side chat' : chat.kind === 'subagent' ? 'Subagent' : chat.kind === 'review' ? 'Review' : undefined,
+                        chat.branch, repeatedSideNames.has(sideKey(chat)) ? chat.id.split(':').at(-1)?.slice(-8) : undefined].filter(Boolean).join(' · ')}</span>
+                    </span><span className="muted num small">{ago(chat.updatedAt)}</span>
+                  </button>)}
+                </div>
+              </details>}
+
+              {!!d.branchHistory?.length && <details className="thread-disclosure">
+                <summary><span>Branch history</span><span className="muted">{d.branchHistory.length}</span></summary>
+                <div className="thread-disclosure-body thread-branches">
+                  {d.branchHistory.map(b => <div className="thread-relative" key={b.name}>
+                    {b.available && projectId ? <button className="link-quiet mono" onClick={() => openBranch(projectId,b.name)}><BranchName name={b.name}/></button> : <BranchName name={b.name}/>}
+                    {b.from && b.from !== b.name && <span className="muted small">From {b.from}</span>}
+                  </div>)}
+                </div>
+              </details>}
+
+              {context && <details className="thread-disclosure">
+                <summary><span>Usage</span><span className={meterTone(context.percent) === 'ok' ? 'muted' : 'warn-text'}>{contextLine(context)}</span></summary>
+                <div className="thread-disclosure-body">
+                  <ContextDetails c={context} />
+                </div>
+              </details>}
+
+              {context && <details className="thread-disclosure">
+                <summary><span>Tools</span><span className={toolIssues ? 'warn-text' : 'muted'}>{toolIssues ? `${toolIssues} connection ${toolIssues===1 ? 'issue' : 'issues'}` :
+                  context.session.length ? `${context.session.length} MCP ${context.session.length === 1 ? 'server' : 'servers'}` : ''}</span></summary>
+                <div className="thread-disclosure-body"><ThreadTools c={context}/></div>
+              </details>}
+
+              {(d.feature || !!d.waitsOn.length) && <details className="thread-disclosure">
+                <summary><span>Plan</span><span className="muted">{d.feature?.title ?? 'Dependencies'}</span></summary>
+                <div className="thread-disclosure-body">
+                  {d.feature && <small className="thread-provenance">{d.feature.matchReason || 'Associated in Plan'}{d.feature.observedAt ? ' · Plan read ' + since(d.feature.observedAt) : ''}</small>}
+                  {!!d.waitsOn.length && <dl className="thread-meta-list"><dt>Dependencies</dt><dd>{d.waitsOn.map(dependency =>
+                    <div key={dependency.id}>{dependency.title} · {dependency.done ? 'Done' : `${dependency.remaining} tickets left`}</div>)}</dd></dl>}
+                </div>
+              </details>}
+
+              <details className="thread-disclosure">
+                <summary><span>Thread details</span>{differentBranches && <span className="muted">Why this branch?</span>}</summary>
+                <div className="thread-disclosure-body">
+                  <UsageBadge tool={s.tool} />
+                  <dl className="thread-meta-list">
+                    {s.reportedBranch && s.reportedBranch !== d.checkoutBranch && <><dt>Thread reported</dt><dd>{renderBranch(s.reportedBranch)}</dd></>}
+                    {d.checkoutBranch && <><dt>Checkout branch</dt><dd>{renderBranch(d.checkoutBranch)}</dd></>}
+                    {verifiedBranch && verifiedBranch !== d.checkoutBranch && verifiedBranch !== s.reportedBranch && <><dt>Linked branch</dt><dd>{renderBranch(verifiedBranch)}</dd></>}
+                    {!verifiedBranch && !d.checkoutBranch && !s.reportedBranch && s.branch && <><dt>Last seen on</dt><dd>{renderBranch(s.branch)}</dd></>}
+                    <dt>Checkout</dt><dd className="mono">{tildify(s.worktreePath ?? s.cwd)}{s.meta?.cwdMissing ? ' · folder missing' : ''}</dd>
+                    <dt>Thread ID</dt><dd className="mono">{s.id}</dd>
+                    {s.kind !== 'main' && <><dt>Kind</dt><dd>{s.kind === 'side' ? 'Side chat' : s.kind}</dd></>}
+                    <dt>Started</dt><dd>{since(s.createdAt)}</dd>
+                    {!!(s.stats?.turns || s.stats?.tokens) && <><dt>Usage</dt><dd>{[s.stats?.turns ? `${s.stats.turns} turns` : '', s.stats?.tokens ? `${compact(s.stats.tokens)} tokens` : ''].filter(Boolean).join(' · ')}</dd></>}
+                    <dt>Source</dt><dd>{tool} transcript and reported activity{d.scannedAt ? ` · Project scanned ${since(d.scannedAt)}` : ''}</dd>
+                  </dl>
+                  {s.kind === 'main' && d.threadLinkIdentity && <ThreadLinkPicker identity={d.threadLinkIdentity} thread={s.id} projects={projects.filter(p => p.id !== projectId)} notify={notify} />}
+                </div>
+              </details>
+
+              <details className="thread-disclosure" open={optionsOpen} onToggle={e => setOptionsOpen(e.currentTarget.open)}>
+                <summary><span>Reply options</span></summary>
+                <div className="thread-disclosure-body muted small">
+                  {d.item?.draft?.basis?.length ? <details><summary>Sources for the draft</summary><ul>{d.item.draft.basis.map((source,i)=><li key={i}>{source}</li>)}</ul></details> : null}
+                  {sendAvailable && optionsOpen && <ModelPicker
+                    catalog={s.tool === 'claude' ? catalog?.claude : catalog?.codex}
+                    error={modelsError} retry={retryModels}
+                    model={pick.model}
+                    effort={pick.effort}
+                    onChange={(model, effort) => threadDrafts.pick(id, model, effort)}
+                    keep={{ model: `Thread model${s.model ? ` · ${s.model}` : ''}`, modelId: s.model, effort: s.effort ? `Thread effort (${s.effort})` : 'Thread effort', effortId: s.effort }}
+                    disabled={!!busy}
+                  />}
+                  {route === 'codex' && <p>Codex uses the current thread and model.</p>}
+                  {route === 'native' && <p>Reply in the original conversation.</p>}
+                  {route === 'queue' && <p>{d.deliver.send.why}</p>}
+                  {showComposer && d.deliver.queue.ok && <p>Check-in limit · 2,000 characters, 40 lines. {s.tool === 'cursor' ? 'Pickup identifies the checkout only.' : 'A receipt confirms pickup by the caller.'}</p>}
+                  <p>Drafts stay here until you close this window.</p>
+                </div>
+              </details>
+        </div>
+      </aside>}
+      </div>
       {reviewDetail && <PeerReviewDialog detail={reviewDetail} close={() => setReviewDetail(undefined)} />}
+      {jira.dialog && projectId && d && s && <JiraProgress key={projectId} {...jira.dialog}
+        detail={d} snapshot={projectSnapshot} close={jira.close}
+        unavailable={!!err || !!busy}
+        stopNotice={queued ? 'Queued messages may still be delivered.' : 'Work and pending requests stay open in ' + tool + '.'}
+        stop={async receipt => {
+          await saveTracking('stop', receipt);
+          if (mounted.current) await load();
+        }}/>}
   </>;
-  if (embedded) return <section className="thread-drawer chat-reader" aria-labelledby={titleId}>{contents}</section>;
+  if (embedded) return <section className="thread-drawer chat-reader" aria-labelledby={titleId} onKeyDown={escape}>{contents}</section>;
   return (
     <dialog
       ref={dialog}
-      className="drawer thread-drawer"
+      className={'drawer thread-drawer' + (fullChat ? ' full-chat' : '')}
       aria-labelledby={titleId}
-      onKeyDown={(e) => { if (e.key === 'Escape') e.stopPropagation(); }}
-      onCancel={(e) => { e.preventDefault(); close(); }}
+      onKeyDown={e => {
+        if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing ||
+            !(e.target instanceof Element) || e.target.closest('dialog') !== e.currentTarget) return;
+        escape(e);
+        if (e.defaultPrevented) return;
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }}
+      onCancel={e => { if (e.target === e.currentTarget) { e.preventDefault(); close(); } }}
       onClick={(e) => {
         if (e.target !== e.currentTarget) return;
         const { left, right, top, bottom } = e.currentTarget.getBoundingClientRect();

@@ -4,6 +4,7 @@
 import type { Project } from '../types';
 import { git, pool } from '../util';
 import { CI_PROVIDERS, judgeCommit, explainCiError, readCiToken, type CiRun, type CiTarget, type RunStatus } from './ci';
+import { ciTargets, healthRoutes } from './routes';
 import { baseHealth } from './index';
 
 /**
@@ -31,6 +32,8 @@ export interface BranchCi {
   /** What was compared: jobs, or tests from test reports. */
   unit: 'jobs' | 'tests';
   error?: string;
+  /** A failed run was visible, but comparison with base lacked details. */
+  comparisonIssue?: string;
 }
 
 const FINAL = new Set<RunStatus>(['success', 'failed']);
@@ -44,27 +47,29 @@ export function compareFailures(failing: string[], base: string[]): { sameAsBase
 }
 
 /** Finished commits never change, so their results are kept; running ones are asked again after a minute. */
-const cache = new Map<string, { at: number; value: Omit<BranchCi, 'branch' | 'pushed'>; failures: { jobs: string[]; tests: string[] }; settled: boolean }>();
-const baseFailures = new Map<string, { jobs: string[]; tests: string[] }>();
+const cache = new Map<string, { at: number; value: Omit<BranchCi, 'branch' | 'pushed'>; settled: boolean }>();
 
 async function failuresOf(p: (typeof CI_PROVIDERS)[number], t: CiTarget, runs: CiRun[], token?: string) {
-  const jobs = (await Promise.all(runs.map((r) => p.failedJobs(t, r, token).catch(() => [] as string[])))).flat();
-  const tests = p.failedTests ? (await Promise.all(runs.map((r) => p.failedTests!(t, r, token).catch(() => [] as string[])))).flat() : [];
-  return { jobs: [...new Set(jobs)], tests: [...new Set(tests)] };
+  const jobs = await Promise.all(runs.map((r) => p.failedJobs(t, r, token).catch(() => [] as string[])));
+  const tests = p.failedTests ? await Promise.all(runs.map((r) => p.failedTests!(t, r, token).catch(() => [] as string[]))) : [];
+  // A partial read must never establish that every failure also exists on base.
+  return {
+    jobs: [...new Set(jobs.flat())],
+    complete: jobs.every((list) => list.length > 0),
+    tests: tests.every((list) => list.length > 0) ? [...new Set(tests.flat())] : [],
+  };
 }
 
 export async function branchCi(project: Project, branches: string[]): Promise<BranchCi[]> {
   const root = project.root;
-  const targets: CiTarget[] = [];
-  for (const r of project.remotes) {
-    for (const p of CI_PROVIDERS) {
-      const t = p.target(r.name, r.url);
-      if (t && !targets.some((x) => x.host === t.host && x.project === t.project)) targets.push(t);
-    }
-  }
+  // A base-branch connector is never permission to probe other tips with a token.
+  const targets = ciTargets(project).filter(t=>healthRoutes.route(project,t).via==='direct');
+  if(!targets.length)return [];
   const health = await baseHealth(project).catch(() => undefined);
   const heads = new Map(project.branches.map((b) => [b.name, b.head]));
   const out: BranchCi[] = [];
+  // Only share base details within this check so permission changes can be retried.
+  const baseFailures = new Map<string, ReturnType<typeof failuresOf>>();
   /** A target that turned the first branch away (no token, no access) turns the rest away too: ask once. */
   const refused = new Map<string, string>();
   await pool(branches.slice(0, 30), 4, async (branch) => {
@@ -78,17 +83,19 @@ export async function branchCi(project: Project, branches: string[]): Promise<Br
     }
     for (const t of targets) {
       const p = CI_PROVIDERS.find((x) => x.id === t.provider)!;
-      const key = `${t.host}/${t.project}@${sha}`;
+      const ci = health?.ci.find((c) => c.target.host === t.host && c.target.project === t.project);
+      const targetKey = t.host + '/' + t.project;
+      const key = JSON.stringify([project.id, healthRoutes.version(project), targetKey, branch, sha, project.baseBranch, health?.head?.sha, ci?.verdict, ci?.current.map(r => r.id)]);
       const hit = cache.get(key);
       // A settled result (every run on the tip finished) holds for half an hour, since a re-run can
       // change it; anything else (running, or an older commit's run standing in) for a minute.
-      if (hit && Date.now() - hit.at < (hit.settled ? 30 * 60_000 : 60_000)) {
+      if (!ci?.error && hit && Date.now() - hit.at < (hit.settled ? 30 * 60_000 : 60_000)) {
         out.push({ branch, pushed, ...hit.value });
         continue;
       }
       const { token } = await readCiToken(t);
       const row: BranchCi = { branch, sha, pushed, label: p.label, verdict: 'none', failing: [], sameAsBase: [], newHere: [], unit: 'jobs' };
-      const no = refused.get(key.split('@')[0]);
+      const no = refused.get(targetKey);
       if (no) {
         out.push({ ...row, verdict: 'unknown', error: no });
         continue;
@@ -107,31 +114,32 @@ export async function branchCi(project: Project, branches: string[]): Promise<Br
         row.verdict = verdict;
         row.url = decisive[0]?.url ?? runs[0]?.url;
         row.at = runs[0]?.at;
-        let failures = { jobs: [] as string[], tests: [] as string[] };
         if (verdict === 'failing') {
-          failures = await failuresOf(p, t, decisive, token);
-          // Base's failures to compare with: the same jobs or tests on base's latest finished run.
-          const ci = health?.ci.find((c) => c.target.host === t.host && c.target.project === t.project);
+          const failures = await failuresOf(p, t, decisive, token);
           const baseRed = ci?.current.filter((r) => r.status === 'failed') ?? [];
-          const bKey = `${t.host}/${t.project}:${baseRed.map((r) => r.id).join(',')}`;
-          let base = baseFailures.get(bKey);
-          if (!base) {
-            base = baseRed.length ? await failuresOf(p, t, baseRed, token) : { jobs: [], tests: [] };
-            baseFailures.set(bKey, base);
+          let baseRead = baseFailures.get(targetKey);
+          if (!baseRead) {
+            baseRead = failuresOf(p, t, baseRed, token);
+            baseFailures.set(targetKey, baseRead);
           }
-          const useTests = failures.tests.length > 0;
+          const base = await baseRead;
+          const useTests = failures.tests.length > 0 && (!baseRed.length || base.tests.length > 0);
           row.unit = useTests ? 'tests' : 'jobs';
           row.failing = useTests ? failures.tests : failures.jobs;
-          Object.assign(row, compareFailures(row.failing, useTests ? base.tests : base.jobs));
+          if (!failures.complete || !base.complete || ci?.error || !ci?.connected) {
+            row.comparisonIssue = 'Couldn’t compare failures. Check run and job read access for both branches.';
+          } else {
+            Object.assign(row, compareFailures(row.failing, useTests ? base.tests : base.jobs));
+          }
         }
         const { branch: _b, pushed: _p, ...value } = row;
         if (cache.size > 2000) cache.clear();
         const settled = !row.stale && runs.length > 0 && runs.every((r) => FINAL.has(r.status));
-        cache.set(key, { at: Date.now(), value, failures, settled });
+        if (!row.comparisonIssue) cache.set(key, { at: Date.now(), value, settled });
       } catch (e) {
         row.verdict = 'unknown';
-        row.error = explainCiError(e, !!token);
-        if ([401, 403, 404].includes((e as { status?: number }).status ?? 0)) refused.set(key.split('@')[0], row.error);
+        row.error = explainCiError(e, !!token, t.provider);
+        if ([401, 403, 404].includes((e as { status?: number }).status ?? 0)) refused.set(targetKey, row.error);
       }
       out.push(row);
     }

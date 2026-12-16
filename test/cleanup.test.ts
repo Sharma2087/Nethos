@@ -67,6 +67,13 @@ test('cleanup: offers only clean, landed checkouts; flags old uncommitted work; 
     // Checkouts that changed today are never offered.
     const today = await cleanup(project, [], Date.now());
     assert.equal(today.remove.length + today.forgotten.length, 0);
+    const waiting = {...thread,worktreePath:landed,cwd:landed,updatedAt:later-4*DAY,status:{status:'needs-you',since:later-4*DAY}} as Session;
+    assert.equal((await cleanup(project,[waiting,thread],later)).remove.length,0);
+    writeFileSync(path.join(landed,'new.txt'),'local edits');
+    assert.equal((await cleanup(project,[thread],later)).remove.length,0);
+    g(landed,'add','new.txt');
+    g(landed,'commit','-qm','moved');
+    assert.equal((await cleanup(project,[thread],later)).remove.length,0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

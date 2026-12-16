@@ -187,3 +187,49 @@ test('unsupported Slack descriptors never block eligible tools, even on refresh'
   }
   assert.ok(f.log().filter(x=>x.method==='mcpServer/tool/call').every(x=>x.params.tool===read.name));
 });
+
+test('Health uses the read-only Actions list method through the ephemeral Codex connection',async t=>{
+  const {withCodexChecks}=await import('../src/core/widget-sources/providers');
+  const {codexOptions}=await import('../src/core/health/routes');
+  const f=fixture(t);
+  const target={provider:'github',host:'github.com',project:'team/app',remote:'origin'};
+  const str={type:'string'};
+  const schema={type:'object',properties:{owner:str,repo:str,method:str,workflow_runs_filter:{type:'object',properties:{branch:str}}}};
+  const name='actions_list';
+  const entry={name,inputSchema:schema,annotations:{readOnlyHint:true}};
+  const setup=(annotations:object)=>f.set({servers:[{name:'github',runtimeStatus:'connected',httpOrigin:'https://api.githubcopilot.com',tools:{
+    actions_list:{...entry,annotations},actions_run_trigger:{...entry,name:'actions_run_trigger'}}}],result:{structuredContent:{workflow_runs:[]}}});
+  setup(entry.annotations);
+  await withCodexChecks(f.dir,async(tools,read)=>{
+    assert.equal(tools.length,1);
+    const [choice]=codexOptions(target,'release',tools);
+    await assert.rejects(read(choice.tool,{...choice.args,method:'retry_run'}));
+    assert.deepEqual(await read(choice.tool,choice.args),{workflow_runs:[]});
+  },f.bin);
+  setup({readOnlyHint:true,destructiveHint:true});
+  await withCodexChecks(f.dir,async tools=>assert.equal(tools.length,0),f.bin);
+  const calls=f.log().filter(x=>x.method==='mcpServer/tool/call');
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].params.arguments.method,'list_workflow_runs');
+});
+
+test('Health discovers the GitHub app push read and keeps only the HTTP status from a rejected query', async t=>{
+  const {withCodexChecks,CheckReadError}=await import('../src/core/widget-sources/providers');
+  const {codexOptions}=await import('../src/core/health/routes');
+  const f=fixture(t);
+  const target={provider:'github',host:'github.com',project:'team/app',remote:'origin'};
+  const str={type:'string'};
+  const schema={type:'object',properties:{repo_full_name:str,commit_sha:str,event:str},required:['repo_full_name','commit_sha']};
+  const name='github.fetch_commit_workflow_runs';
+  const entry={name,inputSchema:schema,annotations:{readOnlyHint:true,destructiveHint:false}};
+  const write='github.rerun_failed_workflow_run_jobs';
+  f.set({servers:[{name:'codex_apps',runtimeStatus:'connected',tools:{[name]:entry,[write]:{...entry,name:write}}}],
+    result:{isError:true,structuredContent:{error:'private details',error_data:{status:'404'}}}});
+  await withCodexChecks(f.dir,async(tools,read)=>{
+    assert.deepEqual(tools.map(x=>x.tool),[name]);
+    const [choice]=codexOptions(target,'release',tools,'a'.repeat(40));
+    await assert.rejects(read(choice.tool,choice.args), (e:unknown)=>e instanceof CheckReadError && e.status===404 && !e.message.includes('private'));
+  },f.bin);
+  assert.deepEqual(f.log().filter(x=>x.method==='mcpServer/tool/call').map(x=>x.params.arguments),
+    [{repo_full_name:'team/app',commit_sha:'a'.repeat(40),event:'push'}]);
+});

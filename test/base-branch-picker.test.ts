@@ -24,12 +24,12 @@ function render(override?: string, settings = false, effective = 'main') {
   }));
 }
 
-test('both base menus offer inactive and unconventional local branches through search', () => {
+test('small local branch lists show all choices without requiring a search', () => {
   for (const settings of [false, true]) {
     const html = render(undefined, settings);
     assert.match(html, /Automatic · main/);
-    assert.match(html, /Find another branch/);
-    assert.doesNotMatch(html, /value="team\/integration-v2"/);
+    assert.doesNotMatch(html, /Find another branch/);
+    assert.match(html, /value="team\/integration-v2"/);
     assert.deepEqual(baseMenu(project.baseBranchChoices,'main','main',[],'integration').results,['team/integration-v2']);
     assert.match(html, settings ? /aria-describedby="project-base-branch-help"/ : /aria-label="Base branch"/);
     assert.doesNotMatch(html, /Other branch…/);

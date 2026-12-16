@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import { SAMPLE_PROJECTS, SAMPLE_THREADS, sampleReceipt, sampleRelease } from '../ui/src/sampleWorkspace';
 import { populationOf } from '../src/core/work/population';
 import { groupWork } from '../src/core/work/groups';
-import { SAMPLE_DAYS, SAMPLE_NOW } from '../ui/src/sampleWorkspace';
+import { issueFilters, matchesIssue, sprintRows } from '../ui/src/views/jira-issues';
+import { SAMPLE_DAYS, SAMPLE_NOW, sampleAnswer, sampleSprint } from '../ui/src/sampleWorkspace';
 
 test('sample workspace source views keep equivalent canonical scope and honest forecast limits', () => {
   const views = (['jira', 'linear', 'docs'] as const).map(sampleRelease);
@@ -62,4 +63,19 @@ test('Harbor’s workflow joins the same sample recipients and keeps a meeting d
   assert.equal(finished?.evidenceHead, undefined);
   assert.deepEqual(after.rows.filter(row => row.tool !== 'claude'), before.rows.filter(row => row.tool !== 'claude'));
   assert.equal(after.history.at(-1)?.threadId, finished?.id);
+});
+
+test('the Harbor tutorial follows a dependency outside To do without shrinking sprint totals', () => {
+  const sprint = sampleSprint();
+  const rows = sprintRows(sprint.items);
+  const filtered = rows.filter(row => row.stage === 'new' && matchesIssue(row, {...issueFilters, relation:'blocked'}));
+  assert.deepEqual(filtered.map(row => row.ticket.id), ['HARBOR-7']);
+  assert.deepEqual(filtered[0].waits.map(t => [t.id,t.rawStatus,t.sp]), [['HARBOR-8','In progress',2]]);
+  assert.equal(rows[0].ticket.id, 'HARBOR-8');
+  assert.deepEqual(rows[0].blocks.map(t => t.id), ['HARBOR-7']);
+  assert.deepEqual([sprint.counts.done, sprint.counts.total, sprint.estimates.done, sprint.estimates.total], [1,3,3,8]);
+  assert.match(sampleAnswer(), /7 of 12 items done/);
+  assert.match(sampleAnswer('queued'), /waiting for the next Codex check-in/);
+  assert.match(sampleAnswer('returned'), /received your reply/);
+  assert.doesNotMatch(sampleAnswer('returned'), /Open the Codex thread/);
 });

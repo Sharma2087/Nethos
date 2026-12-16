@@ -53,7 +53,7 @@ test('shared email is configured once, routed per project, persists across resta
   const runtime = { metadata, read: async (_project: unknown, source: FollowSource): Promise<FollowItem[]> => {
     reads++;
     if (failing) throw new Error('Fixture connection needs sign-in');
-    return (recovered ? ['AE-12 follow-up'] : ['AE-12 rollout review', 'ZEPH-9 launch review', 'Acme renewal', 'Personal access notice']).map((title, i) => ({ id: `${source.id}:message-${i}`, sourceId: source.id, where: 'Gmail', title, snippet: 'A cached fixture snippet.', at: Date.now() - i, kind: 'ask' }));
+    return (recovered ? ['AE-12 follow-up'] : ['AE-12 rollout review', 'ZEPH-9 launch review', 'Acme renewal', 'Personal access notice']).map((title, i) => ({ id: `${source.id}:message-${i}`, sourceId: source.id, where: 'Gmail', title, snippet: 'A cached fixture snippet.', at: Date.now() - (i === 2 ? 60 * 86400000 : i), kind: 'ask' }));
   } };
   let follower = new Follower(engine as never, runtime);
   const shared = await follower.saveSource(EVERYWHERE, { kind: 'claude', purpose: 'email', label: 'Shared email fixture', watch: 'Read unanswered fixture email', tools: ['mcp__claude_ai_Gmail__search_threads'], everyMin: 30 });
@@ -84,6 +84,7 @@ test('shared email is configured once, routed per project, persists across resta
   assert.ok(!a.related.some(i=>i.id===renewal.id));
   assert.ok((await follower.view('b')).related.some(i=>i.id===renewal.id));
   assert.ok((await follower.view(EVERYWHERE)).items.some(i=>i.id===renewal.id));
+  assert.ok(!(await follower.view('a')).related.some(i => i.id === renewal.id), 'older shared work stays dismissed after the next read');
   await follower.markDone('a',[renewal.id],false);
   await follower.saveKeywords('b',[]);
   failing = true;

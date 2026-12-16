@@ -4,6 +4,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DesignQuestion } from './types';
+import { designInput, type DesignInput } from './design-input';
 import type { WidgetResult, WidgetSpec } from './types';
 
 export interface DesignerChoice { provider:string; model?:string }
@@ -11,12 +12,16 @@ export interface DraftAnswer { result:WidgetResult; how:'model'|'words'; provide
 export interface DesignJob {
   id:string; revision:number; ask:string; place?:string; at:number;
   state:'designing'|'checking'|'ready'|'attention';
+  /** Lets a restart explain what to reattach without saving any input. */
+  usedReferences?: true;
   sourceReceipt?:string; previous?:WidgetSpec; expected?:WidgetSpec; choice?:DesignerChoice;
   answer?:DraftAnswer; prior?:WidgetResult; error?:string; choices?:string[];
   background:boolean; seen:boolean;
 }
-type Request = Pick<DesignJob,'id'|'ask'|'place'|'previous'|'expected'|'choice'|'sourceReceipt'> & {replaces?:string};
-type Runner = (job:DesignJob, signal:AbortSignal, checking:()=>void)=>Promise<DraftAnswer>;
+export type DesignRequest = Pick<DesignJob,'id'|'ask'|'place'|'previous'|'expected'|'choice'|'sourceReceipt'> & {
+  replaces?:string; references?:string[]; designNotes?:string;
+};
+type Runner = (job:DesignJob, signal:AbortSignal, checking:()=>void, input?:DesignInput)=>Promise<DraftAnswer>;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const running = (j:DesignJob) => j.state === 'designing' || j.state === 'checking';
 
@@ -32,7 +37,11 @@ export class DesignDrafts {
       const saved = JSON.parse(readFileSync(file,'utf8'));
       if (saved.version !== 1 || !Array.isArray(saved.jobs)) throw Error('Unknown draft file format.');
       for (const j of saved.jobs as DesignJob[]) {
-        if (running(j)) {j.state='attention';j.error='Nethos closed before the preview finished. Retry to continue.';}
+        if (running(j)) {
+          j.state='attention';
+          j.error='Nethos closed before the preview finished. ' + (j.usedReferences
+            ? 'Reattach your design references before retrying.' : 'Retry to continue.');
+        }
         j.background = true;
         this.jobs.set(j.id,j);
       }
@@ -60,14 +69,17 @@ export class DesignDrafts {
     if (!j) throw Error('This preview was already saved, cancelled, or replaced.');
     return j;
   }
-  start(r:Request) {
+  start({references, designNotes, ...r}:DesignRequest) {
     if (this.storageError) throw Error(this.storageError);
     if (!uuid.test(r.id) || typeof r.ask !== 'string' || !r.ask.trim() || r.ask.length > 400 || typeof r.place !== 'undefined' && typeof r.place !== 'string')
       throw Error('Describe the chart in up to 400 characters.');
     if (r.place && r.place.length > 1000 || [r.previous,r.expected].some(s => s !== undefined &&
       (!s || typeof s !== 'object' || typeof s.id !== 'string' || !Array.isArray(s.projects) || s.place !== r.place))) throw Error('Open the widget in its original scope.');
+    if ([r.previous, r.expected].some(s => s?.kind === 'snapshot' || s?.localTable !== undefined))
+      throw Error('File snapshots stay local. Edit the view or import new data.');
     if (r.choice && (!['claude-cli','codex-cli'].includes(r.choice.provider) || r.choice.model !== undefined && typeof r.choice.model !== 'string')) throw Error('Choose a supported designer.');
     if (Buffer.byteLength(JSON.stringify(r)) > 48000) throw Error('The draft request is too large.');
+    const input = designInput(references, designNotes);
     const existing = this.jobs.get(r.id);
     if (existing) {
       if (existing.ask !== r.ask.trim() || existing.place !== r.place) throw Error('This request identity already belongs to another preview.');
@@ -79,21 +91,21 @@ export class DesignDrafts {
     if (!prior && this.jobs.size >= 100) throw Error('Review or discard an earlier widget preview before creating another.');
     const j:DesignJob = {id:r.id,revision:(prior?.revision ?? 0)+1,at:Date.now(),ask:r.ask.trim(),place:r.place,
       choice:r.choice,sourceReceipt:r.sourceReceipt,previous:r.previous,expected:prior ? prior.expected : r.expected,prior:prior?.answer?.result ?? prior?.prior,
-      state:'designing',background:false,seen:false};
+      ...(input ? {usedReferences:true} : {}),state:'designing',background:false,seen:false};
     if (prior) this.drop(prior.id);
     this.jobs.set(j.id,j);
     this.watching.set(j.id,Date.now());
     this.commit();
     const controller = new AbortController();
     this.controllers.set(j.id,controller);
-    void this.execute(j,controller).catch(() => { /* The next poll reports the storage error. */ });
+    void this.execute(j,controller,input).catch(() => { /* The next poll reports the storage error. */ });
     return j;
   }
-  private async execute(j:DesignJob, controller:AbortController) {
+  private async execute(j:DesignJob, controller:AbortController, input?:DesignInput) {
     try {
       const answer = await this.run(j,controller.signal,() => {
         if (this.jobs.get(j.id) === j) {j.state='checking';this.commit();}
-      });
+      },input);
       if (controller.signal.aborted || this.jobs.get(j.id) !== j) return;
       if (answer.result.error || !answer.result.data) throw Error(answer.result.error || 'No preview was returned.');
       j.answer = answer;

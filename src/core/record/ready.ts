@@ -52,12 +52,14 @@ export function ciCheck(rows: BranchCi[] | undefined, skipped?: string): ReadyCh
   const fresh = rows.filter((r) => !r.stale);
   const fails = fresh.filter((r) => r.verdict === 'failing' && r.newHere.length);
   if (fails.length) return check('ci', 'fail', `CI: ${n(fails.reduce((s, r) => s + r.newHere.length, 0), `new failing ${fails[0].unit === 'tests' ? 'test' : 'job'}`)}`);
+  if (fresh.some((r) => r.verdict === 'failing' && (r.comparisonIssue || !r.failing.length || r.sameAsBase.length !== r.failing.length)))
+    return check('ci', 'unknown', 'CI failed (comparison unavailable, check job read access)');
   if (fresh.some((r) => r.verdict === 'running')) return check('ci', 'unknown', 'CI unknown (still running)');
   const good = fresh.filter((r) => r.verdict === 'passing' || (r.verdict === 'failing' && !r.newHere.length));
   if (good.length) return check('ci', 'pass', good.some((r) => r.verdict === 'failing') ? 'CI fails only where base fails too' : 'CI passes');
   if (rows.some((r) => !r.pushed)) return check('ci', 'unknown', 'CI unknown (not pushed)');
   const err = rows.find((r) => r.error)?.error;
-  if (err) return check('ci', 'unknown', `CI unknown (${/token/i.test(err) ? 'no CI token' : err.replace(/\.$/, '').toLowerCase()})`);
+  if (err) return check('ci', 'unknown', `CI unknown (${/^needs a token\b/i.test(err) ? 'no CI token' : err.replace(/\.$/, '').toLowerCase()})`);
   return check('ci', 'unknown', rows.some((r) => r.stale) ? 'CI unknown (no run for the tip commit)' : 'CI unknown (no run found)');
 }
 

@@ -98,6 +98,8 @@ test('a mapped checkout keeps its local base across scans and restarts, independ
   assert.equal(selected.branches.find((b) => b.name === 'feature/invoice')?.ahead, 0);
   assert.equal(selected.branches.find((b) => b.name === 'pending-review')?.evidence, undefined);
   assert.deepEqual((await engine.cleanup(shippingId)).remove.map((item) => item.path), [linked]);
+  assert.equal((await engine.cleanup(shippingId,true,'pending-review')).checked,0);
+  assert.deepEqual((await engine.cleanup(shippingId,true,'feature/invoice')).remove.map(item=>item.path),[linked]);
   assert.deepEqual((await engine.branchDetail(shippingId, 'feature/invoice')).commits, []);
   assert.equal(manual.projects.find((p) => p.id === billingId)?.baseBranch, 'main');
   const reopened = new Engine();

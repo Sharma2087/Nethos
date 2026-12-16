@@ -9,7 +9,7 @@ import { api, type BranchCi, type FeatureView, type Lane, type MergeItem, type P
 import { externalDependency, groupWork } from '../../../src/core/work/groups';
 import { populationPace, forecastPopulation } from '../../../src/core/work/population';
 import { forecastDays, type HealthState } from '../../../src/core/work/forecast';
-import { Spinner, BranchName, Progress, StateBadge, ToolTag, toolColor, toolLabel } from '../bits';
+import { Spinner, BranchName, Progress, ToolTag, toolColor, toolLabel } from '../bits';
 import { ago, dateIn, days, since } from '../format';
 import { DepGraph, featureNode } from './DepGraph';
 import { BurnUp } from './BurnUp';
@@ -18,6 +18,7 @@ import type { Track } from './Work';
 import { scopeSummary } from './TrackerFocus';
 import { GetStarted, TrackersView } from './Trackers';
 import { TrackerTickets } from './TrackerTickets';
+import { JiraSprintView, sprintSource } from './JiraSprint';
 
 export const LANE_LABEL: Record<Lane, string> = { now: 'Now', next: 'Next', later: 'Later', parked: 'Parked', done: 'Done' };
 const LANE_HINT: Record<Lane, string> = {
@@ -111,7 +112,7 @@ export function forecastBasis(f: Pace): string {
 /** Why a feature with work left has no date. */
 export const NO_ESTIMATE = 'No reliable completion range yet. Check scope, completion history and source warnings.';
 
-function VelocityStrip({ work, repo, projectName }: { work: WorkView; repo: boolean; projectName: string }) {
+function VelocityStrip({ work, projectName }: { work: WorkView; projectName: string }) {
   const v = work.velocity;
   const planned = work.features.some((f) => f.hasStatus);
   const slowest = slowestFeature(work);
@@ -131,13 +132,6 @@ function VelocityStrip({ work, repo, projectName }: { work: WorkView; repo: bool
             {partial ? 'Source refresh incomplete' : <>{v.estimates?.complete ? `${v.sp30} estimate units · ` : ''}{(v.done30 / 30).toFixed(1)}/day</>}
           </div>
         </div>
-        {repo && (
-          <div className="kpi">
-            <div className="label">Landed on base · 7 days</div>
-            <div className="value">{v.landed7}</div>
-            <div className="foot">{v.landed30} merges in 30 days</div>
-          </div>
-        )}
         <div className="kpi">
           <div className="label">Left in Now + Next</div>
           <div className="value">{partial ? '—' : v.remaining.tickets}</div>
@@ -167,7 +161,7 @@ function VelocityStrip({ work, repo, projectName }: { work: WorkView; repo: bool
             <span>Tickets done per day <span className="muted">· last 30 days · by tracker completion date or, for repository ledgers, the linked commit date</span></span>
             <CopyImage title="Tickets done per day" context={projectName + ' · Last 30 days'} />
           </div>
-          <Throughput days={v.days} values={v.tickets} extra={(i) => `${v.estimates?.complete ? `${v.sp[i]} estimate units · ` : ''}${v.landings[i]} landed`} />
+          <Throughput days={v.days} values={v.tickets} extra={v.estimates?.complete ? i => v.sp[i] + " estimate units" : undefined} />
         </div>
       )}
     </>
@@ -197,12 +191,12 @@ function FeatureRow({
     <div className="frow" onClick={open}>
       <div className="frow-main">
         <div className="frow-title">
-          <span className="tag base">{f.key}</span>
-          <span className="t" title={f.title}>
+          {!f.custom && f.key !== f.title && <span className="tag base">{f.key}</span>}
+          <button type="button" className="t link-quiet" title={f.title} onClick={e => { e.stopPropagation(); open(); }}>
             {f.title}
-          </span>
+          </button>
           {source && <span className="tag">{source}</span>}
-          {f.wave && (f.lane === 'now' || f.lane === 'next') ? (
+          {byId.size > 1 && f.wave && (f.lane === 'now' || f.lane === 'next') ? (
             <span className="tag info" title="Features in the same wave can run in parallel">
               wave {f.wave}
             </span>
@@ -218,7 +212,7 @@ function FeatureRow({
               not started
             </span>
           )}
-          {!f.hasStatus && <span className="tag" title="This ledger records no ticket status">no status in ledger</span>}
+          {!f.hasStatus && <span className="tag">Ticket statuses incomplete</span>}
           {f.hasStatus && f.counts.total === 0 && !f.custom && <span className="muted">no tickets yet</span>}
           {waits.length > 0 && (
             <span className="muted" title={f.dependsOn.map((d) => `${byId.get(d.id)?.key} (${d.why})`).join(', ')}>
@@ -235,10 +229,10 @@ function FeatureRow({
           {f.branches.length ? `${f.branches.length} branch${f.branches.length > 1 ? 'es' : ''}` : <span className="muted">no branch</span>}
         </span>
         <HealthPill f={f} />
-        <span className="frow-fc" title={f.forecast ? `Expected ${dateIn(f.forecast.p50)} – ${dateIn(f.forecast.p85)}. ${forecastBasis(f.forecast)}` : f.forecastWhy || NO_ESTIMATE}>
-          {f.counts.remaining ? forecastText(f.forecast) : <span className="muted">nothing left</span>}
+        {f.hasStatus && f.counts.total > f.counts.dropped && <span className="frow-fc" title={f.forecast ? `Expected ${dateIn(f.forecast.p50)} – ${dateIn(f.forecast.p85)}. ${forecastBasis(f.forecast)}` : f.forecastWhy || NO_ESTIMATE}>
+          {f.counts.remaining ? forecastText(f.forecast) : <span className="muted">{f.scopeComplete === false ? "Partial ticket list" : "Tickets complete"}</span>}
           {f.counts.remaining > 0 && <Trend p={f.forecast} />}
-        </span>
+        </span>}
         <span className="frow-ctl" onClick={(e) => e.stopPropagation()}>
           {move && (
             <>
@@ -294,7 +288,7 @@ function Areas({ work, byId, openFeature, setLane }: { work: WorkView; byId: Map
               {g.inFlight > 0 && <span className="tag info">{g.inFlight} in Now</span>}
               <span className="spacer" />
               {g.total > 0 && <Progress done={g.done} total={g.total} />}
-              <span className="muted area-left">{g.left ? `${g.left} left${g.estimates.remaining !== undefined ? ` · ${g.estimates.remaining} estimate units` : ''}` : 'nothing left'}</span>
+              {g.left > 0 && <span className="muted area-left">{ `${g.left} left${g.estimates.remaining !== undefined ? ` · ${g.estimates.remaining} estimate units` : ''}`}</span>}
               <span className="frow-fc" title={g.forecastWhy || 'Joint replay of each capacity group’s own history. Fixed scope and unchanged pace; dependencies can delay work.'}>
                 {g.left ? forecastText(fc) : ''}
               </span>
@@ -310,14 +304,14 @@ function Areas({ work, byId, openFeature, setLane }: { work: WorkView; byId: Map
 
 type RoadmapMode = 'lanes' | 'areas' | 'graph';
 const ROADMAP_HINT: Record<RoadmapMode, string> = {
-  lanes: 'Order and lanes are yours. Dependencies come from the tracker, tickets, stacked branches, and you.',
+  lanes: 'Choose a feature to see its branches and dependencies.',
   areas: 'Progress by the source grouping you chose. Multi-group features appear in each group; project totals still count each ticket once.',
   graph: 'Now and Next. Select a feature to explore its prerequisites and the work that depends on it.',
 };
 
 function Roadmap({ work, savePlan, openFeature, openBranch, projectName }: { work: WorkView; projectName: string; savePlan: (p: PlanFile) => void; openFeature: (id: string) => void; openBranch: (b: string) => void }) {
   const [mode, setMode] = useState<RoadmapMode>('lanes');
-  useViewSection(mode);
+  useViewSection(sprintSource(work.trackers) ? 'sprint' : mode);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ now: true, next: true });
   const source = sourceLabel(work);
   const [newTitle, setNewTitle] = useState('');
@@ -376,46 +370,39 @@ function Roadmap({ work, savePlan, openFeature, openBranch, projectName }: { wor
       ) : (
         (Object.keys(LANE_LABEL) as Lane[]).map((lane) => {
           const fs = work.features.filter((f) => f.lane === lane);
-          if (!fs.length && lane !== 'now' && lane !== 'next') return null;
+          if (!fs.length) return null;
           const open = expanded[lane] ?? false;
           return (
             <section key={lane} className="lane-group">
               <button className="lane-group-head" onClick={() => setExpanded({ ...expanded, [lane]: !open })}>
                 <span className="chev">{open ? '▾' : '▸'}</span>
                 {LANE_LABEL[lane]}
-                <span className="pill">{fs.length}</span>
-                <span className="muted">{LANE_HINT[lane]}</span>
+                {fs.length > 1 && <span className="pill">{fs.length}</span>}
+                <span className="muted">{lane === 'now' && sprintSource(work.trackers) ? 'current work' : LANE_HINT[lane]}</span>
               </button>
-              {open &&
-                (fs.length ? (
-                  fs.map((f) => (
-                    <FeatureRow key={f.id} f={f} byId={byId} move={lane === 'done' ? undefined : (d) => move(f, d)} setLane={(l) => setLane(f, l)} open={() => openFeature(f.id)} source={source(f)} />
-                  ))
-                ) : (
-                  <div className="empty small">Nothing here. Use a feature’s lane menu to move it.</div>
-                ))}
+              {open && fs.map((f) => (
+                <FeatureRow key={f.id} f={f} byId={byId} move={lane === 'done' || fs.length < 2 ? undefined : (d) => move(f, d)} setLane={(l) => setLane(f, l)} open={() => openFeature(f.id)} source={source(f)} />
+              ))}
             </section>
           );
         })
       )}</>}
 
-      <div className="section-title" style={{ marginTop: 22 }}>
-        {work.features.length?'Branches with no feature':'Group branches by feature'}
-        <span className="hint">{assignable.length?'Choose a feature for each branch.':'Add a feature to start organizing local work.'}</span>
-      </div>
-      <div className="card">
+      {!!work.features.length && <h3 className="feature-organize">Assign branches to features</h3>}
+      <div className="feature-unplanned">
         <div className="unplanned">
-          <input aria-label="New feature name" className="field" placeholder="Feature name" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addFeature()} />
+          <input aria-label="New feature name" className="field" placeholder="Name a feature…" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addFeature()} />
           <button className="btn small" onClick={addFeature} disabled={!newTitle.trim()}>
             Add feature
           </button>
         </div>
         {!!work.features.length && !work.unplanned.length && <div className="muted">Every open branch belongs to a feature.</div>}
+        {!!work.unplanned.length && !assignable.length && <p className="muted">Create a feature to group these branches and track progress.</p>}
         {work.unplanned.slice(0, 40).map((b) => (
           <div key={b} className="unplanned">
-            <span className="branch-name link" onClick={() => openBranch(b)} title={b}>
+            <button className="branch-name link candidate-name" onClick={() => openBranch(b)} title={b}>
               {b}
-            </span>
+            </button>
             {assignable.length>0&&<select aria-label={'Assign '+b+' to feature'} className="field small" value="" onChange={(e) => assign(b, e.target.value)}>
               <option value="">Add to feature…</option>
               {assignable.map((f) => (
@@ -447,6 +434,7 @@ function CiChips({ rows }: { rows?: BranchCi[] }) {
         if (c.verdict === 'passing') return <span key={c.label} className="tag ok" title={`Pipeline passed${older}`}>✓ {name}{older}</span>;
         if (c.verdict === 'running') return <span key={c.label} className="tag info">{name} running{older}</span>;
         if (c.verdict === 'failing') {
+          if (c.comparisonIssue) return <span key={c.label} className="tag risk" title={c.comparisonIssue}>{name} failed · Check access{older}</span>;
           if (!c.newHere.length && c.sameAsBase.length)
             return <span key={c.label} className="tag" title={`Fails the same ${c.unit} as base:\n${few(c.sameAsBase)}`}>✕ {name}: same as base{older}</span>;
           return (
@@ -464,61 +452,30 @@ function CiChips({ rows }: { rows?: BranchCi[] }) {
   );
 }
 
-/** Conflict tags from really merging in memory. */
-function ConflictTags({ m, base }: { m: MergeItem; base: string }) {
-  const c = m.check;
-  if (!c) return null;
-  if (c.base.length) return <span className="tag warn" title={few(c.base)}>conflicts with {base}</span>;
-  if (c.inOrder?.length) return <span className="tag warn" title={few(c.inOrder)}>conflicts in this order</span>;
-  if (c.pairs.length) return <span className="tag warn" title={c.pairs.map((p) => `${p.branch}: ${p.files.length} files`).join('\n')}>conflicts with {c.pairs.length} other{c.pairs.length === 1 ? '' : 's'}</span>;
-  return <span className="tag ok">merges cleanly</span>;
-}
-
 function MergeRow({ m, i, byId, openBranch, track, ci, base }: { m: MergeItem; i?: number; byId: Map<string, FeatureView>; openBranch: (b: string) => void; track?: Track; ci?: BranchCi[]; base: string }) {
-  const f = m.feature ? byId.get(m.feature) : undefined;
-  return (
-    <div className="mrow" onClick={() => openBranch(m.branch)}>
-      {i !== undefined && <span className="mrow-n num">{i + 1}</span>}
-      <div style={{ minWidth: 0, flex: 1 }}>
-        <div className="frow-title">
-          <BranchName name={m.branch} />
-          {f && <span className="tag base">{f.key}</span>}
-          {i === undefined ? <StateBadge state={m.state} /> : m.evidence && <StateBadge state="ready" evidence={m.evidence} />}
-        </div>
-        <div className="frow-sub">
-          <span className="ab">
-            <span className="a">+{m.ahead}</span> <span className="b">−{m.behind}</span>
-          </span>
-          <span className="muted">{m.files} files</span>
-          <ConflictTags m={m} base={base} />
-          <CiChips rows={ci} />
-          {m.tickets.length > 0 && <span className="tag info">marks {m.tickets.slice(0, 4).join(', ')} done</span>}
-          {m.tools.map((t) => (
-            <ToolTag key={t} tool={t} />
-          ))}
-          <span className="muted">{since(m.lastActivityAt)}</span>
-        </div>
-        {m.reasons.length > 0 && (
-          <ul className="reasons">
-            {m.reasons.map((r) => (
-              <li key={r}>{r}</li>
-            ))}
-          </ul>
-        )}
-      </div>
-      {track && (
-        <button
-          className="btn ghost small"
-          onClick={(e) => {
-            e.stopPropagation();
-            track({ branches: [m.branch], closed: true });
-          }}
-        >
-          Close
-        </button>
-      )}
+  const feature = m.feature && byId.get(m.feature);
+  const c = m.check;
+  const issue = c?.base.length ? 'Conflicts with ' + base : c?.inOrder?.length ? 'Conflict in this order'
+    : c?.pairs.length ? 'Conflicts with ' + c.pairs[0].branch : undefined;
+  const reason = m.reasons[0] ?? (m.after.length ? 'Depends on ' + m.after.join(', ') :
+    i !== undefined ? 'No known prerequisites' : track ? 'Check whether this work is still needed' :
+    m.state === 'working' ? 'Wait for the active thread to finish' : 'Check recent edits before including this branch');
+  return <div className="candidate-row">
+    {i !== undefined && <span className="num">{i+1}</span>}
+    <div>
+      <button className="candidate-name" onClick={()=>openBranch(m.branch)}><BranchName name={m.branch}/></button>
+      {feature && <span> · {feature.key}</span>}
+      <small>{reason}</small>
+      {m.reasons.length>1 && <details><summary>More reasons ({m.reasons.length-1})</summary>
+        {m.reasons.slice(1).map((r,j)=><p key={j}>{r}</p>)}</details>}
     </div>
-  );
+    <div>
+      <span className={issue?'branch-issues':'muted'}>{issue || (c ? 'Clean against ' + base : 'Target check unavailable')}</span>
+      <small>{m.ahead ?? '—'} ahead · {m.behind ?? '—'} behind · {since(m.lastActivityAt)}</small>
+      <CiChips rows={ci}/>
+    </div>
+    {track && <button className="btn ghost small" title="Stop tracking until new activity. Git stays unchanged." onClick={()=>track({branches:[m.branch],closed:true})}>Hide</button>}
+  </div>;
 }
 
 function IntegrationBuild({ plan }: { plan: NonNullable<WorkView['merge']['integration']> }) {
@@ -558,10 +515,11 @@ function IntegrationBuild({ plan }: { plan: NonNullable<WorkView['merge']['integ
 
 function MergeOrder({ project, work, openBranch, track }: { project: Project; work: WorkView; openBranch: (b: string) => void; track: Track }) {
   const byId = useMemo(() => new Map(work.features.map((f) => [f.id, f])), [work]);
-  const { ready, inProgress, stalled, checked, integration } = work.merge;
+  const { ready, inProgress, stalled, integration } = work.merge;
   const [ci, setCi] = useState<Map<string, BranchCi[]>>();
   const names = [...ready, ...inProgress].map((m) => m.branch).join('\n');
   useEffect(() => {
+    setCi(undefined);
     if (!project.commonDir || !names) return;
     let live = true;
     api.branchCi(project.id).then(
@@ -576,36 +534,29 @@ function MergeOrder({ project, work, openBranch, track }: { project: Project; wo
     return () => {
       live = false;
     };
-  }, [project.id, project.commonDir, names]);
+  }, [project.id, project.commonDir, project.baseBranch, work.generatedAt, names]);
   const base = project.baseBranch || 'base';
   const ciRows = ci ? [...ci.values()].flat() : [];
   const unconnected = [...new Set(ciRows.filter((r) => r.error).map((r) => short(r.label)))];
   return (
     <>
-      {unconnected.length > 0 && (
-        <div className="muted" style={{ fontSize: 12, margin: '0 0 8px' }} title={[...new Set(ciRows.map((r) => r.error).filter(Boolean))].join('\n')}>
-          {unconnected.join(' and ')} not connected, so branch pipelines aren’t shown: paste a read-only token under Health.
-        </div>
-      )}
-      <div className="section-title">
-        Suggested order for idle branches{' '}
-        <span className="hint">
-          Independent of your saved plan · dependencies first, then clean merges and feature order
-          {checked ? ' · conflicts found by merging in memory' : ' · conflicts guessed from shared files (needs git 2.38+ to check)'}
-          {ci === undefined && ready.length ? ' · reading CI…' : ''}
-        </span>
-      </div>
-      {ready.length ? ready.map((m, i) => <MergeRow key={m.branch} m={m} i={i} byId={byId} openBranch={openBranch} ci={ci?.get(m.branch)} base={base} />) : <div className="empty small">No branch is idle and clean.</div>}
-      {integration && ready.length > 1 && <IntegrationBuild plan={integration} />}
-      <div className="section-title">
-        Still in progress <span className="hint">has commits, but a session is open or it moved recently</span>
-      </div>
-      {inProgress.length ? inProgress.map((m) => <MergeRow key={m.branch} m={m} byId={byId} openBranch={openBranch} ci={ci?.get(m.branch)} base={base} />) : <div className="empty small">None.</div>}
-      <div className="section-title">
-        Stalled <span className="hint">unmerged work with nothing happening for days · merge it, or close it here</span>
-      </div>
-      {stalled.length ? stalled.slice(0, 30).map((m) => <MergeRow key={m.branch} m={m} byId={byId} openBranch={openBranch} track={track} base={base} />) : <div className="empty small">None.</div>}
-      {stalled.length > 30 && <div className="muted">+{stalled.length - 30} more under Work → Stalled</div>}
+      {unconnected.length > 0 && <p className="muted">Some pipeline checks are unavailable. Review {unconnected.join(' and ')} access in Health.</p>}
+      {ready.length > 0 && <section className="local-candidates">
+        <h4>Candidate order for {base}</h4>
+        <p>Prerequisites come first, followed by target compatibility and feature priority. Save and check your selection above to verify it together.</p>
+        {ready.map((m, i) => <MergeRow key={m.branch} m={m} i={i} byId={byId} openBranch={openBranch} ci={ci?.get(m.branch)} base={base} />)}
+        {integration && ready.length > 1 && <details><summary>Local trial commands</summary><IntegrationBuild plan={integration}/></details>}
+      </section>}
+      {!!inProgress.length && <details className="local-candidates">
+        <summary>Active or recently changed ({inProgress.length})</summary>
+        <p>These branches are outside the suggested order. Review ongoing work before adding one to your plan.</p>
+        {inProgress.map(m=><MergeRow key={m.branch} m={m} byId={byId} openBranch={openBranch} ci={ci?.get(m.branch)} base={base}/>)}
+      </details>}
+      {!!stalled.length && <details className="local-candidates">
+        <summary>Inactive branches ({stalled.length})</summary>
+        <p>Hide a branch to stop tracking it until new activity. Restore it under Branches → Merged or hidden.</p>
+        {stalled.map(m=><MergeRow key={m.branch} m={m} byId={byId} openBranch={openBranch} track={track} base={base}/>)}
+      </details>}
     </>
   );
 }
@@ -695,6 +646,7 @@ function Forecaster({ work }: { work: WorkView }) {
 
 export type PlanMode = 'roadmap' | 'merge' | 'forecast' | 'trackers';
 interface PlanProps {
+  setupTracker?: string;
   project: Project;
   work?: WorkView;
   savePlan: (p: PlanFile) => void;
@@ -713,14 +665,19 @@ interface PlanProps {
 
 export function PlanView(props:PlanProps) {
   const {project,work,setMode,failed,retry,askLanding,openThread,openBranch,track}=props;
+  const [showCandidates, setShowCandidates] = useState(false);
   const mode=!project.commonDir && props.mode==='merge'?'roadmap':props.mode;
   useViewSection(mode === 'roadmap' ? undefined : mode);
+  const tips = new Map(project.branches.filter(b=>b.exists).map(b=>[b.name,b.head]));
+  const candidates = work ? [...work.merge.ready,...work.merge.inProgress,...work.merge.stalled] : [];
+  const current = !failed && !!work?.comparison?.head && work.comparison.branch===project.baseBranch &&
+    work.comparison.head===tips.get(project.baseBranch) && candidates.every(m=>m.head && m.head===tips.get(m.branch));
   const failing=work?.trackers.filter(t=>t.enabled&&(t.error||t.complete===false))??[];
   return <>
-      <div className="subbar">
-        <div className="seg">
+      <div className="plan-nav">
+        <div className="project-switch">
           <button aria-pressed={mode==='roadmap'} className={mode === 'roadmap' ? 'sel' : ''} onClick={() => setMode('roadmap')}>
-            Features
+            {work && sprintSource(work.trackers) ? 'Sprint' : 'Features'}
           </button>
           {project.commonDir && <button aria-pressed={mode==='merge'} className={mode === 'merge' ? 'sel' : ''} onClick={() => setMode('merge')}>
             Merge order
@@ -739,15 +696,17 @@ export function PlanView(props:PlanProps) {
       <button className="btn small" onClick={retry}>Retry trackers</button>
     </div>}
     {mode==='merge' ? <>
-      {askLanding && openThread && <LandingPlan key={project.id} project={project} suggested={failed?[]:work?.merge.ready.map(r=>r.branch)??[]} ask={askLanding} openThread={openThread} openBranch={openBranch}/>}
-      {work && !failed && <details className="landing-suggestions"><summary>Local branches and suggested order</summary>
-        <MergeOrder project={project} work={work} openBranch={openBranch} track={track}/>
+      {askLanding && openThread && <LandingPlan key={project.id} project={project} suggested={current && work ? work.merge.ready.map(r=>r.branch) : []} ask={askLanding} openThread={openThread} openBranch={openBranch}/>}
+      {current && work && !!candidates.length && <details className="landing-suggestions" open={showCandidates} onToggle={e=>setShowCandidates(e.currentTarget.open)}>
+        <summary>Local candidates · {work.merge.ready.length ? work.merge.ready.length+' suggested' : 'No idle branches to suggest'}</summary>
+        {showCandidates && <MergeOrder project={project} work={work} openBranch={openBranch} track={track}/>}
       </details>}
+      {!failed && work && !current && !!candidates.length && <p className="muted">Local suggestions need a new comparison. <button className="link-quiet" onClick={retry}>Refresh</button></p>}
     </> : work ? <PlanReports {...props} mode={mode} work={work}/> : !failed && <div className="empty" role="status"><Spinner/> Reading trackers and history…</div>}
   </>;
 }
 
-function PlanReports({project,work,savePlan,setWork,openFeature,openBranch,track,explore,mode,setMode}:PlanProps & {work:WorkView}) {
+function PlanReports({project,work,setupTracker,failed,savePlan,setWork,openFeature,openBranch,track,explore,mode,setMode}:PlanProps & {work:WorkView}) {
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string>();
   const receive = useRef(setWork);
@@ -798,30 +757,41 @@ function PlanReports({project,work,savePlan,setWork,openFeature,openBranch,track
   const found = on.filter((t) => t.features > 0);
   // Keep the local ticket history accessible even after a tracker has been disconnected.
   const ticketActivity=<div className="tw-plan-tickets"><TrackerTickets key={project.id} projectId={project.id} projectName={project.name} work={work} refresh={() => trigger.current(true)} /></div>;
-  const completeReads = remote.map((t) => t.lastCompleteAt ?? (t.complete !== false && !t.error ? t.fetchedAt : undefined));
+  const sprint = mode === 'roadmap' ? sprintSource(on) : undefined;
+  const otherSources = on.filter(t => t !== sprint && (t.features || remote.includes(t) || t.error || t.complete === false));
+  const otherRemote = remote.filter(t => t !== sprint);
+  const onlySprint = sprint && !otherSources.length && !work.features.some(f => f.tracker !== 'jira' && f.tracker !== 'plan');
+  const roadmap = mode === 'roadmap' && <Roadmap projectName={project.name} work={work} savePlan={savePlan} openFeature={openFeature} openBranch={openBranch} />;
+  const completeReads = otherRemote.map((t) => t.lastCompleteAt ?? (t.complete !== false && !t.error ? t.fetchedAt : undefined));
   const lastRead = completeReads.length && completeReads.every((at): at is number => !!at) ? Math.min(...completeReads) : undefined;
   return (
     <>
-      {(mode!=='roadmap'||found.length>0||remote.length>0||failing.length>0||syncError)&&<div className="tw-source-summary">
+      {sprint && <JiraSprintView key={project.id + scopeKey} source={sprint} features={work.features}
+        projectId={project.id} readIssue={api.jiraIssueDetail} openBranch={openBranch}
+        refresh={() => trigger.current(true)} syncing={syncing} failed={failed || !!syncError}
+        setup={() => setMode('trackers')} openFeature={openFeature}/>}
+      {mode!=='trackers' && (!sprint || otherSources.length > 0) && (mode!=='roadmap'||found.length>0||remote.length>0||failing.length>0||syncError)&&<div className="tw-source-summary">
         <div>
-          <strong>Work sources</strong>
+          <strong>{sprint ? 'Other work sources' : 'Work sources'}</strong>
           <p className="muted">
-            {found.length || remote.length ? on.filter(t => t.features || remote.includes(t)).map(t =>
+            {found.length || remote.length ? otherSources.map(t =>
               [t.label, scopeSummary(t), `${t.features} feature${t.features === 1 ? '' : 's'}`, `${t.tickets} ticket${t.tickets === 1 ? '' : 's'}`].filter(Boolean).join(' · ')).join('  /  ') : 'Add a tracker or repository ledger'}
-            {lastRead && <> · {remote.length > 1 ? 'Oldest complete read' : 'Last complete read'} <time dateTime={new Date(lastRead).toISOString()} title={new Date(lastRead).toLocaleString()}>{Date.now() - lastRead < 60_000 ? 'just now' : `${ago(lastRead)} ago`}</time></>}
+            {lastRead && <> · {otherRemote.length > 1 ? 'Oldest complete read' : 'Last complete read'} <time dateTime={new Date(lastRead).toISOString()} title={new Date(lastRead).toLocaleString()}>{Date.now() - lastRead < 60_000 ? 'just now' : `${ago(lastRead)} ago`}</time></>}
           </p>
           {(failing.length > 0 || syncError) && <p className="warn-text" role="status">{syncError || `${failing.map((t) => t.label).join(', ')} has incomplete or stale data. See Trackers for details.`}</p>}
         </div>
-        {mode !== 'trackers' && <button className="btn small ghost" onClick={() => setMode('trackers')}>{found.length ? 'Edit scope' : 'Set up tracker'}</button>}
-        {remote.length > 0 && <button className="btn small" disabled={syncing} onClick={() => trigger.current(true)}>{syncing ? 'Refreshing…' : 'Refresh trackers'}</button>}
+        {!sprint && <button className="btn small ghost" onClick={() => setMode('trackers')}>{found.length ? 'Edit scope' : 'Set up tracker'}</button>}
+        {!sprint && remote.length > 0 && <button className="btn small" disabled={syncing} onClick={() => trigger.current(true)}>{syncing ? 'Refreshing…' : 'Refresh trackers'}</button>}
       </div>}
-      {mode!=='trackers' && (found.length>0 || work.features.length>0) && <VelocityStrip projectName={project.name} work={work} repo={!!project.commonDir} />}
-      {mode === 'roadmap' && !work.features.some((f) => !f.custom) && <GetStarted project={project} work={work} setWork={setWork} setup={() => setMode('trackers')} explore={explore} />}
+      {mode==='forecast' && (found.length>0 || work.features.length>0) && <VelocityStrip projectName={project.name} work={work} />}
+      {mode === 'roadmap' && !work.features.length && !remote.length && <GetStarted project={project} work={work} setWork={setWork} setup={() => setMode('trackers')} explore={explore} />}
       {mode==='roadmap' && (remote.length>0 || found.length>0) && ticketActivity}
-      {mode === 'roadmap' && <Roadmap projectName={project.name} work={work} savePlan={savePlan} openFeature={openFeature} openBranch={openBranch} />}
+      {onlySprint ? <details className="jsprint-plan">
+        <summary>Planning lanes and dependencies</summary>{roadmap}
+      </details> : roadmap}
       {mode==='roadmap' && !remote.length && !found.length && ticketActivity}
       {mode === 'forecast' && <Forecaster work={work} />}
-      {mode === 'trackers' && <TrackersView project={project} work={work} setWork={setWork} />}
+      {mode === 'trackers' && <TrackersView setupTracker={setupTracker} project={project} work={work} setWork={setWork} showSprint={()=>setMode('roadmap')} />}
     </>
   );
 }

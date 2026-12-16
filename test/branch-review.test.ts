@@ -35,11 +35,45 @@ test('branch reviews reject a misattributed citation, retry on the same snapshot
   const sessions=[left,right].map(tip=>({id:tip.branch,projectId:pair.project,tool:'codex',kind:'main',title:'private-title',firstPrompt:'private-message',branch:tip.branch,reportedBranch:tip.branch,cwd:repo})) as Session[];
   const project={id:pair.project,root:repo,commonDir:join(repo,'.git'),branches:[left,right].map(tip=>({
     name:tip.branch,head:tip.head,dirty:0,worktrees:[repo],sessionIds:[tip.branch]}))} as Project;
-  const engine={settings:DEFAULT_SETTINGS,current:async()=>({projects:[project],sessions} as Snapshot)};
+  const agent={...DEFAULT_SETTINGS.agent,provider:'claude-cli',model:'claude-fixture',effort:'low'};
+  const engine={settings:{...DEFAULT_SETTINGS,agent},current:async()=>({projects:[project],sessions} as Snapshot)};
   const controller=new AbortController();
   const share=(goal:string,revision:string)=>updateShared({projects:[project],sessions} as Snapshot,project,{action:'save',goal,description:'',revision});
   const v=share('private-project-constraint','0');
+  let calls=0,repairMode=false,repairs=0;
+  const fake:AgentProvider['ask']=async(input,emit)=>{
+    calls++;
+    assert.equal(input.widgetOnly,true);
+    assert.equal(input.effort,agent.effort==='max' ? 'max' : 'high');
+    assert.equal(input.model,input.transcriptOnly ? 'claude-fixture' : undefined);
+    const packet=JSON.parse(input.context);
+    const key=(side:string,kind:string)=>Object.keys(packet.sources.find((s:{side:string;kind:string})=>s.side===side && s.kind===kind).excerpts)[0];
+    if(repairMode && !packet.sources.some((s:{kind:string})=>s.kind==='thread')) {
+      repairs++;
+      assert.match(input.system,/same function/);
+      assert.match(input.system,/genuinely incompatible requirements/);
+      assert.equal(packet.files.length,1);
+      assert.ok(packet.sources.every((s:{path:string})=>s.path===file));
+      assert.equal(packet.projectGuidance,undefined);
+      emit({type:'text',text:JSON.stringify({path:file,kind:'decide',finding:{
+        text:'private-choice',citations:[key('left','region'),key('right','region')]
+      }})});
+      return;
+    }
+    const summary=(side:string)=>({text:'private-summary',citations:[key(side,'patch'),key(side,'thread')]});
+    const joint={text:'private-finding',citations:[key('left','region'),key('right','region')]};
+    if (calls===1) joint.citations.pop();
+    const fileFinding=repairMode?{...joint,citations:[key('left','thread'),key('right','region')]}:joint;
+    if (calls===2 || calls===3) assert.match(packet.projectGuidance,/private-project-constraint/);
+    else assert.equal(packet.projectGuidance,undefined);
+    if (calls===3) share('changed constraint',v.revision);
+    if (calls===4) sessions[0].firstPrompt='private-revised';
+    emit({type:'text',text:JSON.stringify({kind:'combine',left:summary('left'),right:summary('right'),
+      files:[{path:file,kind:'combine',finding:fileFinding}],reasoning:joint,checks:['private-check']})});
+  };
+  for (const id of ['codex-cli','claude-cli']) t.mock.method(PROVIDERS.find(p=>p.id===id)!,'ask',fake);
   const context=await branchReview(engine,dir,pair,undefined,controller.signal);
+  assert.equal(calls,0,'previewing the evidence does not call either reviewer');
   assert.ok('facts' in context.body && context.body.facts);
   const facts=context.body.facts;
   assert.equal(facts.git,'conflict');
@@ -47,22 +81,6 @@ test('branch reviews reject a misattributed citation, retry on the same snapshot
   assert.ok(facts.shared?.id);
   const req={provider:'codex-cli',fingerprint:facts.fingerprint,sharedId:undefined as string|undefined};
   const run=()=>branchReview(engine,dir,pair,req,controller.signal);
-  let calls=0;
-  const fake:AgentProvider['ask']=async(input,emit)=>{
-    calls++;
-    const packet=JSON.parse(input.context);
-    const key=(side:string,kind:string)=>Object.keys(packet.sources.find((s:{side:string;kind:string})=>s.side===side && s.kind===kind).excerpts)[0];
-    const summary=(side:string)=>({text:'private-summary',citations:[key(side,'patch'),key(side,'thread')]});
-    const joint={text:'private-finding',citations:[key('left','region'),key('right','region')]};
-    if (calls===1) joint.citations.pop();
-    if (calls===2 || calls===3) assert.match(packet.projectGuidance,/private-project-constraint/);
-    else assert.equal(packet.projectGuidance,undefined);
-    if (calls===3) share('changed constraint',v.revision);
-    if (calls===4) sessions[0].firstPrompt='private-revised';
-    emit({type:'text',text:JSON.stringify({kind:'combine',left:summary('left'),right:summary('right'),
-      files:[{path:file,kind:'combine',finding:joint}],reasoning:joint,checks:['private-check']})});
-  };
-  t.mock.method(PROVIDERS.find(p=>p.id==='codex-cli')!,'ask',fake);
   const failed=await run();
   assert.equal(failed.status,422);
   function failure(result:Awaited<ReturnType<typeof run>>) {
@@ -79,6 +97,8 @@ test('branch reviews reject a misattributed citation, retry on the same snapshot
   const retry=await run();
   assert.equal(retry.status,200);
   assert.ok('advice' in retry.body && retry.body.advice?.kind==='combine');
+  assert.equal(retry.body.providerId,'codex-cli');
+  assert.equal(retry.body.effort,'high');
   assert.equal(failure(await run()).recovery,'refresh');
   assert.equal(failure(await run()).diagnostic.code,'EVIDENCE_CHANGED');
   assert.equal(calls,3,'a changed brief should invalidate the previous request');
@@ -86,6 +106,26 @@ test('branch reviews reject a misattributed citation, retry on the same snapshot
   assert.equal(failure(await run()).recovery,'refresh');
   assert.equal(failure(await run()).diagnostic.code,'EVIDENCE_CHANGED');
   assert.equal(calls,4,'stale evidence must stop before a new provider invocation');
+  sessions[0].firstPrompt='private-message';
+  repairMode=true;
+  const repaired=await run();
+  assert.equal(repaired.status,200);
+  assert.equal(repairs,1);
+  assert.equal(calls,6);
+  assert.ok('advice' in repaired.body && repaired.body.advice?.kind==='unknown');
+  assert.equal(repaired.body.advice.files[0].kind,'decide');
+  assert.deepEqual(repaired.body.repaired,[file]);
+  repairMode=false;
+  req.provider='claude-cli';
+  const claude=await run();
+  assert.ok('advice' in claude.body && claude.body.advice);
+  assert.equal(claude.body.providerId,'claude-cli');
+  assert.equal(claude.body.effort,'high');
+  assert.equal(agent.effort,'low','review effort does not change the saved default');
+  agent.effort='max';
+  const stronger=await run();
+  assert.ok('advice' in stronger.body && stronger.body.advice);
+  assert.equal(stronger.body.effort,'max');
   git('branch','-f',left.branch,'main');
   assert.equal(failure(await run()).recovery,'reopen');
   controller.abort();
@@ -94,7 +134,7 @@ test('branch reviews reject a misattributed citation, retry on the same snapshot
   assert.doesNotMatch(log,/private-|fingerprint|[0-9a-f]{40}/);
   const rows=log.trim().split('\n').map(s=>JSON.parse(s));
   assert.deepEqual(rows.find(row=>row.id===issue.diagnostic.id && row.event==='failed'),JSON.parse(JSON.stringify(issue.diagnostic)));
-  assert.ok(rows.some(row=>row.event==='completed' && row.phase==='recheck'));
+  assert.ok(rows.some(row=>row.event==='completed' && row.phase==='recheck' && row.rejectedFiles===1 && row.repairedFiles===1));
 });
 
 test('local diagnostics rotate, retain only two private files and tolerate unavailable storage',async t=>{

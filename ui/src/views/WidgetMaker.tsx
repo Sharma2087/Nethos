@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { CanvasEditor, FileSource } from './CanvasEditor';
+import { CanvasExamples } from './CanvasExamples';
+import { WidgetReferences, type DesignReferences } from './WidgetReferences';
 import { WidgetAppearance, surface } from './WidgetAppearance';
 import { validGroups } from '../../../src/core/widgets/appearance';
 import { linkedLayout } from './LinkedView';
@@ -77,9 +80,13 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
     void api.models(false,place?.id).then(c => {if (active) setCatalog(c);}).catch(() => {});
     return () => {active=false;};
   },[modelOptions,place?.id]);
+  const [example,setExample]=useState<number>();
+  const [references,setReferences]=useState<DesignReferences>({});
+  const [preparing,setPreparing]=useState(false);
   const [words, setWords] = useState(resumed?.state === 'attention' ? resumed.ask : start?.ask ?? '');
   const [result, setResult] = useState<WidgetResult | undefined>(initial);
   const [undo,setUndo]=useState<WidgetResult>();
+  const [dirtyHtml,setDirtyHtml] = useState(false);
   const [renderedPlot, setRenderedPlot] = useState<string>();
   const [choosingSource, setChoosingSource] = useState(!!start?.importUpdate && original?.spec.connector?.mode === 'snapshot');
   const [transfer, setTransfer] = useState<'import' | 'export'>();
@@ -89,31 +96,40 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
   const [busy, setBusy] = useState<'draft' | 'preview' | 'save' | 'remove'>();
   const [error, setError] = useState(resumed?.error ?? '');
   const input = useRef<HTMLTextAreaElement>(null);
+  const previewPane = useRef<HTMLElement>(null);
   const previewRequest = useRef<AbortController>();
   const dialog = useRef<HTMLDialogElement>(null);
   const formId = useId();
   const spec = result?.spec;
   const editing = !!original;
+  const file=spec?.kind==='snapshot';
+  const designer=choice?[(choice.provider==='claude-cli'?'Claude Code':'Codex'),choice.model||'Provider default'].join(' · '):defaultDesigner;
   const locked = busy === 'save' || busy === 'remove';
   const briefChanged = !!spec && spec.kind === 'brief' && briefInputs({...spec,designer:choice}) !== reviewedBrief;
-  const validPreview = !!result?.data && !result.error && !briefChanged && (!spec || !linkedLayout(spec) || validGroups(result.data)) && (!/<widget-plot[\s>]/.test(spec?.html ?? '') || renderedPlot === spec?.html);
-  const canSave = validPreview && !!spec?.title.trim() && !words.trim() && !busy && !choosingSource && !transfer;
+  const validPreview = !!result?.data && !result.error && !briefChanged && (!spec || !linkedLayout(spec) || validGroups(result.data)) && (!spec?.html || !!linkedLayout(spec) || renderedPlot === spec.html);
+  const canSave = !dirtyHtml && !preparing && validPreview && !!spec?.title.trim() && !words.trim() && !busy && !choosingSource && !transfer;
+  const canCopy = editing && (spec?.kind === 'data' || spec?.kind === 'query');
+  const refining = !!result && !!words.trim() && !briefChanged;
   const info = spec?.metric ? metrics.find(m => m.id === spec.metric) : undefined;
   const views = spec ? viewChoices(spec, info) : [];
   const groups = info?.groups.filter(g => !place || g !== 'project') ?? [];
   const namedScope = spec?.projects.map(id => projects.find(project => project.id === id)?.name);
   const missingScope = !place && !!namedScope?.some(name => !name);
-  const scopeLabel = place?.name || (namedScope?.length ? namedScope.map(name => name || 'Unavailable project').join(', ') : 'All projects');
+  const scopeLabel = file ? 'Local file' : place?.name || (namedScope?.length ? namedScope.map(name => name || 'Unavailable project').join(', ') : 'All projects');
+  const updates = !spec || file || spec.connector?.mode === 'snapshot' ? '' : spec.onChange ? 'On source change'
+    : spec.refreshMin === 0 ? 'Manual refresh' : (spec.kind === 'brief' ? 'Writes a brief ' : spec.connector ? 'Reads tool ' : 'Refreshes ') + refreshLabel(spec.refreshMin);
   const width = spec?.cols ?? (result?.data?.kind === 'stat' ? 3 : info?.defaults.cols ?? 6);
-  const title = transfer === 'import' ? 'Import widget' : transfer === 'export' ? 'Share widget' : editing ? 'Edit widget' : place ? `Ask for a widget in ${place.name}` : 'Ask for a widget';
+  const title = transfer === 'import' ? 'Import widget' : transfer === 'export' ? 'Share widget' : editing ? 'Edit widget' : result ? 'Review widget' : place ? 'Add a widget to '+place.name : 'Add a widget';
   const inPlace = (s: Partial<WidgetSpec>) => place ? { ...s, place: place.id, projects: [place.id] } : s;
+  const stage = choosingSource ? 'source' : transfer ?? (result ? 'preview' : 'describe');
+  const lastStage = useRef(stage);
 
   useEffect(() => {
     const node = dialog.current;
     const opener = document.activeElement;
     mounted.current = true;
     node?.showModal();
-    if (!original && !start?.ask) input.current?.focus();
+    if (!original && !start?.ask) input.current?.focus({preventScroll:true});
     else node?.focus();
     return () => {
       mounted.current = false;
@@ -123,6 +139,19 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
+
+  useEffect(()=>{
+    if(example!==undefined) dialog.current?.querySelector<HTMLButtonElement>('.wc-demo button')?.focus();
+  },[example]);
+
+  // Stage changes replace the focused control. Keep keyboard users in this
+  // dialog without moving focus for each edit to the current preview.
+  useEffect(() => {
+    if (lastStage.current === stage) return;
+    lastStage.current = stage;
+    if (stage === 'preview') previewPane.current?.focus();
+    if (stage === 'describe') input.current?.focus();
+  }, [stage]);
 
   // The server can give previews fresh IDs. Keep one identity throughout a creation or edit.
   function review(next: WidgetResult) {
@@ -134,7 +163,7 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
   }
 
   async function draft(request: string, base = result) {
-    if (!request.trim() || busy || briefChanged) return;
+    if (!request.trim() || busy || preparing || briefChanged || file) return;
     if (!base?.spec.connector && asksForTool(request)) {
       setWords(request);
       if (place) { setError(''); setChoosingSource(true); }
@@ -147,7 +176,7 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
     const replaces = currentJob.current;
     currentJob.current = id;
     try {
-      const next = await api.startDesign({id,ask:request.trim(),place:place?.id,previous:base?.spec,sourceReceipt:base?.receipt,expected:original?.spec,choice,replaces});
+      const next = await api.startDesign({id,ask:request.trim(),place:place?.id,previous:base?.spec,sourceReceipt:base?.receipt,expected:original?.spec,choice,replaces,...references});
       if (mounted.current && currentJob.current === id) setJob(next);
     } catch (e) {
       if (mounted.current && currentJob.current === id) {currentJob.current=replaces;setError((e as Error).message);setBusy(undefined);}
@@ -162,7 +191,7 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
       if (!active || next.id !== currentJob.current) return;
       if (next.state === 'ready' || next.state === 'attention') {
         if (next.answer) {
-          review(next.answer.result);setWords('');setError('');
+          review(next.answer.result);setWords('');setError('');setReferences({});
           setAuthor(next.answer.how === 'words' ? 'Matched locally' : ['Designed with ' + next.answer.provider,next.answer.model].filter(Boolean).join(' · '));
         } else {setError(next.error || 'Review the request and retry.');setWords(next.ask);}
         setBusy(undefined);
@@ -192,6 +221,14 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
     close();
   }
 
+  function backToDraft() {
+    setError('');
+    if (choosingSource) {
+      setChoosingSource(false);
+      setSourceRecipe(undefined);
+    } else setTransfer(undefined);
+  }
+
   useEffect(() => {
     if (!resumed && !original && start?.ask) void draft(start.ask);
   }, []);
@@ -203,10 +240,10 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
     const requestController = new AbortController();
     previewRequest.current = requestController;
     try {
-      const reviewed = await api.widgetPreview(inPlace({...next,designer:choice}), requestController.signal);
+      const reviewed = await api.widgetPreview(inPlace({...next,designer:next.kind==='snapshot'?undefined:choice}), requestController.signal);
       if (reviewed.error || !reviewed.data) throw new Error(reviewed.error || 'The widget has no preview yet. Please try again.');
       review(reviewed);
-      if (template || imported) { setWords(''); setAuthor(imported ? 'From shared configuration' : 'From a template'); }
+      if (template || imported) { setExample(undefined);setWords('');setReferences({}); setAuthor(reviewed.spec.kind==='snapshot'?'':imported ? 'From shared configuration' : 'From a template'); }
       if (imported) setTransfer(undefined);
     } catch (e) { if (!requestController.signal.aborted) setError((e as Error).message); }
     finally { setBusy(undefined); }
@@ -234,7 +271,7 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
     setError('');
     try {
       const spec=copy?{...result.spec,id:crypto.randomUUID(),title:(result.spec.title.slice(0,73)+' · copy'),refreshMin:0,onChange:undefined}:result.spec;
-      const out = await api.widgetSave(inPlace({...spec,designer:choice}), result.data?.kind === 'brief' ? result.data.text : undefined, copy?null:original?.spec ?? null, result.receipt,currentJob.current);
+      const out = await api.widgetSave(inPlace({...spec,designer:file?undefined:choice}), result.data?.kind === 'brief' ? result.data.text : undefined, copy?null:original?.spec ?? null, result.receipt,currentJob.current);
       currentJob.current=undefined;
       saved(out, copy || !editing);
       close();
@@ -272,25 +309,32 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
               void draft(words);
             }
           }} />
-        <button className={result ? 'btn' : 'btn primary'} disabled={!words.trim() || !!busy || briefChanged} onClick={() => draft(words)}>
+        <button className={result && !refining ? 'btn' : 'btn primary'} disabled={!words.trim() || !!busy || preparing || briefChanged} onClick={() => draft(words)}>
           {busy === 'draft' && <Spinner />}{result ? 'Apply change' : 'Create preview'}
         </button>
       </div>
       <details className="wm-designer" onToggle={e => setModelOptions(e.currentTarget.open)}>
-        <summary>Designer · {choice ? [(choice.provider === 'claude-cli' ? 'Claude Code' : 'Codex'),choice.model || 'Provider default'].join(' · ') : defaultDesigner}</summary>
+        <summary>Designer · {designer}</summary>
         <label>Provider <select aria-label="Widget designer provider" className="field" disabled={!!busy} value={choice?.provider ?? ''} onChange={e => setChoice(e.target.value ? {provider:e.target.value} : undefined)}>
           <option value="">Use my settings</option><option value="claude-cli">Claude Code</option><option value="codex-cli">Codex</option></select></label>
         {choice && <label>Model <select aria-label="Widget designer model" className="field" disabled={!!busy} value={choice.model ?? ''} onChange={e => setChoice({...choice,model:e.target.value || undefined})}>
           <option value="">Provider default</option>{(choice.provider === 'claude-cli' ? catalog?.claude.models : catalog?.codex.models)?.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></label>}
-        <p className="help">This choice applies to future design changes and written briefs. Data views refresh from their configured source.</p>
+        <p className="help">Used for design changes and written briefs.</p>
       </details>
+      <WidgetReferences value={references} onChange={setReferences} disabled={!!busy} onProcessing={setPreparing} designer={designer}/>
       {result && words.trim() && !busy && <button className="btn ghost small" onClick={() => { setWords(''); setError(''); }}>Discard change</button>}
     </div>
   );
 
   return (
       <dialog ref={dialog} className={'modal widget-maker'+(result && !transfer && !choosingSource?' wm-editing':'')} aria-labelledby={formId + '-title'} tabIndex={-1}
-        onCancel={e => { e.preventDefault(); if (!locked) void leave(busy === 'draft'); }}
+        onCancel={e => {
+          e.preventDefault();
+          if (locked) return;
+          if (example!==undefined && !busy) {setExample(undefined);setError('');}
+          else if ((transfer || choosingSource) && !busy) backToDraft();
+          else void leave(busy === 'draft');
+        }}
         onClick={e => {
           if (locked || e.target !== e.currentTarget) return;
           const box = e.currentTarget.getBoundingClientRect();
@@ -298,45 +342,47 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
         }}>
         <div className="modal-head">
           <h3 id={formId + '-title'}>{title}</h3>
-          <button className="btn ghost small" disabled={locked} onClick={() => void leave(busy === 'draft')} aria-label="Close">✕</button>
+          <button className="btn ghost small" disabled={locked} onClick={() => void leave(busy === 'draft')} aria-label="Close"><Icon name="close" size={16} /></button>
         </div>
         <div className="modal-body">
-          {transfer === 'export' && original && <WidgetExport spec={original.spec} back={() => setTransfer(undefined)} />}
+          {transfer === 'export' && original && <WidgetExport spec={original.spec} back={backToDraft} />}
           {transfer === 'import' && <div hidden={choosingSource}><WidgetImport metrics={metrics} projects={projects} place={place} busy={!!busy}
-            back={() => { setTransfer(undefined); setError(''); }}
+            back={backToDraft}
             prepare={(recipe, next) => {
               if (recipe.kind === 'connector') { setSourceRecipe(recipe); setChoosingSource(true); setError(''); }
               else void preview(next, false, true);
             }} /></div>}
           {choosingSource && place && <ConnectorWidgetSetup share={sourceRecipe} place={place} ask={words.trim() || spec?.ask || ''} prior={spec}
-            back={() => { setChoosingSource(false); setSourceRecipe(undefined); setError(''); }}
+            back={backToDraft}
             reviewed={next => {
-              review(next); setWords(''); setError(''); setChoosingSource(false); setTransfer(undefined); setSourceRecipe(undefined);
-              if (!sourceRecipe && /\b(pie|donut|scatter|heatmap|chart|graph)\b/i.test(words)) void draft(words,next);
+              review(next); if (!references.references?.length && !references.designNotes) setWords(''); setError(''); setChoosingSource(false); setTransfer(undefined); setSourceRecipe(undefined);
+              if (!sourceRecipe && !references.references?.length && !references.designNotes && /\b(pie|donut|scatter|heatmap|chart|graph)\b/i.test(words)) void draft(words,next);
               setAuthor((next.spec.connector?.mode === 'snapshot' ? 'Imported from ' : 'Read from ') + (next.spec.connector?.tool.server ?? 'your tool'));
             }} />}
           {!transfer && !choosingSource && !result && <>
+            <CanvasExamples place={place?.name} selected={example} choose={n=>{setExample(n);setError('');}} disabled={!!busy||preparing||!!words.trim()||!!references.references?.length||!!references.designNotes} preview={s=>void preview(s,true)}/>
+            {example===undefined && <>
             {prompt}
-            <div className="wm-starters" role="group" aria-label="Try an example">
-              {examples.map(({icon, text}) => (
-                <button key={text} className="btn small" disabled={!!busy || hasCustomDraft}
-                  title={hasCustomDraft ? 'Clear your draft to use an example' : 'Edit this example before creating a preview'}
-                  onClick={() => { setWords(text); setError(''); input.current?.focus(); }}>
-                  <Icon name={icon} /> {text}
-                </button>
-              ))}
+            <div className="transfer-actions wm-alternatives">
+              {place && <button className="btn ghost small" disabled={!!busy} onClick={() => { setError(''); setChoosingSource(true); }}><Icon name="plug" size={15} />Use a connected tool</button>}
+              <FileSource preview={s=>void preview(s,true)} fail={setError} processing={setPreparing} disabled={!!busy||preparing||!!words.trim()}/>
+              <button className="btn ghost small" disabled={!!busy||preparing} onClick={() => { setError(''); setTransfer('import'); }}><Icon name="document" size={15} />Import widget</button>
             </div>
-            <div className="transfer-actions">
-            {place && <button className="btn small" disabled={!!busy} onClick={() => { setError(''); setChoosingSource(true); }}><Icon name="plug" size={15} />Use a connected tool</button>}
-            <button className="btn small" disabled={!!busy} onClick={() => { setError(''); setTransfer('import'); }}><Icon name="document" size={15} />Import widget</button>
-            </div>
-            {!busy && <RemovedWidgets items={library} place={place?.id ?? ''} changed={id => {
-              const reveal = id && !words.trim() && !currentJob.current;
-              if (reveal) close();
-              libraryChanged(reveal ? id : undefined);
-            }} notify={notify}/>}
             <details className="wm-options">
               <summary>Browse templates</summary>
+              <div className="wm-suggestions" role="group" aria-label="Try an example">
+                {examples.map(({icon, text}) => (
+                  <button key={text} className="btn ghost small" disabled={!!busy || hasCustomDraft}
+                    title={hasCustomDraft ? 'Clear your draft to use an example' : 'Edit this example before creating a preview'}
+                    onClick={e => {
+                      const templates = e.currentTarget.closest('details');
+                      if (templates) templates.open = false;
+                      setWords(text); setError(''); input.current?.focus();
+                    }}>
+                    <Icon name={icon} size={15} /> {text}
+                  </button>
+                ))}
+              </div>
               <div className="ha-items">
                 <button className="ha-item" disabled={!!busy} onClick={() => preview({kind:'query',title:'Monthly commit explorer',view:'table',
                   query:{source:'commits',groupBy:'month',measure:'count',months:6},html:MONTHLY_WORKSPACE,onChange:true},true)}>
@@ -370,30 +416,41 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
                   }, true)}><span className="ha-name">{m.label}</span><span className="muted">{m.what}</span></button>)}
               </div>
             </details>
+            {!busy && library.length > 0 && <RemovedWidgets items={library} place={place?.id ?? ''} changed={id => {
+              const reveal = id && !words.trim() && !currentJob.current;
+              if (reveal) close();
+              libraryChanged(reveal ? id : undefined);
+            }} notify={notify}/>}
+            </>}
           </>}
           {!transfer && !choosingSource && result && spec && <>
             <div className="wm-visual">
             <div className="wm-preview-heading">
-              <span className="wm-caption">Preview <span className="muted wm-scope" title={scopeLabel}>· {scopeLabel}</span></span>
+              <span className="wm-caption">Preview <span className="muted wm-scope" title={scopeLabel}>· {scopeLabel}{updates && ' · ' + updates}</span></span>
               {author && <span className="muted">{author}</span>}
             </div>
-            <section data-snapshot-root="" aria-label="Widget preview" style={surface(spec.appearance)} data-glass={spec.appearance?.glass} className={'wm-preview' + (busy === 'preview' || briefChanged ? ' busy' : '')}>
+            <section ref={previewPane} tabIndex={-1} data-snapshot-root="" aria-label="Widget preview" style={surface(spec.appearance)} data-glass={spec.appearance?.glass} className={'wm-preview' + (busy === 'preview' || briefChanged ? ' busy' : '')}>
               <div className="home-sec"><span className="home-sec-title">{spec.title}</span>
                 {result.data && (!spec.html || linkedLayout(spec)) && !busy && !briefChanged && <CopyImage title={spec.title} context={scopeLabel} />}
               </div>
               <div data-snapshot-content="">
-                {briefChanged ? <p className="help">Update the preview to review the revised brief.</p> : <WidgetBody r={result} nav={NO_NAV} onPlotReady={setRenderedPlot} />}
+                {briefChanged ? <p className="help">Update the preview to review the revised brief.</p> : <WidgetBody r={result} nav={NO_NAV} onPlotReady={setRenderedPlot}
+                  onCanvasLayout={dirtyHtml||busy||preparing?undefined:html=>edit({html})} />}
                 {result.note && <p className="wg-note muted">{result.note}</p>}
               </div>
             </section>
             </div>
             <div className="wm-change">
-            {prompt}
+            {file?<div>
+              <strong>Local snapshot</strong>
+              <p className="help">The saved widget keeps these rows on this device. Import a new file to update them.</p>
+              <FileSource prior={spec} preview={s=>void preview(s,true)} fail={setError} processing={setPreparing} disabled={!!busy||preparing}/>
+            </div>:prompt}
             <div className="wa-line">
               {undo && <button className="btn small" disabled={!!busy} onClick={()=>{setResult(undo);setUndo(undefined);setError('');setAuthor('');}}>Undo edit</button>}
-              {original?.spec.previousAppearance!==undefined && <button className="btn small" disabled={!!busy} onClick={()=>edit({appearance:original.spec.previousAppearance??undefined})}>Previous appearance</button>}
-              {original && <button className="btn ghost small" disabled={!!busy} onClick={()=>{setResult(original);setUndo(undefined);setWords('');setError('');setChoice(original.spec.designer);setReviewedBrief(briefInputs(original.spec));setAuthor('');}}>Reset draft</button>}
+              {original && (undo || result !== original || choice !== original.spec.designer) && <button className="btn ghost small" disabled={!!busy} onClick={()=>{setResult(original);setUndo(undefined);setWords('');setError('');setChoice(original.spec.designer);setReviewedBrief(briefInputs(original.spec));setAuthor('');}}>Reset draft</button>}
             </div>
+            {result.data && spec.kind!=='brief' && <CanvasEditor onDirty={setDirtyHtml} key={spec.id} data={result.data} spec={spec} disabled={!!busy||preparing} apply={html=>edit({html,appearance:spec.appearance?.layout?{...spec.appearance,layout:undefined}:spec.appearance})}/>}
             <WidgetAppearance spec={spec} data={result.data} disabled={!!busy} change={appearance=>edit({appearance})}/>
             {spec.connector ? <div className="wm-source-summary">
               <span><strong>{spec.connector.tool.server}</strong> · {hostNames[spec.connector.tool.provider]} · {spec.connector.tool.tool}{spec.connector.mode === 'snapshot' && ' · Manual snapshot'}</span>
@@ -440,7 +497,7 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
                   <textarea id={formId + '-prompt'} className="field" rows={2} value={spec.prompt ?? ''} disabled={!!busy}
                     maxLength={600} onChange={e => edit({ prompt: e.target.value })} />
                 </>}
-                {!place && (projects.length > 1 || missingScope) && <>
+                {!file && !place && (projects.length > 1 || missingScope) && <>
                   <span>Projects</span>
                   <div className="wm-projects" role="group" aria-label="Projects">
                     {missingScope && projects.length > 0 &&
@@ -459,7 +516,7 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
                       disabled={!!busy} onClick={() => edit({ cols })}>{label}</button>)}
                   </div>
                 </>}
-                {spec.connector?.mode === 'snapshot' ? <><span>Updates</span><span className="help">Import a new tool result to update this snapshot.</span></> : <><label htmlFor={formId + '-refresh'}>Refresh</label>
+                {file?<><span>Updates</span><span>Import a new file</span></>:spec.connector?.mode === 'snapshot' ? <><span>Updates</span><span className="help">Import a new tool result to update this snapshot.</span></> : <><label htmlFor={formId + '-refresh'}>Refresh</label>
                 <div>
                   <select id={formId + '-refresh'} className="field" value={spec.onChange ? 'live' : spec.refreshMin} disabled={!!busy} onChange={e => edit(e.target.value === 'live' ? {onChange:true} : {onChange:undefined,refreshMin:Number(e.target.value)})}>
                     {(spec.kind==='query' || spec.kind==='data') && <option value="live">When source data changes</option>}
@@ -470,9 +527,18 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
                 </div></>}
               </div>
             </details>
+            {original && <details className="wm-options wm-manage">
+              <summary>Manage widget</summary>
+              <div className="wa-line">
+                {canCopy && <button className="btn small" title="Make an independent copy with manual refresh" disabled={!canSave} onClick={()=>void save(true)}>Save a copy</button>}
+                {!file && <button className="btn small" disabled={!!busy} onClick={() => { setError(''); setTransfer('export'); }}>Share saved widget</button>}
+                {original.spec.previousAppearance!==undefined && <button className="btn small" disabled={!!busy} onClick={()=>edit({appearance:original.spec.previousAppearance??undefined})}>Previous appearance</button>}
+                <button className="btn ghost small wm-remove" disabled={!!busy} onClick={remove}>{busy === 'remove' ? <Spinner /> : 'Remove from dashboard'}</button>
+              </div>
+            </details>}
             {spec.kind === 'brief' && (briefChanged || result.error || !result.data) &&
               <button className="btn small" disabled={!!busy || !spec.prompt?.trim()} onClick={() => preview(spec)}>Update brief preview</button>}
-            {place && !spec.connector && error && <button className="btn small" disabled={!!busy} onClick={() => { setError(''); setChoosingSource(true); }}>Use a connected tool</button>}
+            {place && !file && !spec.connector && error && <button className="btn small" disabled={!!busy} onClick={() => { setError(''); setChoosingSource(true); }}>Use a connected tool</button>}
             </div>
           </>}
           {busy && busy !== 'save' && busy !== 'remove' && <div className="wm-status" role="status"><Spinner />{busy === 'draft' ? (job?.state === 'checking' ? 'Checking the preview against your data…' : 'Designing with ' + (choice ? choice.provider === 'codex-cli' ? 'Codex' : 'Claude Code' : defaultDesigner) + '…') : 'Preparing the preview…'}</div>}
@@ -480,20 +546,16 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
           {error && job?.choices && <div className="wm-examples" aria-label="Choose a field">{job.choices.map(s =>
             <button key={s} className="btn small" disabled={!!busy} onClick={() => {setWords(s);void draft(s);}}>{s}</button>)}</div>}
         </div>
-        {!transfer && <div className="modal-foot">
-          {editing && !choosingSource && <button className="btn ghost" disabled={!!busy} onClick={() => { setError(''); setTransfer('export'); }}>Share saved widget</button>}
-          {editing && !choosingSource && <button className="btn ghost" disabled={!!busy} onClick={remove}>{busy === 'remove' ? <Spinner /> : 'Remove from dashboard'}</button>}
+        {!transfer && (result || busy || choosingSource) && <div className="modal-foot">
           {result && !editing && !choosingSource && <button className="btn ghost" disabled={!!busy} onClick={() => {
             if (currentJob.current) void api.design(currentJob.current,'discard').catch(() => {});
             currentJob.current=undefined;setJob(undefined);
-            setResult(undefined); setUndo(undefined); setWords(''); setAuthor(''); setError(''); setReviewedBrief('');
-            requestAnimationFrame(() => input.current?.focus());
+            setResult(undefined); setReferences({}); setUndo(undefined); setWords(''); setAuthor(''); setError(''); setReviewedBrief('');
           }}>Start over</button>}
           <span className="spacer" />
           {busy === 'draft' && <button className="btn" disabled={!job || job.id !== currentJob.current} onClick={() => void leave(true)}>Continue in background</button>}
           <button className="btn" onClick={() => void leave(false)} disabled={locked || (busy === 'draft' && job?.id !== currentJob.current)}>{choosingSource && !editing ? 'Close' : 'Cancel'}</button>
-          {!choosingSource && editing && (spec?.kind==='data' || spec?.kind==='query') && <button className="btn" title="Make an independent copy with manual refresh" disabled={!canSave} onClick={()=>void save(true)}>Save a copy</button>}
-          {(!choosingSource || editing) && <button className="btn primary" disabled={!canSave} onClick={()=>void save()}>
+          {result && (!choosingSource || editing) && <button className={refining ? 'btn' : 'btn primary'} disabled={!canSave} onClick={()=>void save()}>
             {busy === 'save' && <Spinner />}{editing ? 'Save changes' : place ? 'Add to Overview' : 'Add to Home'}
           </button>}
         </div>}

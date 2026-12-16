@@ -5,6 +5,7 @@ import { PROFILE } from '../profile';
 import { productEnv } from '../product-env';
 import Anthropic from '@anthropic-ai/sdk';
 import type { AgentEvent, AgentProvider, ToolHost } from './types';
+import { claudeContent } from './image-content';
 import { loadSettings } from '../settings';
 import { run } from '../util';
 
@@ -99,6 +100,7 @@ export const anthropicApiProvider: AgentProvider = {
   label: 'Anthropic API (key)',
   description: 'Calls the Claude API with a key from ANTHROPIC_API_KEY or the Keychain. Uses the digest plus three read-only lookups.',
   supportsThreadAsk: true,
+  supportsImages: true,
 
   async available() {
     return (await readApiKey()) ? { ok: true, detail: 'API key found' } : { ok: false, detail: 'No API key. Add one in Settings or set ANTHROPIC_API_KEY.' };
@@ -117,7 +119,7 @@ export const anthropicApiProvider: AgentProvider = {
     ];
     const messages: Anthropic.Beta.BetaMessageParam[] = [
       ...input.history.map((h): Anthropic.Beta.BetaMessageParam => ({ role: h.role, content: h.text })),
-      { role: 'user', content: input.question },
+      { role: 'user', content: claudeContent(input.question, input.images) },
     ];
 
     let inputTokens = 0;

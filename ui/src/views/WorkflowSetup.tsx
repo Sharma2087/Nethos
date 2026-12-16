@@ -28,7 +28,7 @@ export function WorkflowSetup({project,draft,apply,skip}:{project:Project;draft:
     .filter((line,i,all)=>line && (i===0 || !draft.check.split('\n').includes(String(line)))).join('\n');
   return <section className="workflow-setup">
     <div className="loop-actions"><strong>Set up with me</strong><button className="btn small ghost" type="button" onClick={skip}>Use manual setup</button></div>
-    <small>{project.root || project.name} · {project.commonDir && project.baseBranch?'Base '+project.baseBranch:'No verified base'}</small>
+    <small>{project.name}{project.commonDir && project.baseBranch ? ' · Compare against ' + project.baseBranch : ''}</small>
     <div className="loop-actions">{([['human','Code with review'],['observe','Observe only'],['separate','Separate agents']] as const).map(([id,label])=>
       <button key={id} type="button" className={'btn small '+(mode===id?'primary':'')} aria-pressed={mode===id} onClick={()=>setMode(id)}>{label}</button>)}</div>
     <div className="loop-actions"><label>Coding tool <select className="field" value={tool} onChange={e=>choose(e.target.value)}>
@@ -45,8 +45,7 @@ export function WorkflowSetup({project,draft,apply,skip}:{project:Project;draft:
     <label>Baseline check · manual<input className="field" maxLength={250} placeholder="Enter a test or a repeatable manual check" value={command} onChange={e=>setCommand(e.target.value)}/></label>
     {!!facts?.candidates.length && <div className="loop-actions"><small>Suggested from project files</small>{facts.candidates.map(c=><button key={c} type="button" className="btn small" onClick={()=>setCommand(c)}>{c}</button>)}</div>}
     {draft.reviewer && draft.reviewer!==reviewer && <small role="status">Applying this preset changes the current decision reviewer. You can change it again before saving.</small>}
-    <div className="setup-sequence">{(mode==='observe'?['Goal','Observe','Decide']:['Goal','Implement','Check','Review','Try to disprove']).map((s,i)=><span key={s}>{i+1} · {s}</span>)}</div>
-    <small>{mode==='separate'?'Confirm the implementing threads below. Preview may use the selected review provider and its usage allowance. ':'No model calls. '}The preset edits this draft only. No tool installation, repository changes or test execution. Baseline unverified.</small>
+    <small>{mode==='separate'?'Confirm the implementing threads below. Preview may use the selected review provider and its usage allowance. ':'No model calls. '}This edits your draft only. You’ll run the baseline check separately.</small>
     <div className="loop-actions"><button type="button" className="btn primary small" disabled={check.length>2000 || !example.trim()} onClick={()=>apply({check,reviewer})}>Apply to draft</button>
       <small>{check.length>2000?'Shorten the existing criterion first.':'Review the goal and select threads below, then save without starting.'}</small>
     </div>

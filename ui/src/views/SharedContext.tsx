@@ -256,7 +256,7 @@ export function SharedContext({ project, threads, selected, clearSelection, open
       {name(id)}
     </button>
   );
-  const sharing = 'Project Ask can use this brief. Connected threads receive it at check-in. Workflows use a copy you choose.';
+  const sharing = 'Set a shared goal and pin decisions for Project Ask and connected threads. Threads receive the brief at check-in. A workflow uses only the copy you select.';
   return (
     <>
       <button
@@ -571,7 +571,7 @@ export function SharedContext({ project, threads, selected, clearSelection, open
                       onRemove={(id) => void commit({ action: 'remove', id }, 'Removed from future briefings.')}
                     />
                     <small className="sc-note">
-                      <Icon name="info" size={15} />
+                      <Icon name="message" size={15} />
                       Check-ins show which threads received this brief. They don’t confirm action or approve a merge.
                     </small>
                     {!eligible.length && (
@@ -750,18 +750,13 @@ function ContextMap({
         {!state.pins.length && <small>Share an answer or review a thread’s reply.</small>}
         {state.pins.length < 3 && (
           <button className="link-quiet" disabled={busy || !!confirm} onClick={onBrowse}>
-            Browse decisions →
+            Browse sent replies →
           </button>
         )}
       </section>
       <section className="sc-goal">
         <h4>
-          <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
-            <path d="M2 20l14 7 14-7v4l-14 7-14-7z" fill="#619aff" />
-            <path d="M2 14l14 7 14-7v4l-14 7-14-7z" fill="#a288ff" />
-            <path d="M2 9l14-7 14 7-14 7z" fill="currentColor" />
-            <path d="M2 9l14 7 14-7v3l-14 7-14-7z" fill="#8571f5" />
-          </svg>
+          <Icon name="layers" size={16}/>
           {project.name}
         </h4>
         {state.goal && <strong>{state.goal}</strong>}

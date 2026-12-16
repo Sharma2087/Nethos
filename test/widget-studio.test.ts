@@ -62,6 +62,7 @@ test('custom page summaries follow filtered data, including rows beyond the visi
 
 test('open-ended widget chat, preview, refinement, stale data, restore and undo survive restarting',async t=>{
   const {Widgets,WidgetConflict}=await import('../src/core/widgets');
+  const {widgetVisualGuide,widgetWritingGuide}=await import('../src/core/widgets/designer');
   const {PROVIDERS}=await import('../src/core/agent');
   const {exportRecipe}=await import('../src/core/widgets/recipe');
   const configured={provider:'codex-cli',model:'fixture'};
@@ -80,7 +81,7 @@ test('open-ended widget chat, preview, refinement, stale data, restore and undo 
     return w;
   }
   let w=runtime();
-  const saved=await w.save({id:'studio-test',title:'Work',ask:'secret instruction',kind:'query',place:'Harbor',
+  const saved=await w.save({id:'studio-test',title:'Work',ask:'secret instruction',kind:'query',place:'Harbor',cols:4,
     view:'table',query:{source:'branches',groupBy:'project',measure:'ahead'},refreshMin:15},undefined,null);
   let expected=saved.spec;
   const open=()=>w.studio({action:'open',expected});
@@ -101,6 +102,10 @@ test('open-ended widget chat, preview, refinement, stale data, restore and undo 
     filter:'',includeRows:true,provider:configured,context:'different data'}),/data changed/);
   assert.equal(requests.length,0);
   await send('ask','Draft a plan for the review');
+  assert.ok(requests[0].system.includes(widgetVisualGuide));
+  assert.ok(requests[0].system.includes(widgetWritingGuide));
+  assert.doesNotMatch(requests[0].system,/Return one JSON object|widget-rows/);
+  assert.equal(JSON.parse(requests[0].context).widget.cols,undefined);
   assert.doesNotMatch(requests[0].context,/Confidential|secret instruction/);
   assert.match(state.turns[0].evidence![0].text,/Harbor/);
   assert.equal(state.preview,undefined);
@@ -111,6 +116,13 @@ test('open-ended widget chat, preview, refinement, stale data, restore and undo 
   assert.equal((await open()).turns.length,1);
   reply=JSON.stringify({kind:'layout',html:'<script>bad()</script>'});
   await assert.rejects(send('edit','Invalid fragment'),/supported HTML/);
+  const [proposal,repair]=requests.slice(-2);
+  assert.ok(proposal.system.includes(widgetVisualGuide));
+  assert.match(proposal.system,/kind layout/);
+  assert.doesNotMatch(proposal.system,/Return kind connector|For a written brief use/);
+  assert.equal(repair.system,proposal.system);
+  assert.equal(JSON.parse(proposal.context).widget.cols,4);
+  assert.doesNotMatch(proposal.context,/secret instruction|Confidential/);
   assert.equal((await open()).preview,undefined);
   const html='<article>Total {{sum.value}}</article><widget-rows searchable="true"><details><summary>{{label}}</summary>{{value}}</details></widget-rows>';
   reply=JSON.stringify({kind:'layout',title:'Directory',html});
@@ -124,6 +136,8 @@ test('open-ended widget chat, preview, refinement, stale data, restore and undo 
   reply=JSON.stringify({kind:'layout',title:'Review queue'});
   await send('edit','Shorten the title');
   assert.equal(state.preview?.spec.html,html);
+  assert.equal(state.preview?.spec.cols,4);
+  assert.equal(JSON.parse(requests.at(-1)!.context).widget.html,html);
   assert.match(requests.at(-1)!.context,/Draft a plan/);
   ahead=7;
   w=runtime();

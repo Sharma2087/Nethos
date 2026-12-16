@@ -611,30 +611,6 @@ label.check {
   padding: 18px 14px;
   text-align: center;
 }
-.hot {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 10px;
-}
-.hotcard {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--risk);
-  border-radius: 8px;
-  padding: 10px 12px;
-  cursor: pointer;
-}
-.hotcard.warn {
-  border-left-color: var(--warn);
-}
-.hotcard:hover {
-  border-color: var(--line-strong);
-}
-.hotcard .t {
-  font-weight: 600;
-  margin-bottom: 2px;
-}
-
 /* ---------- tables ---------- */
 .table {
   width: 100%;
@@ -703,49 +679,6 @@ label.check {
 }
 .ab .b {
   color: var(--warn);
-}
-
-/* ---------- signals ---------- */
-.sig {
-  display: flex;
-  gap: 12px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 10px 12px;
-  margin-bottom: 8px;
-  cursor: pointer;
-}
-.sig:hover {
-  border-color: var(--line-strong);
-}
-.sig .icon {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  font-weight: 800;
-  font-size: 12px;
-}
-.sig .icon.risk {
-  background: var(--risk-soft);
-  color: var(--risk);
-}
-.sig .icon.warn {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-.sig .icon.info {
-  background: var(--info-soft);
-  color: var(--info);
-}
-.sig .t {
-  font-weight: 600;
-}
-.sig .d {
-  color: var(--ink-2);
 }
 
 /* ---------- drawer ---------- */
@@ -1648,21 +1581,12 @@ textarea.field {
 }
 
 /* Since you looked */
-.since {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  padding: 8px 12px;
-  margin-bottom: 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--panel);
-  font-size: 13px;
-}
-.since-when {
-  font-weight: 600;
-}
+.since { color:var(--ink-2); font-size:13px; margin:4px 0; }
+.since summary, .since > div { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.since summary { cursor:pointer; width:fit-content; padding:6px 0; }
+.since summary::-webkit-details-marker { display:none; }
+.since[open] summary svg { transform:rotate(90deg); }
+.since > div { gap:6px 18px; margin:0 0 6px 20px; }
 .since .link-btn {
   width: auto;
   padding: 0;
@@ -1862,8 +1786,7 @@ textarea.field {
 .verdict.running .icon {
   background: var(--info);
 }
-.health-strip,
-.health-hero {
+.health-strip {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1880,30 +1803,8 @@ textarea.field {
 .health-strip:hover {
   border-color: var(--line-strong);
 }
-.health-strip.failing,
-.health-hero.failing {
+.health-strip.failing {
   border-color: var(--risk);
-}
-.health-hero .t {
-  font-weight: 600;
-}
-.health-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-.kvrow {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 0;
-  font-size: 12.5px;
-}
-.runs {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
 }
 .run {
   width: 22px;
@@ -1933,7 +1834,6 @@ textarea.field {
 }
 
 @media (max-width: 1100px) {
-  .health-grid,
   .fc-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2165,30 +2065,6 @@ a.tag {
 }
 .sec-h .small {
   font-weight: 400;
-}
-.card.item {
-  padding: 12px 14px;
-  border-left: 3px solid var(--warn);
-}
-.card.item.approval {
-  border-left-color: var(--info);
-}
-.card.item.handed {
-  border-left-color: var(--line-strong);
-  opacity: 0.85;
-}
-.item-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.item-title {
-  font-weight: 600;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .item-branch {
   display: inline-flex;
@@ -3085,6 +2961,8 @@ textarea.field.item-answer {
   gap: 8px;
   align-items: flex-start;
 }
+.tool-server-name > .brand-mark { margin-right: 6px; }
+.tool-server { max-width: 100%; overflow-wrap: anywhere; }
 .tool-server-name {
   font-size: 12px;
   font-weight: 600;
@@ -3096,6 +2974,8 @@ textarea.field.item-answer {
   gap: 4px 6px;
 }
 .tool-chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -3445,28 +3325,9 @@ body.home-resizing.ry * {
 }
 
 /* Connected tools */
-.tools-page {
-  max-width: 1040px;
-  margin: 0 auto;
-}
-.tools-intro {
-  margin-bottom: 14px;
-  max-width: 760px;
-}
-.tools-focus {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.tools-focus .field {
-  width: auto;
-  min-width: 160px;
-}
-.tools-count {
-  font-size: 12px;
-}
 .tools-connect {
-  margin-bottom: 14px;
+  margin-block: 16px;
+  scroll-margin-block: 16px;
 }
 .tools-connect-for {
   display: flex;
@@ -3646,40 +3507,6 @@ body.home-resizing.ry * {
   width: 7px;
   height: 7px;
 }
-.tool-guides {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 10px;
-  margin-bottom: 20px;
-}
-.tool-guide {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 12px 14px;
-}
-.tg-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.tg-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--ink-3);
-  text-align: right;
-}
-.tg-how {
-  font-size: 12.5px;
-  flex: 1;
-}
-
 /* ---------- folded sidebar (⌘\) ---------- */
 .app.side-collapsed {
   grid-template-columns: 76px 1fr;
@@ -3778,24 +3605,25 @@ body.home-resizing.ry * {
 }
 
 /* ---------- settings: where things are ---------- */
-.settings-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px;
+.settings-shortcuts {
+  container: shortcuts / inline-size;
   margin-bottom: 18px;
+  color: var(--ink-2);
+  font-size: 13px;
 }
-.settings-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel-2);
+.settings-shortcuts > div {
+  display: grid;
+  grid-template-columns: 20px minmax(0,1fr) auto;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
 }
-.settings-card .btn {
-  align-self: flex-start;
-  margin-top: 4px;
+.settings-shortcuts b { display: block; margin-bottom: 3px; color: var(--ink); font-size: 14px; }
+.settings-shortcuts .link-quiet { margin-right: 14px; }
+@container shortcuts (max-width: 520px) {
+  .settings-shortcuts > div { grid-template-columns: 20px minmax(0,1fr); }
+  .settings-shortcuts .btn { grid-column: 2; justify-self: start; }
 }
 .settings-note {
   margin-bottom: 8px;

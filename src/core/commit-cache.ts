@@ -17,7 +17,7 @@ export class CommitPathCache {
   private lastSave = 0;
   private timer?: ReturnType<typeof setTimeout>;
 
-  constructor(private limit: number, private maxPaths = Infinity) {}
+  constructor(private limit: number, private maxPaths = Infinity, private version = 1) {}
 
   /** Changing the folder resets the in-memory cache too, so scratch runs cannot share state. */
   configure(file?: string): void {
@@ -52,7 +52,7 @@ export class CommitPathCache {
       const saved: unknown = JSON.parse(readFileSync(this.file, 'utf8'));
       if (!saved || typeof saved !== 'object') return;
       const rows = saved as { v?: unknown; entries?: unknown };
-      if (rows.v !== 1 || !Array.isArray(rows.entries) || !rows.entries.every((r) => Array.isArray(r) && r.length === 2 && this.valid(r[0], r[1]))) return;
+      if (rows.v !== this.version || !Array.isArray(rows.entries) || !rows.entries.every((r) => Array.isArray(r) && r.length === 2 && this.valid(r[0], r[1]))) return;
       this.entries = new Map(rows.entries as [string, string[]][]);
       this.trim();
     } catch {
@@ -96,7 +96,7 @@ export class CommitPathCache {
     const tmp = `${this.file}.${process.pid}.tmp`;
     try {
       mkdirSync(path.dirname(this.file), { recursive: true });
-      writeFileSync(tmp, JSON.stringify({ v: 1, entries: [...this.entries] }) + '\n', { mode: 0o600 });
+      writeFileSync(tmp, JSON.stringify({ v: this.version, entries: [...this.entries] }) + '\n', { mode: 0o600 });
       renameSync(tmp, this.file);
       this.dirty = false;
     } catch {
@@ -108,7 +108,7 @@ export class CommitPathCache {
 }
 
 export const changedCommitCache = new CommitPathCache(2000, 3000);
-export const mergeCommitCache = new CommitPathCache(5000);
+export const mergeCommitCache = new CommitPathCache(5000, Infinity, 2);
 
 /** Called once by server startup, with its own data/cache folder. Loading remains lazy. */
 export function configureCommitCaches(cacheDir: string): void {

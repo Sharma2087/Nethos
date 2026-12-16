@@ -159,6 +159,7 @@ test('directions use the requested destination, real control labels and linked a
   const {handbookAnswer,articleText,askGuideReference,askGuideInstructions} = await import('../src/core/guide-handbook');
   for (const [question,topic,control] of [
     ['How do I get from Plan to my Claude usage?', 'usage', 'Reread snapshot'],
+    ['How do I use the Release blockers widget?', 'widgets', 'Source data'],
     ['How can I share a widget with a teammate?', 'widgets', 'Copy configuration'],
     ['How do I copy a graph as an image?', 'widgets', 'Copy image'],
     ['How can I share this chart as an image?', 'widgets', 'Copy image'],
@@ -192,7 +193,9 @@ test('directions use the requested destination, real control labels and linked a
   }
   assert.equal(askGuideReference('How can I share a widget?', 'home'),'widgets');
   assert.equal(askGuideReference('Where can I see my Claude usage?', 'ask'),'usage');
+  assert.equal(askGuideReference('How do I get from here to Threads?', 'home'),'chats');
   assert.equal(askGuideReference('How do I get from here to Chats?', 'home'),'chats');
+  assert.match(handbookAnswer('How do I get from here to Threads?', 'home').answer, /Project → Threads/);
   assert.equal(askGuideReference('Which work can I merge next?', 'ask'),undefined);
   assert.equal(askGuideInstructions('How do I debug a flaky test?', 'ask'),'');
   assert.match(askGuideInstructions('How do I share a widget?', 'ask'),/Copy configuration/);
@@ -224,7 +227,7 @@ test('the examples printed in the manual open the right task and give numbered l
     .filter(line => line.startsWith('| ') && line.includes('?')).map(line => line.split('|')[1].trim());
   const expected = [
     ['home','Explore sample workspace'], ['home','Copy agent guide'], ['tools','Set up an agent'],
-    ['home','Needs you'], ['coordinate','Shared context'], ['coordinate','Waiting for reply'],
+    ['home','Waiting on you'], ['coordinate','Shared context'], ['coordinate','Waiting for reply'],
     ['coordinate','AGENTS.md'], ['health','Branch overlap'], ['plan','Merge order'],
     ['usage','Refresh usage'], ['settings','Background checks'], ['coordinate','Intelligent integration'],
     ['health','Review both branches'],
@@ -274,7 +277,7 @@ test('offline help distinguishes Slack provider choice from direct tokens and fo
   assert.equal(slack.destination,'inbox');
   assert.match(slack.answer,/Only Direct Slack/);
   assert.match(slack.answer,/Preview read/);
-  assert.match(handbookAnswer('How do I follow our Jira sprint?', 'plan').answer,/Track work for forecasts/);
+  assert.match(handbookAnswer('How do I follow our Jira sprint?', 'plan').answer,/Track in Plan/);
 });
 
 test('Inbox help explains the reply boundary and optional context',async()=>{
@@ -283,4 +286,53 @@ test('Inbox help explains the reply boundary and optional context',async()=>{
   assert.equal(reply.destination,'inbox');
   assert.match(reply.answer,/Copy draft/);
   assert.match(reply.answer,/shared project brief/);
+});
+
+test('the project guide routes decisions, cleanup and branch inspection to their own views', async () => {
+  const { articleText } = await import('../src/core/guide-handbook');
+  const { tutorialsFor } = await import('../ui/src/views/tutorials');
+  assert.match(articleText('work'),/Project → Branches/);
+  assert.match(articleText('coordinate'),/Review queue/);
+  assert.match(articleText('overview'),/Merge conflicts above Project details/);
+  assert.equal(tutorialsFor('threads')[0].path,'Review queue');
+  assert.equal(tutorialsFor('timeline')[0].path,'History');
+  assert.equal(tutorialsFor('decisions')[0].path,'History → Replies to questions');
+  assert.equal(tutorialsFor('review')[0].path,'Review old threads');
+});
+
+test('Sprint help explains the blocker without changing project scope or setup', async () => {
+  const { handbookAnswer, askGuideReference } = await import('../src/core/guide-handbook');
+  const { tutorialsFor, tutorialPath, preferredLesson } = await import('../ui/src/views/tutorials');
+  const plan = tutorialsFor('plan');
+  const sprint = plan[preferredLesson(plan,'sprint')];
+  assert.equal(tutorialPath(sprint), 'Plan → Sprint');
+  assert.equal(sprint, tutorialsFor('sprint')[0]);
+  assert.match(sprint.steps[1][1], /Blocked by HARBOR-8/);
+  assert.equal(sprint.steps[2][1], 'Back to HARBOR-7');
+  for (const question of ['How do I filter sprint issues?', 'How do I see Jira comments?', 'Which Jira blockers are in progress?']) {
+    const { answer } = handbookAnswer(question,'home');
+    assert.match(answer,/Project → Plan → Sprint/);
+    assert.match(answer,/Blocking others/);
+    assert.match(answer,/five recent comments/);
+    assert.doesNotMatch(answer,/Add source/);
+  }
+  assert.equal(askGuideReference('How can I follow our Jira sprint?', 'ask'), 'plan');
+  assert.equal(askGuideReference('Which Jira blockers are in progress?', 'ask'), undefined);
+});
+
+test('the guide distinguishes service discovery from grants, priority from merges, and history from conflicts', async () => {
+  const { handbookAnswer } = await import('../src/core/guide-handbook');
+  for (const [question,destination,control] of [
+    ['How do I use the info icon?', 'home', 'Reference'],
+    ['How can I find connected tools?', 'tools', 'Check again'],
+    ['Where do I restore a thread?', 'chats', 'Stopped tracking'],
+    ['How do I use Merge first?', 'chats', 'Clear priority'],
+    ['Where is merge history?', 'health', 'View history'],
+    ['How do I know a branch already merged?', 'work', 'Matching patches'],
+    ['How do I compare conflicts with the base?', 'health', 'Plan → Merge order'],
+  ] as const) {
+    const answer = handbookAnswer(question,'home');
+    assert.equal(answer.destination,destination,question);
+    assert.ok(answer.answer.includes(control), question);
+  }
 });

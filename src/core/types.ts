@@ -62,12 +62,26 @@ export interface Session {
   activity?: Activity;
   /** Closed in Nethos: no longer tracked here (the tool itself is untouched). */
   closed?: boolean;
+  /** Explicit local tracking, distinct from the legacy hide-until-activity flag. */
+  tracking?: 'kept' | 'stopped';
+  trackingIdentity?: string;
+}
+
+export interface ThreadTrackingChange {
+  project: string;
+  id: string;
+  identity: string;
+  expected: 'auto' | 'kept' | 'stopped';
+  action: 'keep' | 'stop' | 'auto' | 'restore' | 'recover' | 'forget';
+  updatedAt: number;
 }
 
 /** A question an agent put to you with set answers (Claude's wrap-up ask, AskUserQuestion). */
 export interface TurnQuestion {
   text: string;
   options: string[];
+  /** Explanations in option order, never part of the answer text. */
+  descriptions?: string[];
 }
 
 /**
@@ -124,10 +138,9 @@ export interface Worktree {
 
 /**
  * Where a branch is in its life. The open states are the work that still needs
- * attention; `merged` (nothing left that base lacks) and `closed` (closed in
- * Nethos) are hidden unless asked for.
+ * attention. A missing local ref is unavailable, never evidence of a merge.
  */
-export type BranchState = 'working' | 'active' | 'ready' | 'stalled' | 'merged' | 'closed';
+export type BranchState = 'working' | 'active' | 'ready' | 'stalled' | 'merged' | 'closed' | 'unavailable';
 
 export interface Branch {
   workingSeenAt?: number;
@@ -139,9 +152,15 @@ export interface Branch {
   head?: string;
   lastCommitAt?: number;
   upstream?: string;
-  /** Commits on this branch that base has no copy of (rebased or cherry-picked copies count as landed) / on base not on this branch. */
+  /** Exact commit differences from the selected local base, across all parents. */
   ahead?: number;
   behind?: number;
+  /** Equivalent non-merge patches still have distinct commit IDs. */
+  matchingPatches?: number;
+  /** Same tracked content at both tips, despite distinct history (for example, a squash). */
+  sameTree?: boolean;
+  /** First local merge containing this tip. Carrier is a local ref at its second parent. */
+  inclusion?: { merge: string; carrier?: string; via?: string };
   isBase: boolean;
   worktrees: string[];
   sessionIds: string[];
@@ -184,6 +203,8 @@ export interface Signal {
 }
 
 export interface Project {
+  mergePriority?: import('./merge-priority').MergePriority;
+  missingThreads?: { id: string; title: string; tool: ToolId; identity: string; mode: 'kept' | 'stopped' }[];
   /** The repo's common git dir; `def:<id>` for a project of yours with no repository. */
   id: string;
   name: string;
@@ -195,6 +216,8 @@ export interface Project {
   baseBranch: string;
   /** Last manual choice, including a saved branch that has since disappeared. */
   baseBranchOverride?: string;
+  /** Temporary comparison for this Nethos process. Never written to settings. */
+  sessionBaseBranch?: string;
   /** Local branch names, including branches outside the activity window. */
   baseBranchChoices?: string[];
   defaultBaseBranch?: string;

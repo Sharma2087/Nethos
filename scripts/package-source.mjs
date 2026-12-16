@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import {dirname, join, posix} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import ts from 'typescript';
 
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
 const read = name => readFileSync(name,'utf8');
@@ -31,6 +32,18 @@ if (listed.size !== files.length || !['LICENSE','package.json','package-lock.jso
     '.github/ISSUE_TEMPLATE/bug.yml','.github/ISSUE_TEMPLATE/feature.yml',
     'README.md','ui/public/Nethos-Agent-Guide.md','ui/public/Nethos-Field-Guide.pdf','ui/public/Nethos-Manual.md'].every(f=>listed.has(f))) {
   throw Error('Incomplete or duplicate source list');
+}
+// The working directory can contain private files absent from the published tree.
+// Check static and type-only imports against the manifest without adding files to it.
+function checkImports(name, bytes) {
+  if (!/\.tsx?$/.test(name)) return;
+  for (const {fileName} of ts.preProcessFile(bytes.toString('utf8'), true, true).importedFiles) {
+    if (!fileName.startsWith('.')) continue;
+    const target = posix.join(posix.dirname(name), fileName.split('?')[0]);
+    if (!['', '.ts', '.tsx', '/index.ts', '/index.tsx'].some(ext => listed.has(target + ext))) {
+      throw Error('Missing public import in ' + name + ' → ' + fileName);
+    }
+  }
 }
 const out = process.env.NETHOS_SOURCE_OUT || 'release/source';
 mkdirSync(out,{recursive:true});
@@ -61,6 +74,7 @@ try {
     } else {
       if (!info.isFile()) throw Error('Expected source file: '+name);
       const bytes = readFileSync(name);
+      checkImports(name,bytes);
       if (/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/.test(bytes.toString('latin1'))) {
         throw Error('Review private material in '+name);
       }

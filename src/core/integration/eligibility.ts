@@ -65,9 +65,9 @@ export function eligibility(
       blockers.add('Select two open feature branches at their current commits.');
       continue;
     }
-    if (branch.dirty) blockers.add(tip.branch + ' has uncommitted edits.');
+    if (branch.dirty) blockers.add('Finish or set aside the uncommitted edits on ' + tip.branch + '.');
     const linked = linkedReviewThreads(project, snapshot.sessions, tip);
-    if (!linked.length) blockers.add('No unambiguous owner for ' + tip.branch + '.');
+    if (!linked.length) blockers.add('No source thread is linked to ' + tip.branch + '. Review the commits manually or watch for changes.');
     if (linked.length > 4) blockers.add(tip.branch + ' exceeds the four-thread review limit.');
     const memberIds = new Set(branch.sessionIds);
     const members = snapshot.sessions.filter((s) => memberIds.has(s.id));
@@ -154,7 +154,10 @@ export interface Inspection {
   gate: Eligibility;
   project: Project;
 }
-export async function inspect(snap: Snapshot, pair: ConflictPair, policy: LoopPolicy): Promise<Inspection> {
+// Keep at most one review packet per active watch, in memory only. Always
+// reread local refs, working copies, completion reports and ownership first.
+export interface WatchCache { key?: string; facts?: ReviewContext }
+export async function inspect(snap: Snapshot, pair: ConflictPair, policy: LoopPolicy, cache?: WatchCache): Promise<Inspection> {
   const project = snap.projects.find((p) => p.id === pair.project);
   if (!project || snap.projects.some((p) => p !== project && p.slug === project.slug))
     throw new ChangedInputs('Reopen this comparison in a unique project.');
@@ -192,10 +195,16 @@ export async function inspect(snap: Snapshot, pair: ConflictPair, policy: LoopPo
       stamps.push([owner.id, info?.mtimeMs, info?.size]);
     }
   }
-  const facts = await gatherReview(project, pair, snap.sessions);
+  const key = cache && digest([gate.guard, gate.blockers, stamps, project.root,
+    snap.sessions.filter(s => sides.some(side => gate.owners[side].some(o => o.id === s.id)))
+      .map(s => [s.id, s.transcriptPath, s.firstPrompt, s.cwd, s.closed])]);
+  const facts = cache?.key === key && cache?.facts ? cache.facts : await gatherReview(project, pair, snap.sessions);
   await verifyPair(project, pair);
+  if ((await localHeads(project)).get(gate.base) !== gate.baseHead)
+    throw new ChangedInputs('The integration base moved during review.');
+  if (cache && facts.git !== 'unknown' && !facts.limits.length) Object.assign(cache, { key, facts });
   if (facts.git === 'unknown' || facts.limits.length || !facts.base || facts.dirty.length)
-    gate.blockers.push('The review has coverage gaps. Inspect the comparison first.');
+    gate.blockers.push('The review covers only part of the change. Inspect the remaining files in the comparison.');
   if (facts.files.some((f) => f.pinnedDigest))
     gate.blockers.push('Reconcile generated inputs and verify the digest manually.');
   if (facts.base && facts.base !== gate.baseHead)
@@ -206,7 +215,7 @@ export async function inspect(snap: Snapshot, pair: ConflictPair, policy: LoopPo
         (owner) => !facts.sources.some((s) => s.kind === 'thread' && s.side === side && s.threadId === owner.id),
       )
     )
-      gate.blockers.push('Missing original thread evidence on ' + pair[side].branch + '.');
+      gate.blockers.push('Rescan to find the original thread for ' + pair[side].branch + ' or review the commits manually.');
   for (const side of sides)
     if (
       gate.owners[side].some(

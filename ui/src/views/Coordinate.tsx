@@ -2,17 +2,17 @@
 // SPDX-License-Identifier: MIT
 
 import { comparePriority,reviewPriorities,type Priority } from '../../../src/core/coord/priority';
-import { workingAt } from '../format';
+import { workingAt, statusChip, ago, since } from '../format';
 import { useViewSection } from './ViewHelp';
 import { Icon } from '../icons';
-import { StatusChip } from '../StatusChip';
+import { useStatusClock } from '../StatusChip';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type CoordEvent, type CoordView, type Decision, type InboxItem, type Project, type RecordNote, type ThreadView, type WorkView } from '../api';
+import { api, type CoordEvent, type CoordView, type Decision, type InboxItem, type Project, type ThreadView, type WorkView } from '../api';
 import { Spinner, ToolTag, toolLabel } from '../bits';
-import { ago, shortPath } from '../format';
-import { decisionCopy, type DecisionEntry, groupWorkingThreads } from '../coordinateThreads';
+import { threadsForReview } from '../coordinateThreads';
 import { Markdown } from '../markdown';
-import { ProjectThreadLinks } from './ProjectThreadLinks';
+import { plain } from '../overviewFocus';
+import { questionFocus } from '../threadMessaging';
 import { EvidenceDetails } from './ThreadEvidence';
 import { DepGraph, featureNode } from './DepGraph';
 import type { Track } from './Work';
@@ -31,6 +31,7 @@ interface Props {
   sources: import('../api').SourceHealth[];
   startInLoop: boolean;
   openMergeOrder?:()=>void;
+  openFeatures?:()=>void;
   guidedSetup?:()=>void;
   exploreWorkflow: () => void;
   openProjectLoop: (id: string) => void;
@@ -73,72 +74,95 @@ function useAct(project: Project, setCoord: (c: CoordView) => void, notify: (m: 
   return { busy, act };
 }
 
-function ItemCard({ item, t, project, coord, rank,  setCoord, notify, askThread, openBranch, openThread }: { item: InboxItem; t?: ThreadView; coord:CoordView; rank?:Priority } & Pick<Props, 'project' | 'setCoord' | 'notify' | 'askThread' | 'openBranch' | 'openThread'>) {
+function RequestRow({ item, t, project, coord, rank, expanded, toggle, setCoord, notify, askThread, openBranch, openThread }: {
+  item: InboxItem; t?: ThreadView; coord:CoordView; rank?:Priority; expanded:boolean; toggle:()=>void;
+} & Pick<Props, 'project' | 'setCoord' | 'notify' | 'askThread' | 'openBranch' | 'openThread'>) {
   const { busy, act } = useAct(project, setCoord, notify);
   const tool = toolLabel(item.tool);
   const related=item.kind==='asked' && t?.feature ? coord.threads.filter(o=>o.id!==t.id && o.waitsOn.some(w=>!w.done && w.id===t.feature!.id && (!w.pendingItem || w.pendingItem===item.id))) : [];
   const handed = item.status === 'handed';
+  const focus = item.kind === 'asked' && questionFocus(item.question);
+  const heading = focus ? focus.headline : item.kind === 'approval' ? item.title : plain(item.question);
+  const detail = (rank && rank.tier > 0 ? rank.reason : '') || (focus && focus.line) || (item.title !== heading ? item.title : item.branch);
+  const inferred = item.kind === 'asked' && !t?.question?.text;
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <div className={`card item ${item.kind}${handed ? ' handed' : ''}`}>
-      <div className="item-head">
-        <ToolTag tool={item.tool} />
-        <button className="item-title link-title" title={`${item.title} · open the thread`} onClick={() => openThread(item.threadId)}>
-          {item.title}
+    <div className="coord-request" onKeyDown={e => {
+      if (e.key === 'Escape' && expanded && !e.defaultPrevented && e.target instanceof Element &&
+          !e.target.closest('dialog,details[open],select,input,textarea')) {
+        e.stopPropagation();
+        trigger.current?.focus();
+        toggle();
+      }
+    }}>
+      <div className="request-header">
+        <button type="button" className="activity-toggle" ref={trigger} onClick={toggle} aria-expanded={expanded}
+          aria-label={(expanded ? 'Hide details for ' : 'Show details for ') + item.title}>
+          <Icon name={expanded ? 'chevronDown' : 'chevronRight'} size={15}/>
         </button>
-        <span className="spacer" />
-        <StatusChip status={t?.status} />
-      </div>
-      <div className="item-where">
-        {item.branch && (
-          <button className="link-quiet mono item-branch" onClick={() => openBranch(item.branch!)}>
-            <Icon name="branch" size={14} />{item.branch}
-          </button>
-        )}
-        {t?.feature && <span className="muted">{t.feature.title}</span>}
-      </div>
+        <button type="button" className="request-open" onClick={() => openThread(item.threadId)}
+          aria-label={['Open thread', tool, item.title, heading !== item.title && heading].filter(Boolean).join(' · ')}>
 
-      <div className="item-q">
-        {item.kind === 'approval' ? <>{tool} is waiting on {item.question}. Answer it in {tool}.</> : <Markdown text={item.question} />}
-      </div>
-      {rank && rank.tier>0 && <p className="small muted">{rank.reason}</p>}
-      {related.length>0 && !handed && <details className="wm-options"><summary>Confirm a dependency</summary>
-        <p className="small muted">Only link a thread that needs this exact answer. A new observation on either side clears the link.</p>
-        <select aria-label="Thread that needs this answer" className="field" disabled={!!busy} value={item.prerequisite?.thread??''}
-          onChange={e=>act('link','priority',{operation:'dependency',item:item.id,thread:e.target.value})}>
-          <option value="">Feature link only</option>
-          {related.map(v=><option key={v.id} value={v.id}>{v.tool} · {v.title} · {v.branch||v.cwd} · {v.id.slice(-8)}</option>)}
-        </select>
-      </details>}
-      <EvidenceDetails key={item.threadId} project={project.id} thread={item.threadId} dependenciesOnly openThread={openThread} />
-      <div className="item-actions">
-        <button className="btn small primary" onClick={() => openThread(item.threadId)}>
-          {item.kind === 'approval' ? 'Review approval' : handed ? 'Review reply' : 'Reply'}
+          <ToolTag tool={item.tool} />
+          <span className="request-copy">
+            <strong title={heading}>{heading}</strong>
+            {detail && <span title={detail}>{detail}</span>}
+          </span>
+          <span className="request-state">{handed ? 'Check reply' : inferred ? 'Possible question' : item.kind === 'approval' ? 'Approval' : 'Question'}</span>
+          <span className="request-go">Open thread <Icon name="chevronRight" size={14}/></span>
         </button>
-        <button className="btn small ghost" onClick={() => askThread(item.threadId)}>Ask about this thread</button>
-        <span className="spacer" />
-        {!handed && <button className="btn small ghost" disabled={!!busy} onClick={()=>act('pin','priority',{item:item.id,operation:item.reviewPin?'unpin':'pin'})}>{item.reviewPin?'Unpin':'Review next'}</button>}
-        {handed && <span className="muted small">Previously copied. Check the conversation in {tool}.</span>}
-        <button className="btn small ghost" disabled={!!busy} onClick={() => act('dismiss','resolve',{item:item.id,action:'dismissed'},'Set aside.')}>Set aside</button>
       </div>
+      {expanded && <div className="request-body">
+          <div className="item-where">
+            {item.branch && (
+              <button className="link-quiet mono item-branch" onClick={() => openBranch(item.branch!)}>
+                <Icon name="branch" size={14} />{item.branch}
+              </button>
+            )}
+            {t?.feature && <span className="muted">{t.feature.title}</span>}
+          </div>
+
+          <div className="item-q">
+            {item.kind === 'approval' ? <>{tool} is waiting on {item.question}. Answer it in {tool}.</> :
+              focus ? focus.paragraphs.map((sentence, index) => <p key={index}>{sentence}</p>) : <Markdown text={item.question} />}
+          </div>
+          {related.length>0 && !handed && <details className="wm-options"><summary>Confirm a dependency</summary>
+            <p className="small muted">Only link a thread that needs this exact answer. A new observation on either side clears the link.</p>
+            <select aria-label="Thread that needs this answer" className="field" disabled={!!busy} value={item.prerequisite?.thread??''}
+              onChange={e=>act('link','priority',{operation:'dependency',item:item.id,thread:e.target.value})}>
+              <option value="">Feature link only</option>
+              {related.map(v=><option key={v.id} value={v.id}>{v.tool} · {v.title} · {v.branch||v.cwd} · {v.id.slice(-8)}</option>)}
+            </select>
+          </details>}
+          <EvidenceDetails key={item.threadId} project={project.id} thread={item.threadId} dependenciesOnly openThread={openThread} />
+          <div className="item-actions">
+            <button className="btn small ghost" onClick={() => askThread(item.threadId)}>Ask about this thread</button>
+            <span className="spacer" />
+            {!handed && <button className="btn small ghost" disabled={!!busy} onClick={()=>act('pin','priority',{item:item.id,operation:item.reviewPin?'unpin':'pin'})}>{item.reviewPin?'Unpin':'Review next'}</button>}
+            {handed && <span className="muted small">{item.requestedAt ? 'Turn requested. Waiting for the reply to appear.' : 'Previously copied. Check the conversation in ' + tool + '.'}</span>}
+            <button className="btn small ghost" disabled={!!busy} onClick={() => act('dismiss','resolve',{item:item.id,action:'dismissed'},'Set aside.')}>Set aside</button>
+          </div>
+      </div>}
     </div>
   );
 }
 
-function ThreadRow({ t, openThread, grouped = false }: { t: ThreadView; openThread: Props['openThread']; grouped?: boolean }) {
+function ThreadRow({ t, openThread }: { t: ThreadView; openThread: Props['openThread'] }) {
   const blocked = t.waitsOn.filter((detail) => !detail.done);
-  const context = grouped ? '' : t.feature?.title ?? t.branch ?? '';
+  const context = t.feature?.title ?? t.branch ?? '';
   const line = workingAt(t.status, Date.now())
     ? t.running ? `Running ${t.running.tool}${forHow(t.running.since)}` : ''
     : headline(t.reply) || '';
+  const status = statusChip(t.status, useStatusClock());
   const updated = t.phase === 'working' ? t.updatedAt : t.since;
   return (
     <button type="button" className="coord-thread-row" onClick={() => openThread(t.id)}>
       <span className="coord-thread-name">
         <strong title={t.title}>{t.title}</strong>
-        <span className="coord-thread-line muted">{context && `${context} · `}{line.length > 150 ? `${line.slice(0, 149)}…` : line}</span>
+        {(context || line) && <span className="coord-thread-line muted">{context}{context && line && ' · '}{line.length > 150 ? `${line.slice(0, 149)}…` : line}</span>}
       </span>
       <span className="coord-thread-meta">
-        <StatusChip status={t.status} />
+        <span className="request-state" title={status.title}>{status.word}</span>
         <ToolTag tool={t.tool} />
         {!!blocked.length && <span className="tag warn" title={blocked.map((item) => item.title).join(', ')}>{blocked.length} blocker{blocked.length === 1 ? '' : 's'}</span>}
         {!!t.queued && <span className="tag" title="Messages waiting for the next check-in">{t.queued} queued</span>}
@@ -174,80 +198,26 @@ function WaitGraph({ coord, work, openFeature, projectName }: { projectName: str
   );
 }
 
-function Threads(p: Props) {
-  const { coord, track } = p;
+function ReviewQueue(p: Props & { waits: ThreadView[] }) {
+  const { coord, waits } = p;
   const byThread = new Map(coord.threads.map((t) => [t.id, t]));
-  const waits = coord.threads.filter(t => t.status?.status === 'needs-you');
+  const [expanded, expand] = useState<string>();
   const waitIds = new Set(waits.map(t => t.id));
   const ranks=reviewPriorities(coord.threads);
-  const waiting = coord.items.filter(i => waitIds.has(i.threadId) && (i.status === 'open' || i.status === 'handed')).sort((a,b)=>comparePriority(ranks.get(a.threadId)!,ranks.get(b.threadId)!));
+  const inferred = (item: InboxItem) => item.kind === 'asked' && !byThread.get(item.threadId)?.question?.text;
+  const waiting = coord.items.filter(i => waitIds.has(i.threadId) && byThread.get(i.threadId)?.item === i.id &&
+    (i.status === 'open' || i.status === 'handed'))
+    .sort((a, b) => {
+      const first = ranks.get(a.threadId)!, second = ranks.get(b.threadId)!;
+      return second.tier - first.tier || Number(inferred(a)) - Number(inferred(b)) || comparePriority(first, second);
+    });
   const itemIds = new Set(waiting.map(i => i.threadId));
-  const working = coord.threads.filter(t => workingAt(t.status, Date.now()));
-  const workingGroups = groupWorkingThreads(working, p.project.branches);
-  const finished = coord.threads.filter(t => t.status?.status === 'handed-back' || t.status?.status === 'stopped').sort((a,b) => b.since-a.since);
-  const shownIds = new Set([...working,...finished,...waits].map(t => t.id));
-  const quiet = coord.threads.filter(t => !shownIds.has(t.id));
-  const [all, setAll] = useState(false);
-  const [confirmHide, setConfirmHide] = useState<Set<string>>();
-  const shown = all ? finished : finished.slice(0, 8);
-  const matchingConfirmation = confirmHide?.size === finished.length && finished.every((thread) => confirmHide.has(thread.id));
-
   return (
-    <>
-      {waits.length > 0 && <section className="coord-sec">
-        <h3 className="sec-h">
-          Needs you <span className="n">{waits.length}</span>
-        </h3>
-        {waiting.map((i) => <ItemCard key={`${i.id}:${i.draft?.at ?? 0}:${i.status}`} item={i} rank={ranks.get(i.threadId)} t={byThread.get(i.threadId)} {...p} />)}
-        {waits.filter(t => !itemIds.has(t.id)).map(t => <ThreadRow key={t.id} t={t} openThread={p.openThread} />)}
-      </section>}
-
-      {working.length > 0 && <section className="coord-sec">
-        <h3 className="sec-h">
-          Working <span className="n">{working.length}</span>
-        </h3>
-        <div className="coord-thread-list">
-          {workingGroups.map((group) => group.threads.length === 1 ? (
-            <ThreadRow key={group.threads[0].id} t={group.threads[0]} openThread={p.openThread} />
-          ) : (
-            <section key={group.key} className="coord-thread-group">
-              <h4 title={group.checkout || group.label}>{group.label}{group.checkout && <span className="muted"> · {shortPath(group.checkout)}</span>} <span className="muted num">{group.threads.length}</span></h4>
-              {group.threads.map((t) => <ThreadRow key={t.id} t={t} openThread={p.openThread} grouped />)}
-            </section>
-          ))}
-        </div>
-      </section>}
-
-      {!coord.threads.length && <div className="empty small">No threads are waiting or working.</div>}
-      {finished.length > 0 && <details className="coord-sec coord-thread-disclosure" onToggle={(event) => { if (!event.currentTarget.open) setConfirmHide(undefined); }}>
-        <summary className="coord-thread-summary"><span className="coord-thread-chevron" aria-hidden="true" /> Handed back <span className="muted num">{finished.length}</span></summary>
-        <div className="coord-thread-list">
-          {shown.map((t) => <ThreadRow key={t.id} t={t} openThread={p.openThread} />)}
-        </div>
-        <div className="coord-history-actions">
-          {finished.length > shown.length ? <button className="btn small ghost" onClick={() => setAll(true)}>Show {finished.length - shown.length} more</button> : null}
-          {all && finished.length > 8 ? <button className="btn small ghost" onClick={() => setAll(false)}>Show fewer</button> : null}
-          {finished.length > 1 && (
-            <button
-              className={`btn small ${matchingConfirmation ? '' : 'ghost'}`}
-              title="Stop tracking these here. Each stays in its tool, and a new message brings it back."
-              onBlur={() => setConfirmHide(undefined)}
-              onClick={() => {
-                const sessions = finished.map((thread) => thread.id);
-                if (!matchingConfirmation) return setConfirmHide(new Set(sessions));
-                setConfirmHide(undefined);
-                track({ sessions, closed: true });
-              }}
-            >
-              {matchingConfirmation ? `Confirm hide ${finished.length} threads` : `Hide all ${finished.length} from tracking`}
-            </button>
-          )}
-        </div>
-      </details>}
-      {p.work && <WaitGraph projectName={p.project.name} coord={coord} work={p.work} openFeature={p.openFeature} />}
-      {quiet.length > 0 && <details className="coord-sec"><summary>Other threads · {quiet.length}</summary>
-        {quiet.map(t => <ThreadRow key={t.id} t={t} openThread={p.openThread} />)}</details>}
-    </>
+    <section aria-label="Threads waiting for input" className="coord-sec coord-queue">
+      {waiting.map((i) => <RequestRow key={`${i.id}:${i.draft?.at ?? 0}:${i.status}`} item={i} rank={ranks.get(i.threadId)} t={byThread.get(i.threadId)}
+        expanded={expanded===i.id} toggle={()=>expand(id=>id===i.id ? undefined : i.id)} {...p} />)}
+      {waits.filter(t => !itemIds.has(t.id)).map(t => <ThreadRow key={t.id} t={t} openThread={p.openThread} />)}
+    </section>
   );
 }
 
@@ -277,53 +247,90 @@ function useThreadReview(projectId: string, stamp: number) {
 function ThreadReview(p: Props & { reviewState: ReturnType<typeof useThreadReview> }) {
   const { days, setDays, review, error, loading, load } = p.reviewState;
   const [changing, setChanging] = useState<string>();
-  const [undo, setUndo] = useState<{ id: string; title: string }>();
-  const change = async (id: string, title: string, closed: boolean) => {
-    setChanging(id);
+  const [undo, setUndo] = useState<{ ids: string[]; title: string }>();
+  const [confirm, setConfirm] = useState<string>();
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const change = async (ids: string[], title: string, closed: boolean) => {
+    if (!ids.length || changing) return;
+    setConfirm(undefined);
+    setChanging(ids[0]);
     try {
       if (closed) {
         const latest = await api.coordReview(p.project.id, days);
-        if (!latest.threads.some((thread) => thread.id === id && thread.canHide)) throw new Error('This thread needs another look before hiding. Refresh its review.');
+        if (!mounted.current) return;
+        const available = new Set(latest.threads.filter(thread => thread.canHide).map(thread => thread.id));
+        if (!ids.every(id => available.has(id))) throw new Error('A thread changed. Refresh the review before hiding it.');
       }
-      await api.track(p.project.id, { sessions: [id], closed });
-      setUndo(closed ? { id, title } : undefined);
-      p.notify(closed ? 'Hidden from tracking in Nethos. New activity brings it back.' : 'Tracking this thread again.');
-      p.setCoord(await api.coord(p.project.id));
-      await load(true);
+      await api.track(p.project.id, { sessions: ids, closed });
+      // Refresh the shared cache even if the user returned to the queue.
+      const refreshed = load(true);
+      if (mounted.current) {
+        setUndo(closed ? { ids, title } : undefined);
+        p.notify(closed ? 'Hidden from tracking. New activity brings the work back.' : 'Tracking again.');
+        const current = await api.coord(p.project.id);
+        if (mounted.current) p.setCoord(current);
+      }
+      await refreshed;
     } catch (e) { p.notify(String((e as Error).message ?? e)); }
     finally { setChanging(undefined); }
   };
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLowerCase();
+  const matches = review?.threads.filter(t => !needle || [t.title, t.tool, t.branch].some(v => v?.toLowerCase().includes(needle)));
   const groups = [
-    { title: 'Recorded branches landed', kinds: ['merged'], help: 'Known inactive threads with positive git landing evidence. Review the thread before hiding it.' },
-    { title: 'Old work to review', kinds: ['unmerged', 'unknown'], help: 'Age does not establish completion. Inspect unknown or unmerged work; these threads are not offered for hiding.' },
-    { title: 'Keep visible', kinds: ['protected'], help: 'Open, active, waiting or queued work is protected from this review’s Hide action.' },
+    { title: 'Landed', kinds: ['merged'], help: 'Git recorded a landing for each branch. Check the conversation before hiding it.' },
+    { title: 'Needs inspection', kinds: ['unmerged', 'unknown'], help: 'Some work may still be open. Expand a row to see what needs checking.' },
+    { title: 'Still in use', kinds: ['protected'], help: 'Active work, questions and queued messages stay visible.' },
   ];
   return <section className="coord-sec thread-review">
     <div className="thread-review-controls">
-      <label className="small">Review inactivity of <select className="field" value={days} disabled={!!changing} onChange={(e) => {
+      <input className="field" type="search" aria-label="Find an old thread" placeholder="Find a thread, branch or tool" value={query} onChange={e => setQuery(e.target.value)} />
+      <label className="small">Inactive for <select className="field" value={days} disabled={!!changing} onChange={(e) => {
         setDays(Number(e.target.value));
       }}>{[1, 3, 7, 14, 30, 60, 90, 180, 365, 730, 3650].map((n) => <option key={n} value={n}>{n} day{n === 1 ? '' : 's'} or more</option>)}</select></label>
       <button className="btn small" disabled={loading || !!changing} onClick={() => { void load(true); }}>{loading ? <Spinner /> : 'Refresh review'}</button>
-      {review && <span className="muted small">{review.threads.length} to review · {review.recent} more recent · {review.hidden} hidden here</span>}
     </div>
-    <p className="muted small">Only threads in this project’s current scan are included{review?.scanWindowDays ? ` · current scan window: ${review.scanWindowDays} days` : ''}. Earlier history outside that window is not included; legacy records are not attached by a possibly ambiguous project name. Opening this review does not read agent transcripts or run git. Hide changes Nethos’s tracking only; it never stops an agent or deletes a chat, branch or file.</p>
-    {review?.scanWindowDays && days >= review.scanWindowDays ? <p className="muted small">This age filter reaches the scan window’s limit, so the list can be empty even when older threads exist. Choose a shorter age here or increase the scan window in Settings.</p> : null}
-    {undo && <div className="thread-review-undo small">Hidden: {undo.title}<button className="btn small ghost" disabled={!!changing} onClick={() => { void change(undo.id, undo.title, false); }}>Undo last hide</button></div>}
+    <p className="muted small">Hide stops tracking in Nethos only. New activity brings a thread back. {review?.scanWindowDays ? 'Scanning the last ' + review.scanWindowDays + ' days.' : ''}</p>
+    {review?.scanWindowDays && days >= review.scanWindowDays ? <p className="muted small">Choose a shorter interval or increase the scan window in Settings to see older threads.</p> : null}
+    {undo && <div className="thread-review-undo small" role="status">Hidden: {undo.title}<button className="btn small ghost" disabled={!!changing} onClick={() => { void change(undo.ids, undo.title, false); }}>Undo last hide</button></div>}
     {error && <div className="wg-error">{error} <button className="btn small ghost" onClick={() => { void load(true); }}>Try again</button></div>}
     {loading && !review && <div className="muted small"><Spinner /> Reading observed thread evidence…</div>}
-    {review?.truncated ? <div className="muted small">Showing the oldest 500; {review.truncated} additional old threads are outside this review’s limit.</div> : null}
-    {review && !review.threads.length && <div className="empty small">No observed, tracked thread matches this age filter.</div>}
-    {review && groups.map((group) => {
-      const rows = review.threads.filter((thread) => group.kinds.includes(thread.kind));
+    {!!review?.truncated && <p className="muted small">Searching the oldest 500 threads. {review.truncated} more are outside this review.</p>}
+    {matches && !matches.length && <p className="muted">{needle ? 'No matching threads. Try another search.' : 'No tracked threads match this age in the current scan.'}</p>}
+    {matches && groups.map((group) => {
+      const rows = matches.filter((thread) => group.kinds.includes(thread.kind));
       if (!rows.length) return null;
+      const eligible = rows.filter(t => t.canHide).map(t => t.id);
+      const batch = JSON.stringify(eligible);
       return <section className="thread-review-group" key={group.title}>
-        <h3 className="sec-h">{group.title}<span className="n">{rows.length}</span></h3>
+        <h3 className="sec-h">{group.title}<span className="n">{rows.length}</span>
+          {eligible.length > 1 && <button className="btn small ghost" disabled={!!changing || loading || !!error} onBlur={() => setConfirm(undefined)}
+            onClick={() => confirm === batch ? void change(eligible, eligible.length + ' threads', true) : setConfirm(batch)}>
+            {confirm === batch ? 'Confirm hide' : 'Hide'} {eligible.length} landed threads
+          </button>}
+        </h3>
         <p className="muted small">{group.help}</p>
-        {rows.map((thread) => <article className="card flat thread-review-row" key={thread.id}>
-          <div className="thread-review-title"><ToolTag tool={thread.tool} /><strong>{thread.title}</strong><span className="tag">{thread.phase === 'unknown' ? 'Status unknown' : thread.phase}</span></div>
-          <div className="muted small">Last activity: {thread.updatedAt ? <time dateTime={new Date(thread.updatedAt).toISOString()} title={new Date(thread.updatedAt).toLocaleString()}>{new Date(thread.updatedAt).toLocaleString()} · {ago(thread.updatedAt)} ago</time> : 'unknown'}{thread.branch && <> · <span className="mono">{thread.branch}</span></>}</div>
-          {thread.reasons.map((reason) => <div className="small thread-review-reason" key={reason}>{reason}</div>)}
-          <div className="item-actions"><button className="btn small" onClick={() => p.openThread(thread.id)}>Inspect thread</button>{thread.branch && <button className="btn small ghost" onClick={() => p.openBranch(thread.branch!)}>Inspect branch</button>}<span className="spacer" />{thread.canHide && <button className="btn small ghost" disabled={!!changing || loading} title="Only stops tracking in Nethos. New activity brings it back; Undo restores it now." onClick={() => { void change(thread.id, thread.title, true); }}>{changing === thread.id ? <Spinner /> : 'Hide from tracking'}</button>}</div>
+        {rows.map((thread) => <article className="thread-review-row" key={thread.id}>
+          <details name="old-thread">
+            <summary>
+              <Icon name="chevronRight" size={14}/>
+              <ToolTag tool={thread.tool} />
+              <span className="request-copy">
+                <strong title={thread.title}>{thread.title}</strong>
+                {thread.branch && <span className="mono" title={thread.branch}>{thread.branch}</span>}
+              </span>
+              {thread.updatedAt ? <time className="muted small" dateTime={new Date(thread.updatedAt).toISOString()} title={new Date(thread.updatedAt).toLocaleString()}>{since(thread.updatedAt)}</time> : <span className="muted small">Undated</span>}
+            </summary>
+            <div className="review-evidence">
+              {thread.reasons.map(reason => <p key={reason}>{reason}</p>)}
+              {thread.branch && p.project.branches.some(b => b.name === thread.branch) && <button className="link-quiet" onClick={() => p.openBranch(thread.branch!)}>Inspect branch</button>}
+            </div>
+          </details>
+          <div className="review-controls">
+            <button className="btn small ghost" onClick={() => p.openThread(thread.id)}>Inspect thread</button>
+            {thread.canHide && <button className="btn small" disabled={!!changing || loading || !!error} onClick={() => { void change([thread.id], thread.title, true); }}>{changing === thread.id ? <Spinner /> : 'Hide from tracking'}</button>}
+          </div>
         </article>)}
       </section>;
     })}
@@ -331,10 +338,10 @@ function ThreadReview(p: Props & { reviewState: ReturnType<typeof useThreadRevie
 }
 
 const KIND: Record<CoordEvent['kind'], { label: string; tone: string }> = {
-  'approval-handled': { label: 'Approval handled', tone: '' },
+  'approval-handled': { label: 'Prompt closed', tone: '' },
   asked: { label: 'asked', tone: 'warn' },
   approval: { label: 'approval', tone: 'warn' },
-  answered: { label: 'answered', tone: 'info' },
+  answered: { label: 'Reply seen', tone: 'info' },
   sent: { label: 'sent', tone: 'info' },
   queued: { label: 'queued', tone: 'info' },
   delivered: { label: 'delivered', tone: 'ok' },
@@ -349,13 +356,53 @@ const KIND: Record<CoordEvent['kind'], { label: string; tone: string }> = {
 const dayOf = (at: number) => new Date(at).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
 const timeOf = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 
-function Timeline({ coord }: { coord: CoordView }) {
-  if (!coord.events.length)
+function Timeline({ coord, project, openThread, openBranch, replies, share }: Props & {
+  replies: boolean; share: (d:Decision) => void;
+}) {
+  const [filter, setFilter] = useState(replies ? 'replies' : '');
+  const [query, setQuery] = useState('');
+  const sessions = new Set(project.sessionIds);
+  const branches = new Set(project.branches.map(b => b.name));
+  const titles = new Map(coord.threads.map(t => [t.id, t.title]));
+  const needle = query.trim().toLowerCase();
+  const matches = coord.events.filter(e => (!filter || e.kind === filter)
+    && (!needle || [e.text, e.branch, e.tool, e.threadId && titles.get(e.threadId)].some(v => v?.toLowerCase().includes(needle))));
+
+  const answers = coord.decisions.filter(d => d.via === 'nethos' &&
+    (!needle || [d.question, d.answer, d.thread, d.branch].some(v => v?.toLowerCase().includes(needle))));
+  if (!coord.events.length && !coord.decisions.some(d => d.via === 'nethos'))
     return <div className="empty">Nothing yet. Questions, answers, finished turns, features unblocked and merges show up here as they happen.</div>;
   let day = '';
   return (
     <div className="timeline">
-      {coord.events.map((e, i) => {
+      <div className="thread-review-controls">
+        <input type="search" aria-label="Search timeline" className="field" placeholder={filter === 'replies' ? 'Find a question or reply' : 'Search events, threads or branches'} value={query} onChange={e => setQuery(e.target.value)}/>
+        <select className="field" aria-label="Event type" value={filter} onChange={e => setFilter(e.target.value)}>
+          <option value="">All events</option>
+          <option value="replies">Replies to questions</option>
+          {[...new Set(coord.events.map(e => e.kind))].map(k => <option key={k} value={k}>{KIND[k].label}</option>)}
+        </select>
+      </div>
+      {filter === 'replies' && <>
+        {!answers.length && <p className="muted">{needle ? 'No matching replies.' : 'No replies to questions sent through Nethos yet.'}</p>}
+        {answers.map(d => <details key={d.id} className="thread-reply-history">
+          <summary>
+            <span className="muted">{dayOf(d.at)} · {timeOf(d.at)} · {d.thread}</span>
+            <strong>{questionFocus(d.question)?.headline || plain(d.question)}</strong>
+          </summary>
+          <Markdown text={d.question}/>
+          <div className="sc-row">
+            <span className="muted small">Sent through Nethos{d.branch && ' · ' + d.branch}</span>
+            {sessions.has(d.threadId) && <>
+              <button className="link-quiet small" onClick={() => openThread(d.threadId)}>Open thread</button>
+              <button className="link-quiet small" onClick={() => share(d)}>Share with project…</button>
+            </>}
+          </div>
+          <Markdown text={d.answer}/>
+        </details>)}
+      </>}
+      {filter !== 'replies' && !matches.length && <p className="muted">No matching events</p>}
+      {filter !== 'replies' && matches.map((e, i) => {
         const d = dayOf(e.at);
         const head = d !== day;
         day = d;
@@ -367,6 +414,9 @@ function Timeline({ coord }: { coord: CoordView }) {
               <span className={`tag ${KIND[e.kind].tone}`}>{KIND[e.kind].label}</span>
               <span className="tl-text">{e.text}</span>
               {e.tool && <ToolTag tool={e.tool} />}
+              {e.threadId && sessions.has(e.threadId)
+                ? <button className="link-quiet" title={titles.get(e.threadId)} onClick={() => openThread(e.threadId!)}>Open thread</button>
+                : e.branch && branches.has(e.branch) && <button className="link-quiet" title={e.branch} onClick={() => openBranch(e.branch!)}>Open branch</button>}
             </div>
           </div>
         );
@@ -375,164 +425,61 @@ function Timeline({ coord }: { coord: CoordView }) {
   );
 }
 
-const VIA: Record<Decision['via'], string> = { tool: 'typed in the thread', draft: 'drafted here, pasted', nethos: 'sent from Nethos' };
-
-function Decisions({ coord, askAbout, project, notify, share }: { share: (decision:Decision) => void; coord: CoordView; askAbout: (b?: string) => void; project: Project; notify: (m: string) => void }) {
-  const [q, setQ] = useState('');
-  const [notes, setNotes] = useState<RecordNote[]>([]);
-  const [picked, setPicked] = useState<Map<string, DecisionEntry>>(new Map());
-  const [copying, setCopying] = useState(false);
-  const [notesFailed, setNotesFailed] = useState(false);
-  useEffect(() => {
-    let current = true;
-    api.agentNotes(project.id).then(
-      (r) => { if (current) { setNotes(r.notes); setNotesFailed(false); } },
-      () => { if (current) { setNotes([]); setNotesFailed(true); } },
-    );
-    return () => { current = false; };
-  }, [project.id, coord.generatedAt]);
-  const needle = q.toLowerCase();
-  const list = coord.decisions.filter((d) => !needle || [d.question, d.answer, d.thread, d.branch, d.feature?.title].some((t) => t?.toLowerCase().includes(needle)));
-  const shownNotes = notes.filter((x) => !needle || [x.text, x.title, x.branch].some((t) => t?.toLowerCase().includes(needle)));
-  const visibleNotes = shownNotes.slice(0, 20);
-  const pick = (entry: DecisionEntry) => setPicked((prev) => {
-    const next = new Map(prev);
-    if (prev.has(entry.id)) next.delete(entry.id);
-    else next.set(entry.id, entry);
-    return next;
-  });
-  const { ids, hidden, issue } = decisionCopy(picked, [...coord.decisions, ...notes], list, visibleNotes);
-  // Copies a Markdown section to the clipboard. Nethos does not write into the repository.
-  const copyForAgents = async () => {
-    if (!ids.length || copying) return;
-    setCopying(true);
-    try {
-      const r = await api.agentsMd(project.id, ids);
-      if (r.count !== ids.length) {
-        notify('The selection changed. Nothing was copied. Check the items and try again.');
-        return;
-      }
-      await navigator.clipboard.writeText(r.text);
-      notify(`${r.count} item${r.count === 1 ? '' : 's'} copied. Paste the section into AGENTS.md when ready.`);
-    } catch (e) {
-      notify((e as Error).message || 'Couldn’t reach the clipboard');
-    } finally {
-      setCopying(false);
-    }
-  };
-  return (
-    <>
-      <div className="decision-actions">
-        <input className="search" aria-label="Search decisions and notes" placeholder="Search decisions and notes…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button className="btn small" onClick={copyForAgents} disabled={!ids.length || copying}
-          aria-describedby="decision-scope" aria-busy={copying} title="Copy a Markdown section to paste into AGENTS.md">
-          Copy {picked.size || ids.length} for AGENTS.md
-        </button>
-        <button className="btn small" onClick={() => askAbout()}>
-          Ask about decisions
-        </button>
-        <button className="btn small ghost" onClick={() => api.open(coord.files.decisions, 'reveal')} disabled={!coord.decisions.length}>
-          decisions.md
-        </button>
-      </div>
-      <div className="sc-row decision-scope small" id="decision-scope">
-        <span role="status" className={issue ? 'decision-warning' : 'muted'}>
-          {issue || (picked.size
-            ? `${picked.size} selected${hidden ? ' · ' + hidden + ' hidden by filters or the display limit' : ''}`
-            : 'Connected agents can look up your answers. Select items to copy, or copy up to 25 matching answers.')}
-        </span>
-        {picked.size > 0 && <button className="link-quiet" onClick={() => setPicked(new Map())}>Clear selection</button>}
-      </div>
-      {notesFailed && <div className="muted small" role="status">Agent notes couldn’t load. Nethos will retry on the next scan.</div>}
-      {shownNotes.length > 0 && (
-        <>
-          <div className="section-title decision-section">
-            Agent notes <span className="hint">Unverified{shownNotes.length > 20 ? ' · 20 most recent matches' : ''}</span>
-          </div>
-          {visibleNotes.map((x) => (
-            <div key={x.id} className="card decision">
-              <div className="decision-head">
-                <input type="checkbox" checked={picked.has(x.id)} onChange={() => pick(x)} aria-label="Include in the copy for AGENTS.md" />
-                <span className="muted num">{new Date(x.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
-                {x.tool && <ToolTag tool={x.tool} />}
-                <span className="tag">{x.kind} note</span>
-                <span className="decision-thread" title={x.title}>
-                  {x.title ?? 'a thread Nethos had not scanned yet'}
-                </span>
-                <span className="spacer" />
-                {x.branch && <span className="muted mono small">{x.branch}</span>}
-              </div>
-              <div className="decision-q">{x.text}</div>
-            </div>
-          ))}
-        </>
-      )}
-      <div className="section-title decision-section">Your answers <span className="hint">{list.length}</span></div>
-      {!list.length && <div className="empty">{coord.decisions.length ? 'No decision matches.' : 'No decisions yet. They are logged as you answer agents.'}</div>}
-      {list.map((d) => (
-        <div key={d.id} className="card decision">
-          <div className="decision-head">
-            <input type="checkbox" checked={picked.has(d.id)} onChange={() => pick(d)} aria-label="Include in the copy for AGENTS.md" />
-            <span className="muted num">{new Date(d.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
-            <ToolTag tool={d.tool} />
-            <span className="decision-thread" title={d.thread}>
-              {d.thread}
-            </span>
-            <span className="spacer" />
-            {d.feature && <span className="tag">{d.feature.title}</span>}
-            {d.branch && (
-              <span className="muted mono small" title={d.head ? `at ${d.head}` : undefined}>
-                {d.branch}
-                {d.head && !d.branch?.startsWith('(') ? ` @ ${d.head.slice(0, 8)}` : ''}
-              </span>
-            )}
-          </div>
-          <div className="decision-q">
-            <Markdown text={d.question} />
-          </div>
-          <div className="decision-a">
-            <div className="sc-row"><span className="lbl">Answer · {VIA[d.via]}</span>
-              {project.sessionIds.includes(d.threadId) && <button type="button" className="link-quiet small" onClick={()=>share(d)}>Share with project…</button>}
-            </div>
-            <Markdown text={d.answer} />
-          </div>
-          {d.basis?.length ? <div className="muted small">Based on: {d.basis.join('; ')}</div> : null}
-        </div>
-      ))}
-    </>
-  );
-}
-
 function Rules({ project, coord, setCoord, notify }: Props) {
   const [text, setText] = useState(coord.guidance.text);
   const { busy, act } = useAct(project, setCoord, notify);
-  const dirty = text !== coord.guidance.text || !coord.guidance.saved;
+  // The store appends a final newline on save.
+  const dirty = text.trimEnd() !== coord.guidance.text.trimEnd() || !coord.guidance.saved;
+  const [when, setWhen] = useState('');
+  const [then, setThen] = useState('');
+  const instruction = when.trim() && then.trim() ? 'When ' + when.trim() + ', ' + then.trim() : '';
+  const incomplete = !!(when.trim() || then.trim());
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const addRule = () => {
+    if (!instruction) return;
+    setText(previous => previous.trimEnd() + '\n\n- ' + instruction + '\n');
+    setWhen(''); setThen('');
+    requestAnimationFrame(() => {
+      const field = editor.current;
+      if (!field) return;
+      field.focus();
+      field.setSelectionRange(field.value.length,field.value.length);
+      field.scrollTop = field.scrollHeight;
+    });
+  };
   const s = coord.settings;
   const set = (patch: Partial<typeof s>) => act('settings', 'settings', patch);
   return (
     <div className="rules">
-      <div className="card">
-        <div className="card-title">How to answer for you</div>
-        <div className="muted small" style={{ marginBottom: 8 }}>
-          {coord.guidance.saved ? (
-            <>
-              Saved in <button className="link-quiet mono" onClick={() => api.open(coord.files.guidance, 'reveal')}>guidance.md</button>.
-            </>
-          ) : (
-            'A starting point; nothing is saved until you save it.'
-          )}{' '}
-          Drafts follow these rules, then the feature’s design docs and earlier decisions. Anything they don’t settle is marked “Your call”.
+      <section>
+        <header className="coord-intro">
+          <div>
+            <h2>Reply rules</h2>
+            <p>Guide how Nethos drafts replies for this project. You review each answer before sending.</p>
+          </div>
+          {coord.guidance.saved && <button className="link-quiet mono" onClick={() => api.open(coord.files.guidance, 'reveal')}>guidance.md</button>}
+        </header>
+        <div className="rule-builder">
+          <label>When<input className="field" value={when} onChange={e => setWhen(e.target.value)} placeholder="a change removes an API route"/></label>
+          <label>Then<input className="field" value={then} onChange={e => setThen(e.target.value)} placeholder="ask for mobile sign-off first"/></label>
+          <button className="btn" disabled={!instruction || !!busy} onClick={addRule}>Add to draft</button>
         </div>
-        <textarea className="field rules-text" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
+        <label className="rule-guidance">
+          {coord.guidance.saved ? 'Project guidance' : 'Starting guidance · review before saving'}
+          <textarea ref={editor} className="field rules-text" spellCheck={false} value={text} disabled={!!busy} onChange={e => setText(e.target.value)} />
+        </label>
         <div className="item-actions">
-          <button className="btn small primary" disabled={!dirty || !!busy} onClick={() => act('guidance', 'guidance', { text }, 'Rules saved.')}>
+          <button className="btn small primary" disabled={!dirty || !!busy || incomplete} onClick={() => act('guidance', 'guidance', { text }, 'Rules saved.')}>
             {busy === 'guidance' ? <Spinner /> : 'Save rules'}
           </button>
+          {incomplete ? <><span className="small muted">Add the rule to your draft before saving.</span>
+            <button className="link-quiet" onClick={() => { setWhen(''); setThen(''); }}>Clear fields</button></>
+            : text !== coord.guidance.text && dirty && <button className="btn small ghost" onClick={() => setText(coord.guidance.text)} disabled={!!busy || text === coord.guidance.text}>Reset draft</button>}
         </div>
-      </div>
-
-      <div className="card">
-        <div className="card-title">Coordinator</div>
+      </section>
+      <section>
+        <h3>Reply settings</h3>
+        <p className="small muted">These settings apply across projects immediately. For exact question and answer pairs, use Answer rules in Project loop.</p>
         <label className="rule-row">
           <span className="switch">
             <input type="checkbox" checked={s.autoDraft} disabled={!!busy} onChange={(e) => set({ autoDraft: e.target.checked })} />
@@ -541,7 +488,7 @@ function Rules({ project, coord, setCoord, notify }: Props) {
           <span>
             <b>Draft replies automatically</b>
             <span className="muted small">
-              As soon as a thread asks you something, draft a reply with the agent chosen in Settings, using your sign-in. At most {s.draftsPerHour} an hour. Drafts read the repo; they never change it.
+              The agent chosen in Settings reads the repository and prepares up to {s.draftsPerHour} drafts per hour using your account.
             </span>
           </span>
         </label>
@@ -553,15 +500,14 @@ function Rules({ project, coord, setCoord, notify }: Props) {
           <span>
             <b>Send replies from Nethos</b>
             <span className="muted small">
-              Only to Claude and Codex threads that no app has open: it resumes them with their CLI, and the thread carries on unattended. Codex runs with your Codex sandbox and approval settings;
-              Claude refuses any tool your settings don’t already allow. For a live thread or Cursor chat, reply in its native conversation or leave a message for check-in.
+              Send starts a turn in an idle Claude or Codex thread with your tool permissions. Open Codex threads can also accept follow-ups through a supported CLI. Live approvals stay in the original app.
             </span>
           </span>
         </label>
         <label className="rule-row">
           <span />
           <span>
-            <b>Keep handed-back threads for</b>{' '}
+            <b>Show finished threads in workstreams for</b>{' '}
             <select className="field small" value={s.lookbackDays} disabled={!!busy} onChange={(e) => set({ lookbackDays: Number(e.target.value) })}>
               {[1, 2, 3, 5, 7, 14].map((n) => (
                 <option key={n} value={n}>
@@ -569,10 +515,10 @@ function Rules({ project, coord, setCoord, notify }: Props) {
                 </option>
               ))}
             </select>
-            <span className="muted small">After that a thread counts as quiet and leaves the board until it does something.</span>
+            <span className="muted small">New activity brings quiet threads back.</span>
           </span>
         </label>
-      </div>
+      </section>
     </div>
   );
 }
@@ -582,9 +528,13 @@ export function CoordinateView(p: Props) {
 }
 
 const lastBoard = new Map<string,Sub>();
-// Direct links to a waiting question should land on Threads, even after visiting Workstreams.
+// Direct links to a waiting question should land on the queue, even after visiting Workstreams.
 export function showWaitingThreads(projectId:string) { lastBoard.set(projectId,'threads'); }
-function CoordinateBoard(p: Props) {
+function CoordinateBoard(props: Props) {
+  const activeProject = useRef(true);
+  useEffect(() => { activeProject.current = true; return () => { activeProject.current = false; }; }, []);
+  // A late request must not swap the next project's board for this one.
+  const p: Props = { ...props, setCoord: next => { if (activeProject.current) props.setCoord(next); } };
   const [sub, setSub] = useState<Sub>(()=>p.startInLoop ? 'loop' : lastBoard.get(p.project.id)??'threads');
   useEffect(()=>{lastBoard.set(p.project.id,sub);},[p.project.id,sub]);
   useViewSection(sub);
@@ -596,38 +546,46 @@ function CoordinateBoard(p: Props) {
   try { hidden ||= localStorage.getItem(reminderKey) === '1'; } catch { /* Per-window fallback. */ }
   const dismiss = () => { setDismissed(reminderKey); try { localStorage.setItem(reminderKey,'1'); } catch { /* Per-window fallback. */ } };
   const reminder = !hidden && reviewState.review && threadReviewReminder(reviewState.review);
-  const waiting = p.coord.threads.filter(t => t.status?.status === 'needs-you').length;
-  const subs: { id: Sub; label: string; n?: number }[] = [
-    { id: 'threads', label: 'Threads', n: waiting || undefined },
-    { id: 'loop', label: 'Project loop' },
-    { id: 'workstreams', label: 'Workstreams' },
-    { id: 'review', label: 'Review old threads' },
-    { id: 'timeline', label: 'Timeline' },
-    { id: 'decisions', label: 'Decisions', n: p.coord.decisions.length || undefined },
-    { id: 'rules', label: 'Rules' },
-  ];
+  const waits = threadsForReview(p.coord.threads, useStatusClock(), p.coord.items);
+  const waiting = waits.length === 1 ? '1 thread needs input' : waits.length + ' threads need input';
   return (
-    <>
-      <div className="subbar">
-        <div className="seg coord-view-tabs">
-          {subs.map((s) => (
-            <button key={s.id} className={sub === s.id ? 'sel' : ''} aria-pressed={sub === s.id} onClick={() => setSub(s.id)}>
-              {s.label}
-              {s.n ? <span className="n">{s.n}</span> : null}
-            </button>
-          ))}
-        </div>
+    <div className="coord-workspace">
+      <div className="coord-bar">
+        <select className="field" aria-label="Coordinate view" value={sub === 'decisions' ? 'timeline' : sub}
+          onChange={event => setSub(event.target.value as Sub)}>
+          <option value="threads">Review queue</option>
+          <option value="loop">Project loop</option>
+          <option value="workstreams">Workstreams</option>
+          <option value="timeline">History</option>
+          <option value="rules">Rules</option>
+          <option value="review">Review old threads</option>
+        </select>
+        {sub === 'threads'
+          ? <h2>{waits.length ? waiting : 'No threads waiting for input'}</h2>
+          : (waits.length > 0 || sub === 'review') && <button className="link-quiet" onClick={() => setSub('threads')}>
+            <Icon name="chevronLeft" size={14}/> {waits.length ? waiting : 'Review queue'}
+          </button>}
         <SharedContext project={p.project} threads={p.coord.threads} selected={selection} clearSelection={()=>select(undefined)}
           openThread={p.openThread} decisions={()=>setSub('decisions')}/>
       </div>
-      {sub === 'threads' && reminder && <div className="thread-review-reminder muted small"><span>{reminder.label}.</span><button className="link-quiet" onClick={() => setSub('review')} title="Review observed evidence. Age alone does not imply completion; nothing is hidden automatically.">Review old threads</button><button type="button" className="btn small ghost" onClick={dismiss}>Dismiss</button></div>}
-      {sub === 'threads' && <><Threads {...p} /><ProjectThreadLinks key={p.project.id} project={p.project.id} openThread={p.openThread} /></>}
+      {sub === 'threads' && <>
+        {waits.length > 0
+          ? <ReviewQueue {...p} waits={waits} />
+          : <button className="btn small coord-sec" onClick={() => setSub('loop')}>Follow threads in Project loop <Icon name="chevronRight" size={14}/></button>}
+        {p.work && <WaitGraph projectName={p.project.name} coord={p.coord} work={p.work} openFeature={p.openFeature} />}
+        {reminder && reviewState.review && <div className="thread-review-reminder muted small">
+          <button className="link-quiet" title={reminder.label} onClick={() => setSub('review')}>
+            Review old threads · {reminder.count}{reviewState.review.truncated ? '+' : ''} last seen {reviewState.review.days}+ days ago
+            <Icon name="chevronRight" size={14}/>
+          </button>
+          <button type="button" className="btn small ghost" aria-label="Dismiss old thread reminder" onClick={dismiss}>Dismiss</button>
+        </div>}
+      </>}
       {sub === 'loop' && <ProjectLoop key={p.project.id} guidedSetup={p.guidedSetup} sources={p.sources} openBranch={p.openBranch} notify={p.notify} exploreWorkflow={p.exploreWorkflow} project={p.project} threads={p.coord.threads} work={p.work} openThread={p.openThread} openProject={p.openProjectLoop} prepareHandoff={p.prepareHandoff} reviewReply={p.reviewReply} reviewInAsk={p.reviewInAsk} />}
       {sub === 'workstreams' && <WorkstreamsView {...p} />}
       {sub === 'review' && <ThreadReview key={p.project.id} {...p} reviewState={reviewState} />}
-      {sub === 'timeline' && <Timeline coord={p.coord} />}
-      {sub === 'decisions' && <Decisions share={select} coord={p.coord} askAbout={p.askAbout} project={p.project} notify={p.notify} />}
+      {(sub === 'timeline' || sub === 'decisions') && <Timeline key={sub} {...p} replies={sub === 'decisions'} share={select} />}
       {sub === 'rules' && <Rules {...p} />}
-    </>
+    </div>
   );
 }

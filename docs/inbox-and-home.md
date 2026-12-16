@@ -6,11 +6,11 @@ email, a bug tracker. What needs your reply shows in the Inbox and on Home.
 
 ## Home
 
-New layouts start with **Needs you** beside **Projects**, followed by **Timeline** and **Numbers**. An empty timeline stays out of the way when there are other sections. Existing saved layouts keep their order.
+New layouts start with **Activity**, followed by **Projects** and **Timeline**. An empty timeline stays out of the way when there are other sections. Existing saved layouts keep their order.
 
 Choose **Customize** in the top right to see **Add section**, layout controls and **Explore sample workspace**. With no projects, the sample is available directly on Home. **Ask for a widget** stays in the toolbar. You can still drag a section or resize it without opening Customize. Choose **Done** to leave customization. Changes save to `data/home-layout.json`.
 
-A Home question stays in this window as you move between tabs. Drafts are cleared when the window reloads or closes.
+Select **Ask across projects** in the toolbar to ask a question. Your draft stays in this window as you move between tabs. Drafts are cleared when the window reloads or closes.
 
 - **Move:** drag a section by its ⠿ handle (left of its title), or use ↑ and ↓ in its bar.
 - **Width:** drag its right edge (it snaps to twelfths of the page), or pick ⅓, ½, ⅔ or Full.
@@ -23,15 +23,15 @@ A Home question stays in this window as you move between tabs. Drafts are cleare
 
 | Section | What it shows |
 |---|---|
-| **Numbers** | Waiting on you (agent questions plus messages asking you), recent items, agents working, merge candidates, base CI. Base CI shows "–" until a project's CI has been checked; it never claims green without a check. |
-| **Needs you** | Agent questions and message threads together, asks first (longest wait on top), then recent items, newest first. Choose *All*, *Waiting on you* or *Recent*. |
-| **Projects** | A card per project; each number opens the tab behind it, and the chevron opens its top four items in place. Wide, the cards sit side by side. |
+| **Activity** | Choose **Waiting on you**, **Messages**, **Working**, **Merge candidates** or **Checks** to see the matching items. Empty categories stay hidden. Checks distinguish running, passed and failed results. |
+| **Needs you** | The highest priority requests come first. **Messages** includes all matching open conversations, newest first. When both sections are present, the Activity shortcuts take you here. |
+| **Projects** | Select a project to open it or expand its waiting questions in place. |
 | **Timeline** | What happened across your projects and sources in the last week, newest first, by day: agents asking, finishing, stopping and working again, features done, merges, sends, and messages from the sources you follow. *Agents* and *Messages* narrow it. Select a message to read that conversation. Select an agent event to open its project. |
 | **Code branches** | Every open branch across the projects on Home: ready to merge first, then working, in progress and stalled, with tools, ahead/behind, uncommitted files and last activity. A branch opens its drawer in the project. Meant for leads and engineering managers. |
 | **Direct Slack · Waiting on your reply** | Threads from the last 30 days that mention you, where you haven't answered or someone asked after your reply. |
 | **Direct Slack · Mentions** | The same search, every open thread. |
 | **Jira** | Recent issues through Codex or selected Atlassian reads in Claude Code. |
-| **Google Drive**, **Gmail** | Claude Code connectors or, for Gmail, a compatible Codex connection. |
+| **Google Drive**, **Gmail**, **Outlook** | Claude Code connectors or, for Gmail, a compatible Codex connection. |
 | **Another source** | Any source: Slack channels, or anything Claude Code can read. |
 
 A source section that isn't set up yet shows how to set it up. *Set it up* opens the follow
@@ -40,11 +40,12 @@ Sources made from Home belong to no single project ("All projects"): Claude Code
 home folder for them, and their items show on Home with no project tag. If you already follow a
 fitting source, the section offers to show that one instead.
 
-There are also three starting layouts: *Engineering lead* (numbers, needs you beside code
-branches, then projects), *Messages first* (the two Slack sections first) and *The default*.
+Use *Engineering lead*, *Messages first* or *The default* as a starting layout.
+
+**Pinned conversations** show the latest matching activity from the last successful check. **Check now** refreshes that saved view. **Details** shows the connection’s limits and filters. If a check fails, saved results stay visible with their previous timestamp. A waiting-only filter stays in effect until you edit the view. When Slack supplies only a newer reply time, Home identifies the preview as the original post. Open the conversation to see available replies.
 
 **The same thread twice.** If a channel you follow and the mentions search both find one thread,
-the merged list and the counts show it once, under its project. Each source's own section still
+the combined list counts the latest copy once. Each source's own section still
 lists it. *Done* marks every copy.
 
 Home only reads what the scanner, the coordinator and the followers already hold. It never
@@ -52,13 +53,13 @@ starts a scan or a CI check of its own (`src/core/home.ts`).
 
 ## Connected tools
 
-Pick **Show for → Harbor** to scope setup to one project. **All projects** creates shared views. Use **Check again** after signing in to Codex or Claude Code. **Search tools** and **Add a tool** also find services outside the available list. **Hide suggestion** keeps an unused service out of the default list for this scope. Select **Add a tool → Show suggestion** to bring it back. This preference leaves connections and permissions unchanged.
+Pick **Show for → Harbor** to scope setup to one project. **All projects** creates shared views. Use **Check again** after signing in to Codex or Claude Code. **Search tools** and **Add a tool** also find services outside the available list. The **×** button (**Hide suggestion**) keeps an unused service out of the default list for this scope. Select **Add a tool → Show suggestion** to bring it back. This preference leaves connections and permissions unchanged.
 
 ![Fictional Harbor connections](../ui/public/handbook/tools.jpg)
 
-Select **Set up for Home** on the service. Review **Read through**, choose the scope and select **Preview read**. Check examples and coverage before **Save source**. To reuse a view, select the saved name on the service. **Home → Customize** lets you remove a section without removing the source. **Advanced connections and agent permissions** contains [Tools hub](tools-hub.md), custom connections and coding agent setup.
+Select **Set up for Home** on the service. Review **Read through**, choose the scope and select **Preview read**. Check examples and coverage before **Save source**. The names below a tool show which connections are available. When more than one is available, the saved view names the one it uses alongside the last successful read. Select **Open in Inbox** for that project view, **Add to Home** to pin it, or **Show on Home** to find it again. **New view** sets up a different filter. **Home → Customize** lets you remove a section without removing the source. **Advanced connections and agent permissions** contains [Tools hub](tools-hub.md), custom connections and coding agent setup.
 
-An available connection means Nethos found a compatible route. A preview verifies the requested read. **Everything Claude Code can reach → Show the list** gives more detail about Claude access.
+An available connection means Nethos found a compatible route. A preview verifies the requested read. **Claude Code connections → Show the list** gives more detail about Claude access.
 
 - **Slack direct:** whether a token is saved. No MCP server or model is involved.
 - **Each MCP server and claude.ai connector**, from `claude mcp list` (which checks every one):
@@ -119,7 +120,9 @@ The first Slack view in a project becomes **Primary**. **Channel** starts anothe
 
 ### Other sources and troubleshooting
 
-- **Jira via Atlassian in Codex** needs a Jira search operation. Enter your Jira Cloud site and project key. Optionally choose **Only issues in open sprints**. This reads up to 50 recent issues. For forecast scope, use **Plan → Trackers → Add source → Jira or Linear → Track work for forecasts**.
+- **Jira via Atlassian in Codex** uses your Jira Cloud site and project key. Follow all issues, active sprints, or up to eight specific sprints. Optionally choose epics to see those epics and their direct children within that selection. Search by name, enter an epic key, or enter a numeric sprint ID. New views include older issues by default. Use **Updated** to narrow the window. Preview and refresh read up to 50 recent issues per selected sprint, or 50 total for active or all. A carried issue appears once, favoring the active sprint. Forecasts remain separate under **Plan → Trackers**.
+  - In a Jira Inbox, **No estimate** filters to confirmed empty story points. Zero is a valid estimate. **SP unavailable** means Jira didn’t provide enough information.
+  - Open an issue to add missing points or assign an unassigned issue to yourself. Actions appear when supported by your saved Codex connection and the issue’s field permissions. Confirm each change in Nethos to update Jira. Preview, saving a view and refresh never change an issue. For an older view, edit and preview again to pick up new capabilities.
 - **Claude Code** can use approved reads for Outlook, Linear, Drive, Slack and other services. Choose **Find read-only tools**, select the appropriate reads and describe what to watch. Each check uses Claude and can send matching content to it. Inspect the preview. Exact Gmail field rules belong to the Codex route.
 - **Check access** marks a failed read. Select that source, inspect the last successful read and confirm membership, provider and account. Use **Retry read** after restoring access. A successful listing alone cannot establish channel access. Previous results can be stale. Switching providers requires a fresh preview.
 - **Ask → Inbox** inserts a selected saved title and reference into your draft. Review the destination and wording before sending. **Overview → Ask for a widget** can pin a saved Inbox view without another read. A custom connected-tool widget has separate permissions.

@@ -128,11 +128,11 @@ async function pages(channel: string, method: string, params: Record<string, str
 const threads = new Map<string, Msg[]>();
 async function replies(channel: string, root: Msg, token: string): Promise<Msg[]> {
   const key = `${channel}:${root.ts}:${root.latest_reply ?? ''}`;
-  let msgs = threads.get(key);
+  let msgs = root.latest_reply ? threads.get(key) : undefined;
   if (!msgs) {
     msgs = await pages(channel, 'conversations.replies', { ts: root.ts }, token);
     if (threads.size > 3000) threads.clear();
-    threads.set(key, msgs);
+    if (root.latest_reply) threads.set(key, msgs);
   }
   return msgs;
 }

@@ -79,8 +79,9 @@ export class ReplyEdits {
         if (!started && editor) this.claim(thread, identity, editor);
         if (entry) {
           if (entry.owner && entry.owner !== editor?.window) throw occupied();
-          this.pending.set(thread, attempt);
         } else if (editor) throw changed();
+        // Unprompted messages also need one writer while the CLI is starting.
+        this.pending.set(thread, attempt);
         captured = entry;
         started = true;
       },

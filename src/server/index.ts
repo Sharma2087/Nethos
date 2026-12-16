@@ -7,6 +7,7 @@ import { setupFacts } from '../core/loops/setup';
 import { ResolutionWorkspaces, resolutionRemotes } from '../core/record/resolution';
 import { linkedReviewThreads, verifyPair, conflictPaths, readConflictFile, explainSide, conflictInstructions, type ConflictPair } from '../core/record/conflict-review';
 import { branchReview } from './branch-review';
+import { ThreadSummaries, summaryInstructions } from '../core/thread-summaries';
 import { widgetText as isolatedText } from '../core/widgets/designer';
 import { guideAnswer, guideInput, guidePrefs } from '../core/desktop-guide';
 import { readFile as readGuideManual } from 'node:fs/promises';
@@ -21,8 +22,10 @@ import { configureCommitCaches, flushCommitCaches } from '../core/commit-cache';
 import { ProjectThreadLinks, threadReferenceIdentity } from '../core/project-links';
 import { PeerReviews } from '../core/coord/peer-reviews';
 import { DesignDrafts } from '../core/widgets/drafts';
+import { designRequestLimit } from '../core/widgets/design-input';
 import { NotificationJournal } from '../core/notifications';
 import { Engine } from '../core/engine';
+import { JiraProgress } from '../core/work/jira-progress';
 import { CheckReceipts, finishedCheck, transitionCheck, type CheckView } from '../core/loops/check-receipts';
 import { startCodexCheck } from '../core/loops/codex-check';
 import os from 'node:os';
@@ -41,7 +44,9 @@ import { ReplyEdits, type ReplyEditor } from '../core/coord/reply-edits';
 import { Coordinator } from '../core/coord';
 import { EVERYWHERE, Follower } from '../core/follow';
 import { home, saveLayout } from '../core/home';
-import { connectedTools, hiddenTools, setRelevant, signInTool, toolsView, type ConnectedTool } from '../core/tools';
+import { connectedTools, hiddenTools, listClaudeServers, setRelevant, signInTool, toolsView, type ConnectedTool } from '../core/tools';
+import { claudeServices } from '../core/tools-discovery';
+import { readPlan } from '../core/work';
 import { loadAppearance, saveAppearance, type Appearance } from '../core/appearance';
 import { cleanDeepRuns, PROVIDERS, ask, deepAskDefaults, projectDigest, threadDigest, threadAskAvailability, refreshMemory, saveAnswer } from '../core/agent';
 import { readApiKey, saveApiKey } from '../core/agent/api';
@@ -58,20 +63,22 @@ import { noteRevision, notesPath, readProjectNotes, writeProjectNotes } from '..
 import { SOURCES, sourceById } from '../core/sources';
 import type { ThreadContextView } from '../core/sources/threadContext';
 import { readCalls } from '../core/record/store';
-import { saveCiToken, verifyCiProject, explainCiError, CI_PROVIDERS } from '../core/health/ci';
+import { ciTargets, healthRoutes } from '../core/health/routes';
+import { saveVerifiedCiToken, CI_PROVIDERS } from '../core/health/ci';
 import { DAY, HOME, run } from '../core/util';
 import { RULES, lastTidy, memoryUsage, tidy } from '../core/hygiene';
 import { usageReader } from '../core/account-usage';
 import { modelCatalog } from '../core/models';
 import { METRICS, REFRESH, Widgets, WidgetConflict } from '../core/widgets';
 import { threadEvidence } from '../core/coord/thread-evidence';
-import { renderDecisions, readDecisions } from '../core/coord/store';
+import { renderDecisions, sentDecisions } from '../core/coord/store';
 import type { Decision } from '../core/coord/types';
 import { WorkRecord } from '../core/record';
 import { readTmuxPanes } from '../core/tmux';
 import { PROFILE } from '../core/profile';
 import { IntegrationDesk, type Request as IntegrationRequest } from '../core/integration/desk';
 import { RECORD_PREFIX, allowed, removeRunFile, writeRunFile } from './auth';
+import { compareThread } from '../core/merge-priority';
 import { readBody, RequestBodyError } from './body';
 import { recordRoute } from './record';
 import { recordWorkflow } from '../core/record/workflow';
@@ -128,6 +135,7 @@ export async function startServer(opts: {
   }
   const readUsage = usageReader();
   let probe: { project: string; provider: LoopProvider; check: LoopProviderCheckHandle } | undefined;
+  const summaries = new ThreadSummaries(path.join(DATA_DIR, 'cache', 'thread-summaries'));
   const checkReceipts = new CheckReceipts(path.join(DATA_DIR, 'scratch-checks'));
   let startingProbe: { project: string; provider: LoopProvider; view: CheckView; controller: AbortController } | undefined;
   const checkStatus = (id: string) => {
@@ -228,10 +236,18 @@ export async function startServer(opts: {
     policy:project=>loops.read(project,{persistExpiry:false}).policy,
     ask:async(provider,system,packet,signal)=>{
       const agent=engine.settings.agent;
-      const chosen=provider===agent.provider ? agent : {...agent,provider,model:'',effort:''};
+      const chosen={...agent,provider,model:provider===agent.provider ? agent.model : '',
+        effort:provider===agent.provider && agent.effort ? agent.effort : 'high'};
       return (await isolatedText(chosen,system,packet,'Review the proposed integration. Return only the requested JSON.',signal,false,'conflict review')).output;
     },
   });
+  const jiraProgress = new JiraProgress(engine,path.join(DATA_DIR,'jira-progress'),{
+    evidence: async project => ({
+      now:Date.now(), landing:await landing.view(project.id), attempts:integrations.recordedAttempts(project.id),
+    }),
+  });
+  const watchTimer=setInterval(()=>void integrations.heartbeat(()=>engine.refresh()),30_000);
+  watchTimer.unref();
   const decisionReviews = new LoopDecisions(loops, id=>{
     const snap=engine.snapshot, project=snap?.projects.find(p=>p.id===id);
     return snap && project ? {project,threads:threadsAt(id,snap),health:snap.sources} : undefined;
@@ -302,8 +318,9 @@ export async function startServer(opts: {
     if (drafts.available && notices.syncPreviews(drafts.notices(), id => engine.snapshot?.projects.find(p => p.id === id)?.name ?? 'Project Overview')) noticesChanged();
   };
   const drafts = new DesignDrafts(path.join(DATA_DIR,'widget-drafts.json'),
-    (job,signal,checking) => widgets.draft(job.ask,job.place,job.previous,signal,job.choice,checking,job.sourceReceipt),syncDrafts);
+    (job,signal,checking,input) => widgets.draft(job.ask,job.place,job.previous,signal,job.choice,checking,job.sourceReceipt,input),syncDrafts);
   engine.on('updated', (snap: Snapshot) => {
+    void jiraProgress.tick().catch(()=>{});
     void integrations.tick();
     if (opts.idleSleepBlocker && !closing) power.restore(snap.projects.flatMap(p => {
       try { return [loops.read(p.id, {persistExpiry:false}).policy]; }
@@ -388,7 +405,7 @@ export async function startServer(opts: {
     const project = snap.projects.find(p => p.id === projectId);
     const session = snap.sessions.find(s => s.id === id);
     if (!project || !session || session.projectId !== projectId || session.updatedAt !== detail.session.updatedAt) throw new Error('The thread changed. Reopen it to review the current evidence.');
-    return threadEvidence(project, detail, work, readDecisions(project), coord.threadsEverywhere().get(projectId) ?? [], snap.sessions);
+    return threadEvidence(project, detail, work, sentDecisions(project), coord.threadsEverywhere().get(projectId) ?? [], snap.sessions);
   }
 
   async function route(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
@@ -469,7 +486,7 @@ export async function startServer(opts: {
     }
 
     if (p === '/api/cleanup' && req.method === 'GET') {
-      return json(res, 200, await engine.cleanup(q('project'), q('force') === '1'));
+      return json(res, 200, await engine.cleanup(q('project'), q('force') === '1', q('branch') || undefined));
     }
 
     if (p === '/api/work' && req.method === 'GET') {
@@ -516,6 +533,12 @@ export async function startServer(opts: {
         const secret = typeof b?.token === 'string' ? b.token : undefined;
         if (secret && (secret.length > 4096 || /[\r\n]/.test(secret))) return json(res, 400, { error: 'The token must fit on one line.' });
         switch (p) {
+          case '/api/tracker/workspace/jira-progress':
+            return json(res, 200, await jiraProgress.request(project,b?.thread,b?.request));
+          case '/api/tracker/workspace/jira-issue':
+            if (typeof b?.key !== 'string' || typeof b.url !== 'string' || b.key.length > 100 || b.url.length > 2048)
+              return json(res, 400, { error: 'Choose an issue from this project.' });
+            return json(res, 200, await engine.jiraIssueDetail(project, b.key, b.url));
           case '/api/tracker/workspace/discover': return json(res, 200, await engine.trackerSetupOptions(project, id, b.config ?? {}, secret, b.browse === true));
           case '/api/tracker/workspace/preview': return json(res, 200, await engine.previewTracker(project, id, b.config ?? {}, secret));
           case '/api/tracker/workspace/apply': return json(res, 200, await engine.applyTracker(project, id, b.config ?? {}, secret));
@@ -598,6 +621,22 @@ export async function startServer(opts: {
       }
     }
 
+    if (p === '/api/tools/discovery' && req.method === 'POST') {
+      if (req.headers['x-nethos-token'] !== token) return json(res, 401, {error: 'Open Connected tools in Nethos.'});
+      res.setHeader('Cache-Control', 'no-store');
+      // On launch check account catalogs independently. Don't visit repositories,
+      // request account content, or return MCP arguments to the browser.
+      const host = q('host');
+      if (host !== 'claude' && host !== 'codex') return json(res, 400, { error: 'Choose Claude or Codex.' });
+      if (productEnv('NO_SECRETS') === '1' || !engine.settings.sources[host]) return json(res, 200, []);
+      try {
+        if (host === 'claude') return json(res, 200, claudeServices(await listClaudeServers(HOME, false)));
+        const catalog = await follower.catalog(EVERYWHERE, false);
+        return json(res, 200, [...new Set([...catalog.services, ...(catalog.hubServices || [])])]);
+      } catch {
+        return json(res, 503, { error: 'Tool discovery is unavailable. Retry in Connected tools.' });
+      }
+    }
     if (p === '/api/tools/hub' && req.method === 'POST') {
       if (req.headers['x-nethos-token'] !== token) return json(res, 401, {error: 'Open Connected tools in Nethos.'});
       const controller = new AbortController();
@@ -613,7 +652,16 @@ export async function startServer(opts: {
     }
     if (p === '/api/tools' && req.method === 'GET') {
       const h = await home(engine, coord, follower);
-      const projects = h.projects.map((x) => ({ id: x.id, name: x.name, root: x.root }));
+      const metadata=new Map((await engine.current()).projects.map(project=>{
+        const plan = readPlan(project);
+        const trackers = ['jira', 'linear'].filter(id => plan.trackers?.[id]?.enabled);
+        const repositories = ciTargets(project).map(t=>{
+          const source=healthRoutes.route(project,t);
+          return {provider:t.provider,host:t.host,project:t.project,via:source.implicit?'':source.via};
+        });
+        return [project.id, { trackers, repositories }] as const;
+      }));
+      const projects = h.projects.map((x) => ({ id: x.id, name: x.name, root: x.root, ...metadata.get(x.id) }));
       const slack = (await follower.view(EVERYWHERE)).slack;
       // Claude Code checks every server when it lists them (10 s or more), so the page gets the
       // last listing at once and a fresh one is fetched behind it. Kept in memory only: a
@@ -683,6 +731,11 @@ export async function startServer(opts: {
           case 'drafts': case 'track': case 'primary':
             return json(res,200,await follower.preferences(project,p.slice('/api/follow/'.length) as 'drafts'|'track'|'primary',String(b.id),b.on===true,Number(b.at)));
           case 'catalog': return json(res,200,await follower.catalog(project,b.refresh === true));
+          case 'jira-options': return json(res,200,await follower.jiraOptions(project,b.site,b.key));
+          case 'jira-access': return json(res,200,await follower.issue(project,{id:String(b.id),at:Number(b.at)}));
+          case 'jira-update':
+            if (b.confirmed !== true || !b.change) throw new Error('Confirm the Jira change first.');
+            return json(res,200,await follower.issue(project,{id:String(b.id),at:Number(b.at)},b.change));
           case 'workspaces': return json(res,200,await follower.workspaces(project));
           case 'channels': return json(res,200,await follower.channels(project,String(b.prefix ?? ''),String(b.team ?? '')));
           case 'preview': return json(res,200,await follower.preview(project,b));
@@ -732,7 +785,7 @@ export async function startServer(opts: {
     }
 
     if (p.startsWith('/api/widgets/') && req.method === 'POST') {
-      const b = await readBody(req);
+      const b = await readBody(req, p === '/api/widgets/start-design' ? designRequestLimit : undefined);
       try {
         switch (p.slice('/api/widgets/'.length)) {
           case 'studio': {
@@ -822,7 +875,7 @@ export async function startServer(opts: {
       const controller = new AbortController();
       res.once('close',()=>controller.abort());
       if (p.endsWith('/review-context') || p.endsWith('/review')) {
-        const result=await branchReview(engine,DATA_DIR,pair,p.endsWith('/review')?body:undefined,controller.signal);
+        const result=await branchReview(engine,DATA_DIR,pair,p.endsWith('/review')?body:undefined,controller.signal,body.selection);
         if (!res.destroyed) json(res,result.status,result.body);
         return;
       }
@@ -842,7 +895,10 @@ export async function startServer(opts: {
         if (p.endsWith('/paths')) return json(res,200,await conflictPaths(project,pair));
         const provider = PROVIDERS.find(item=>item.id === engine.settings.agent.provider)?.label ?? 'configured provider';
         const file = await readConflictFile(project,pair,body.path,snap.sessions,provider,p.endsWith('/file'));
-        if (p.endsWith('/file')) return json(res,200,file);
+        if (p.endsWith('/file')) {
+          await verifyPair(project,pair);
+          return json(res,200,file);
+        }
         if ((body.side !== 0 && body.side !== 1) || file.fingerprint !== body.fingerprint)
           return json(res,409,{error:'The file or its thread evidence changed. Reopen the file before summarizing.'});
         const explanation = await explainSide(file.path,file.sides[body.side],async context => {
@@ -876,6 +932,20 @@ export async function startServer(opts: {
       return json(res, 200, await modelCatalog(snap.sessions, q('refresh') === '1', project?.root));
     }
 
+    if (p === '/api/thread/branches' && req.method === 'GET') {
+      try {
+        const snap = await engine.current();
+        const result = await compareThread(snap, q('project'), q('thread'));
+        if (engine.snapshot !== snap) throw Error('The project changed. Check again.');
+        return json(res, 200, result ?? null);
+      } catch (e) { return json(res, 409, { error:(e as Error).message }); }
+    }
+    if (p === '/api/merge-priority' && req.method === 'PUT') {
+      if (req.headers['x-nethos-token'] !== token) return json(res, 403, {error:'Use the Nethos window to change merge order.'});
+      const change = await readBody(req);
+      try { return json(res, 200, { priority:await engine.setMergePriority(change) }); }
+      catch (e) { return json(res, 409, { error:(e as Error).message }); }
+    }
     if (p === '/api/thread/evidence' && req.method === 'GET') {
       try { return json(res, 200, await observedEvidence(q('project'), q('id'))); }
       catch (e) { return json(res, 409, { error: (e as Error).message }); }
@@ -912,6 +982,33 @@ export async function startServer(opts: {
       }
     }
 
+    if (p === '/api/thread/summary' && req.method === 'POST') {
+      if (req.headers['x-nethos-token'] !== token) return json(res, 401, { error: 'Open Threads in Nethos.' });
+      const b = await readBody(req);
+      const agent = engine.settings.agent;
+      const provider = PROVIDERS.find(item => item.id === agent.provider);
+      if (!provider || b.provider !== agent.provider || b.model !== agent.quickModel)
+        return json(res, 409, { error: 'Check your quick model in Settings.' });
+      const snap = await engine.current();
+      const s = snap.sessions.find(x => x.id === b.thread && x.projectId === b.project);
+      if (!s || s.closed || s.updatedAt !== b.updatedAt || !snap.projects.some(x => x.id === b.project && x.sessionIds.includes(s.id)))
+        return json(res, 409, { error: 'Refresh this thread.' });
+      try {
+        const turn = await sourceById(s.tool)?.turn?.(s);
+        const current = () => !res.destroyed && engine.settings.agent.provider === b.provider && engine.settings.agent.quickModel === b.model;
+        const line = await summaries.get({
+          project: String(b.project), id: s.id, provider: provider.id, model: agent.quickModel,
+          request: turn?.lastAsk || s.lastPrompt || s.firstPrompt, reply: turn?.reply,
+        }, async packet => {
+          const latest = await engine.current();
+          if (!latest.sessions.some(x => x.id === s.id && !x.closed && x.projectId === s.projectId && x.updatedAt === s.updatedAt)) return '';
+          return (await isolatedText(agent, summaryInstructions, packet, 'Summarize this exchange in one line.',
+            AbortSignal.timeout(30_000), true, 'thread summary')).output;
+        }, current);
+        return json(res, 200, { line });
+      } catch { return json(res, 503, { error: 'Summary unavailable.' }); }
+    }
+
     if (p === '/api/thread/reply-edit' && req.method === 'POST') {
       if (req.headers['x-nethos-token'] !== token) return json(res,401,{error:'Open this thread in Nethos.'});
       const b = await readBody(req);
@@ -931,6 +1028,19 @@ export async function startServer(opts: {
         const thread = String(b.thread ?? '');
         if (p.endsWith('/cancel')) return json(res, 200, await record.cancelMessage(thread, String(b.id ?? '')));
         return json(res, 200, await deliverReply(thread,b.editor,b.reviewGuard,check=>record.queueMessage(thread,b.text,check)));
+      } catch (e) {
+        return json(res, 400, { error: (e as Error).message });
+      }
+    }
+
+    if (p === '/api/thread/codex-queue' && req.method === 'POST') {
+      if (req.headers['x-nethos-token'] !== token) return json(res,401,{error:'Open this thread in Nethos.'});
+      const b = await readBody(req);
+      try {
+        const thread = String(b.thread ?? '');
+        await deliverReply(thread, b.editor, b.reviewGuard, check =>
+          coord.queueCodex(thread, b.target, typeof b.text === 'string' ? b.text : '', check));
+        return json(res, 200, { queued: true });
       } catch (e) {
         return json(res, 400, { error: (e as Error).message });
       }
@@ -1178,6 +1288,25 @@ export async function startServer(opts: {
       return json(res, 200, await engine.savePlan(q('project'), b.plan));
     }
 
+    if(p==='/api/health/source' && req.method==='POST'){
+      if(req.headers['x-nethos-token']!==token)return json(res,401,{error:'Open Health in Nethos.'});
+      const b=await readBody(req);
+      const project=(await engine.current()).projects.find(x=>x.id===b.projectId);
+      if(!project?.commonDir || project.baseBranch!==b.branch)return json(res,409,{error:'Reopen Health for the current branch.'});
+      const host=b.host==='claude'||b.host==='codex'?b.host:undefined;
+      if(b.action==='list' && host){
+        try{return json(res,200,await healthRoutes.catalog(project,host,b.refresh===true));}
+        catch{return json(res,409,{error:'Could not list connections. Check the app and try again.'});}
+      }
+      const target=ciTargets(project).find(t=>t.provider===b.provider && t.host===b.domain && t.project===b.repo && t.remote===b.remote);
+      if((b.action!=='choose' && b.action!=='preview')|| !target || typeof b.source!=='string')return json(res,400,{error:'Choose a current project remote.'});
+      try{
+        const preview=await healthRoutes.choose(project,target,b.source,host,b.action==='preview');
+        return json(res,200,{ok:true,preview});
+      }catch(e){
+        return json(res,409,{error:e instanceof Error && !('code' in e)?e.message:'Could not save the Health source.'});
+      }
+    }
     if (p === '/api/health' && req.method === 'GET') {
       return json(res, 200, await engine.health(q('project'), q('force') === '1'));
     }
@@ -1205,9 +1334,15 @@ export async function startServer(opts: {
       const value=String(b.token ?? '').trim();
       if (!target || !value || /[\r\n]/.test(value)) return json(res,400,{error:'Review this project and enter a token for its host.'});
       try {
-        await verifyCiProject(target,value);
-        return json(res,200,{ok:await saveCiToken(host,value)});
-      } catch(error) { return json(res,400,{error:explainCiError(error,true)}); }
+        return json(res,200,{ok:await saveVerifiedCiToken(target,project!.baseBranch,value)});
+      } catch (error) {
+        return json(res,400,{error:error instanceof Error && !('code' in error) ? error.message : 'Could not save the token in Keychain.'});
+      }
+    }
+
+    if (p === '/api/thread/tracking' && req.method === 'PUT') {
+      await engine.trackThread(await readBody(req));
+      return json(res, 200, { ok: true });
     }
 
     if (p === '/api/track' && req.method === 'POST') {
@@ -1377,22 +1512,29 @@ export async function startServer(opts: {
     if (p === '/api/project/base-branch' && req.method === 'PUT') {
       const b = await readBody(req);
       const branchValue = (v: unknown) => v === null || (typeof v === 'string' && v.length > 0);
-      if (!b || typeof b.project !== 'string' || !branchValue(b.baseBranch) || !branchValue(b.expected)) {
+      if (!b || typeof b.project !== 'string' || !branchValue(b.baseBranch) || !branchValue(b.expected)
+          || (b.scope !== undefined && b.scope !== 'session' && b.scope !== 'project')
+          || (b.expectedSession !== undefined && !branchValue(b.expectedSession))) {
         return json(res, 400, { error: 'Choose a local branch or Automatic.' });
       }
       const invalid = await checkProjectBase(b.project, b.baseBranch);
       if (invalid) return json(res, invalid.status, { error: invalid.error });
       const settings = engine.settings;
       const updated = { ...settings.projects[b.project] };
-      if ((updated.baseBranch ?? null) !== b.expected) {
+      if ((updated.baseBranch ?? null) !== b.expected || (engine.sessionBase(b.project) ?? null) !== (b.expectedSession ?? null)) {
         return json(res, 409, { error: 'The base branch changed in another window. Review the current choice and try again.' });
       }
-      if (b.baseBranch === null) delete updated.baseBranch;
-      else updated.baseBranch = b.baseBranch;
-      engine.updateSettings({ ...settings, projects: { ...settings.projects, [b.project]: updated } });
+      if (b.scope === 'session') {
+        engine.setSessionBase(b.project, b.baseBranch);
+      } else {
+        if (b.baseBranch === null) delete updated.baseBranch;
+        else updated.baseBranch = b.baseBranch;
+        engine.updateSettings({ ...settings, projects: { ...settings.projects, [b.project]: updated } });
+        engine.setSessionBase(b.project, null);
+      }
       const project = (await engine.rescan()).projects.find(item => item.id === b.project);
       if (!project) return json(res, 404, { error: 'This project is no longer available.' });
-      return json(res, 200, { baseBranch: project.baseBranch, baseBranchOverride: project.baseBranchOverride });
+      return json(res, 200, { baseBranch: project.baseBranch, baseBranchOverride: project.baseBranchOverride, sessionBaseBranch: project.sessionBaseBranch });
     }
 
     if (p === '/api/settings') {
@@ -1488,6 +1630,8 @@ export async function startServer(opts: {
       closing = true;
       away.stop();
       toolHub.close();
+      clearInterval(watchTimer);
+      jiraProgress.stop();
       integrations.close();
       decisionReviews.close();
       power.close();

@@ -150,7 +150,9 @@ export function CombinedChecks({o, checks, current, busy, save}: Props) {
       <strong>Combined checks</strong>
       <span role="status" data-result={pending?.result ?? full?.result}>
         {pending ? 'Needs review · step '+pending.through+' of '+o.rows.length :
-          full ? 'Manual result · full order' : 'Full order unverified'}
+          full ? 'Manual result · full order' : !current ? 'Recheck branches' :
+          !choices.length ? 'Resolve the first step' : choices.length<o.rows.length ? 'Test through step '+choices.length :
+          o.rows.length===1 ? 'Record a test' : 'Record a test for all '+o.rows.length+' steps'}
       </span>
       <Icon name="chevronDown" className="check-chevron" size={15}/>
     </summary>

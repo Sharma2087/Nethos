@@ -263,8 +263,8 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
     <div className="project-loop">
       <header className="loop-heading" data-preview={!!view?.policy.preview}>
         <div className="loop-heading-summary">
-          <div className="loop-scope-project"><Icon name="folder" size={14} />{project.name}</div>
-          <div className="loop-heading-title"><h3>Project loop</h3>
+
+          <div className="loop-heading-title"><h3>{editing ? 'Define the workflow' : 'Project loop'}</h3>
           <span className="loop-mode" data-mode={view?.policy.preview ? 'preview' : 'off'} role="status">
             {view?.policy.preview && retained ? 'Preview · waiting for updates' : view?.policy.preview
               ? view.policy.until
@@ -279,7 +279,12 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
             {retained ? 'Wake status unconfirmed' : view.power === 'active' ? 'Keeping Mac awake' : view.power === 'desktop-required' ? 'Keep-awake requires desktop' : 'Wake protection unavailable'}
           </span>}
           </div>
-          {view && (selectedCount
+          {view && !editing && <p className="loop-explain">{view.policy.revision
+            ? view.policy.preview
+              ? view.manualScans ? 'Rescan to check selected threads for questions and changes.' : 'Nethos checks the selected threads on each scan while the app is open.'
+              : 'Start a preview to watch these threads for questions and changes.'
+            : 'Watch several threads working toward one goal. Preview flags questions and changes for you to review. It sends no replies.'}</p>}
+          {view && !editing && (selectedCount
             ? <details className="loop-scope-count"><summary>{selectedCount} selected thread{selectedCount === 1 ? '' : 's'}{branchCount > 0 && ' · ' + branchCount + ' branch' + (branchCount === 1 ? '' : 'es')}</summary>
                 <ul aria-label="Saved workflow scope">{view.policy.threads.map(t => <li key={t.id}>
                   <ToolTag tool={t.tool} /><div>{threadIds.has(t.id)
@@ -287,7 +292,7 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
                     <small>{t.branch || 'Branch unrecorded'}{!threadIds.has(t.id) && ' · Outside current scan'}</small></div>
                 </li>)}</ul>
               </details>
-            : <p className="loop-scope-count">No threads selected</p>)}
+            : null)}
         </div>
         <div className="loop-actions">
           {view?.policy.preview && (
@@ -297,24 +302,23 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
           )}
           {!editing && view && canStart && <button className="btn small primary" disabled={busy || retained}
             onClick={() => setStartRevision(view.policy.revision)}>Start preview…</button>}
-          {!editing && view && !view.policy.preview && <button type="button" className="btn small" onClick={()=>{
+          {!editing && view && !view.policy.preview && <button type="button" className={view.policy.revision ? "btn small" : "btn small primary"} onClick={()=>{
             guide(true);setDraft(draftOf(view.policy));setError('');
           }}>Set up with me</button>}
           {!editing && view && (
             <button
-              className={canStart ? 'btn small' : 'btn small primary'}
+              className="btn small"
               onClick={() => {
                 setError('');
                 guide(false);setDraft(draftOf(view.policy));
               }}
             >
-              {view.policy.revision ? 'Edit workflow' : 'Set up workflow'}
+              {view.policy.revision ? 'Edit workflow' : 'Set up workflow manually'}
             </button>
           )}
         </div>
         {view && !view.policy.revision && !editing && <div className="loop-intro">
-          <p>Choose threads working toward a shared goal. An optional reviewer can examine branch conflicts and bring you the decisions that need an answer.</p>
-          <button className="link-quiet" onClick={exploreWorkflow}>Explore a sample workflow <Icon name="chevronRight" size={13} /></button>
+          <p>Optional reviews use Claude or Codex to suggest answers and check branch conflicts.</p>
         </div>}
       </header>
       {!editing && <IntegrationDesk key={project.id} project={project}/>}
@@ -375,7 +379,7 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
               <select aria-label="Decision reviewer" className="field" value={draft.reviewer??''} onChange={e=>update({reviewer:e.target.value==='claude-cli'?'claude-cli':e.target.value==='codex-cli'?'codex-cli':null})}>
                 <option value="">Off</option><option value="claude-cli">Claude Code</option><option value="codex-cli">Codex</option>
               </select>
-              <small>During preview, send the goal, pinned notes, selected thread excerpts and relevant committed diffs to this provider. Up to {REVIEW_LIMIT} reviews per preview. You choose what to send to a thread.</small>
+              <small>{draft.reviewer ? <>During preview, this provider receives the goal, pinned notes, selected thread excerpts and relevant committed diffs. Up to {REVIEW_LIMIT} reviews per preview. You choose what to send to a thread.</> : 'Observe only. Choose a provider to suggest answers and review branch conflicts.'}</small>
             </label>
             <details>
               <summary>References and scope</summary>
@@ -459,6 +463,7 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
             </details>
             <details>
               <summary>Answer rules{draft.rules.length ? ' · ' + draft.rules.length : ''}</summary>
+              <p className="small muted">Enter an exact question and the answer to suggest when it recurs. Preview leaves the reply for you to review.</p>
               {draft.rules.map((r, i) => (
                 <div className="loop-rule" key={i}>
                   {(availableScopes.length > 0 || r.scope) && (
@@ -518,6 +523,7 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
             {invalidRuleScope && <span role="alert">An answer rule belongs to a checkout or feature you removed. Open Answer rules and choose its scope or remove the rule.</span>}
             {stale && <span role="alert">Another window changed this workflow. Cancel and reopen the editor to use the latest revision.</span>}
             <div className="loop-actions loop-save-actions">
+              {!guided && (!draft.goal.trim() || !draft.check.trim() || !draft.ids.length) && <small className="muted">To preview, {!draft.goal.trim() ? 'enter a project goal' : !draft.check.trim() ? 'add a completion check' : 'select at least one thread'}.</small>}
               <button className="btn primary" disabled={guided || stale || retained || invalidScope || !draft.goal.trim() || !draft.check.trim() || !draft.ids.length}>
                 {busy ? 'Saving…' : view.policy.preview ? 'Save changes' : 'Start preview…'}
               </button>
@@ -575,7 +581,7 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
         close={() => setBriefing(undefined)} copied={() => notify('Briefing copied. Paste it into the intended conversation.')} />}
       {!editing && (
         <section className="loop-tools" aria-label="Loop tools">
-          <LoopExample rehearse={() => api.rehearseLoop(project.id)} />
+          <LoopExample explore={exploreWorkflow} rehearse={() => api.rehearseLoop(project.id)} />
           <LoopConnections project={project.id} />
           {view?.scratchCheck && <LoopCheck project={project.id} />}
         </section>

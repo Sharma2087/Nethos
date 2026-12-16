@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 
 """Frontispiece and task directory."""
-from art import crossing, mark, NIGHT, JADE, BLUE, CORAL
+from art import mark, NIGHT
+from figures import branch, dot
 from layout import (BOLD, DISPLAY, INK, MUTED, PAPER, SANS, MONO, SECTIONS,
                     LEFT, RIGHT, H, W, WIDTH, label, link, rect, line, page_of,
                     bookmark, foot, pdf)
@@ -13,18 +14,33 @@ def cover():
     rect(0,0,W,H,NIGHT)
     mark(pdf,LEFT,H-61,26,dark=True)
     label(LEFT+38,34,"Nethos",21,PAPER,DISPLAY)
-    label(RIGHT,40,"DESKTOP   /   DEC 2026",9.4,"#c5cbd7",MONO,right=True)
+    label(RIGHT,39,"Desktop    /    December 2026",10.6,"#c8ccc9",SANS,right=True)
     label(LEFT-4,87,"Field guide",87,PAPER,DISPLAY)
-    label(LEFT,203,"Coordinate Claude, Codex and Cursor across",17.4,"#cdd3de",SANS)
-    label(LEFT,226,"projects, branches and releases.",17.4,"#cdd3de",SANS)
-    crossing(pdf)
-    line(LEFT,676,RIGHT,"#444a5c")
-    for x,w,color,key,title in [
-            (LEFT,152,BLUE,"contents","All topics"),
-            (211,162,JADE,"map","Set up a project"),
-            (394,172,CORAL,"guided-setup","Harbor walkthrough")]:
-        line(x,676,x+28,color,2.5)
-        label(x,695,f"PAGE  {page_of(key):02d}",9,color,MONO)
+    label(LEFT,203,"Follow one decision across Claude, Codex and Cursor.",17,"#cdd0cd",SANS)
+    # The three lanes are the same sessions the reader meets in the offline example.
+    line(LEFT,298,RIGHT,"#393d3a")
+    label(LEFT,318,"Harbor   /   API v2",13,PAPER,BOLD)
+    label(RIGHT,320,"Sample project",10.5,"#babfbb",SANS,right=True)
+    for i, (tool, work, color) in enumerate([
+        ("Codex", "API migration", "#eabc79"),
+        ("Claude", "Contract tests", "#a2baa9"),
+        ("Cursor", "Client guide", "#aab0ac"),
+    ]):
+        top = 400 + i*72
+        label(LEFT,top-18,tool,10.8,"#bebfbd",SANS)
+        label(LEFT,top-4,work,13.6,PAPER,BOLD)
+        branch(LEFT+122,top,LEFT+260,472,color)
+    dot(LEFT+260,472,6,"#f4efe5")
+    dot(LEFT+260,472,3,NIGHT)
+    label(LEFT+286,430,"HARBOR-8",10.4,"#eabc79",MONO)
+    label(LEFT+286,452,"What should an older",20,PAPER,DISPLAY)
+    label(LEFT+286,477,"client receive?",20,PAPER,DISPLAY)
+    for x, w, key, title in [
+            (LEFT,152,"sample","Try the sample"),
+            (211,162,"map","Set up a project"),
+            (394,172,"contents","All topics")]:
+        line(x,676,x+w-8,"#515551")
+        label(x,695,f"Page {page_of(key):02d}",10,"#b8beb9",MONO)
         label(x,715,title+"  ↗",13.2,PAPER,BOLD)
         link(key,x,672,w,66)
     pdf.showPage()
@@ -35,26 +51,27 @@ def contents():
     rect(0,0,W,H,PAPER)
     mark(pdf,LEFT,H-43,21)
     label(LEFT+31,23,"Nethos",14,INK,DISPLAY)
-    label(RIGHT,28,"FIELD GUIDE    /    DEC 2026",8.8,MUTED,MONO,right=True)
+    label(RIGHT,28,"Field guide    /    December 2026",10,MUTED,SANS,right=True)
     line(LEFT,57,RIGHT)
     label(LEFT,70,"Find a task",37,INK,DISPLAY)
-    label(LEFT,120,"Choose any topic, or follow one release from setup to testing in Harbor.",12.6,MUTED,SANS)
-    y = 161
+    label(LEFT,120,"Choose a task, or start with Harbor to practice without connecting any accounts.",12.6,MUTED,SANS)
+    y = 154
     for i,(section,ink,tint,entries) in enumerate(SECTIONS):
         line(LEFT,y,RIGHT)
         line(LEFT,y,LEFT+28,ink,2.5)
         label(LEFT,y+8,f"{i+1:02d}",9.4,ink,MONO)
         label(LEFT+29,y+4,section,14,ink,DISPLAY)
-        link(entries[0][0],LEFT,y+1,182,28)
+        link(entries[0][0],LEFT,y+1,182,21)
         for j,(key,topic) in enumerate(entries):
             if j:
                 line(246,y,RIGHT,"#e3e5e6",.42)
             label(246,y+6,topic,11.6,INK,BOLD)
             label(RIGHT,y+7,f"{page_of(key):02d}   ↗",9.8,ink,MONO,right=True)
-            link(key,236,y,RIGHT-236,24)
-            y += 24
-        y += 12
-    rect(LEFT,691,WIDTH,39,"#eaf0fa",7)
-    label(LEFT+13,703,"Try it locally",11,INK,BOLD)
-    label(LEFT+99,703,"On Home, choose Explore sample workspace to practice with fictional data.",11,MUTED,SANS)
+            link(key,236,y,RIGHT-236,21)
+            y += 21
+        y += 10
+    rect(LEFT,691,WIDTH,39,"#edf2ee",7)
+    label(LEFT+13,703,"In the app",11,INK,BOLD)
+    label(LEFT+93,703,"Open the info button beside the project tabs for a tutorial on that view.",11,MUTED,SANS)
+    link("info",LEFT,691,WIDTH,39)
     foot("contents")

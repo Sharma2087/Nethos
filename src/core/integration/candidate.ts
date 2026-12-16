@@ -180,7 +180,7 @@ export async function construct(input: Inspection, parent: string, id: string, s
         throw Error('Git modified the combined contents. Inspect the conversion rules.');
     }
     if (conflict) await git('commit', '--no-edit', '--no-gpg-sign');
-    const branch = 'integration/nethos-' + id;
+    const branch = 'trial/nethos-' + id;
     await git('branch', '-m', branch);
     const [sha, ...parents] = (await git('rev-list', '--parents', '-1', 'HEAD')).trim().split(' ');
     const candidate = { path: dir, branch, sha };

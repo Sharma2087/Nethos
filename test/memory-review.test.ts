@@ -118,7 +118,9 @@ test('a recorded team decision can seed a note even when no prior note exists',a
   const {readProjectNotes} = await import('../src/core/memory');
   const {appendDecision} = await import('../src/core/coord/store');
   const p = project('first-handoff');
-  appendDecision(p,decision(p,'d1','When may we retire the old client?','Keep it until feature/api-v2 lands.',now-20000));
+  appendDecision(p,decision(p,'observation','What should we delete?','Remove feature/api-v1.',now-30000));
+  assert.equal(reviewMemory(p).suggestions.length,0, 'a legacy transcript observation is not a user instruction');
+  appendDecision(p,{...decision(p,'d1','When may we retire the old client?','Keep it until feature/api-v2 lands.',now-20000),via:'nethos'});
   const r = reviewMemory(p);
   assert.equal(r.suggestions.length,1);
   assert.match(r.suggestions[0].origin,/API handoff/);

@@ -4,8 +4,9 @@
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { Project, Session, Worktree, WorktreeOwner } from './types';
-import { aheadBehind, statusMany, uncommittedFiles } from './git';
-import { DAY, HOUR, MINUTE, git, pool } from './util';
+import { listWorktrees, statusMany, uncommittedFiles } from './git';
+import { localHeads, commitId } from './landing/git';
+import { DAY, HOUR, git, pool } from './util';
 
 /**
  * Checkouts that can go, and checkouts holding work nobody is on. Nethos only lists them, with the
@@ -80,7 +81,8 @@ function scratchThread(p: string, byUuid: Map<string, Session>): Session | undef
 
 export async function cleanup(project: Project, sessions: Session[], now = Date.now()): Promise<CleanupView> {
   const root = project.root;
-  const baseSha = project.branches.find((b) => b.isBase)?.head ?? '';
+  const base = project.branches.find(b=>b.isBase);
+  const baseSha = base?.head ?? '';
   const branchOf = new Map(project.branches.map((b) => [b.name, b]));
   const byUuid = new Map(sessions.map((s) => [s.id.slice(s.id.indexOf(':') + 1), s]));
   const view: CleanupView = { remove: [], forgotten: [], missing: [], inUse: 0, checked: 0, checkedAt: now };
@@ -92,7 +94,7 @@ export async function cleanup(project: Project, sessions: Session[], now = Date.
   if (view.missing.length) view.prune = `git -C ${shellQuote(root)} worktree prune`;
 
   const present = trees.filter((w) => w.exists);
-  const statuses = await statusMany(present.map((w) => w.path), 10 * MINUTE);
+  const statuses = await statusMany(present.map((w) => w.path), 0);
   await pool(present, 6, async (w) => {
     const st = statuses.get(w.path);
     if (!st) return;
@@ -108,13 +110,14 @@ export async function cleanup(project: Project, sessions: Session[], now = Date.
       // `?? dir/` stats the folder, whose time moves when an entry in it is added or removed.
       for (const f of files) touchedAt = Math.max(touchedAt, mtime(path.join(w.path, f.slice(3).replace(/^"|"$/g, '').split(' -> ').pop()!)));
     }
-    const live = threads.some((s) => s.live || now - s.updatedAt < HOUR);
+    const b = w.branch ? branchOf.get(w.branch) : undefined;
+    const live = b?.state === 'working' || b?.needsYou || b?.openTools?.length || threads.some((s) =>
+      s.live || s.status?.status === 'needs-you' || s.status?.status === 'open-idle' || now - s.updatedAt < HOUR);
     const quiet = now - touchedAt;
     if (live || quiet < REMOVE_AFTER) {
       view.inUse++;
       return;
     }
-    const b = w.branch ? branchOf.get(w.branch) : undefined;
     const item: CleanupItem = { path: w.path, owner: w.owner, branch: w.branch, touchedAt, why: '', madeBy: maker?.title };
     if (n) {
       if (quiet < FORGOTTEN_AFTER) return;
@@ -125,14 +128,22 @@ export async function cleanup(project: Project, sessions: Session[], now = Date.
     }
     // Clean. It can go when everything it holds is on base: removing it never touches the branch,
     // but a checkout with no branch would take its own commits with it.
-    const head = w.branch ? (b?.head ?? (await git(root, ['rev-parse', `refs/heads/${w.branch}`])).stdout.trim()) : w.head;
-    const ab = head ? await aheadBehind(root, baseSha, head) : undefined;
-    if (ab?.ahead !== 0) return;
-    item.why = b?.state === 'merged' ? 'merged' : w.branch ? 'all its commits are on base' : 'no branch; nothing base lacks';
+    if (!base || w.branch === base.name || !commitId.test(baseSha) || !commitId.test(w.head) ||
+        (b && b.head !== w.head) || project.mergePriority?.branch === w.branch && !!w.branch) return;
+    if ((await git(root,['--no-replace-objects','merge-base','--is-ancestor',w.head,baseSha])).code !== 0) return;
+    item.why = 'All commits in ' + base.name + (b?.inclusion?.carrier ? ' via ' + b.inclusion.carrier : '');
     item.command = `git -C ${shellQuote(root)} worktree remove ${shellQuote(w.path)}`;
     view.remove.push(item);
   });
 
+  if (view.remove.length && base) {
+    const [refs, current] = await Promise.all([localHeads(project), listWorktrees(root)]);
+    view.remove = view.remove.filter(item => {
+      const checked = present.find(w=>w.path === item.path);
+      return refs.get(base.name) === baseSha && current.some(w=>w.exists && !w.isMain && w.path === item.path &&
+        w.branch === item.branch && w.head === checked?.head && (!w.branch || refs.get(w.branch) === w.head));
+    });
+  }
   const oldest = (a: CleanupItem, b: CleanupItem) => a.touchedAt - b.touchedAt;
   view.remove.sort(oldest);
   view.forgotten.sort(oldest);

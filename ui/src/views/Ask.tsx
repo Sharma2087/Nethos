@@ -17,8 +17,8 @@ import { EvidenceDetails } from './ThreadEvidence';
 import { AskProgress } from '../AskProgress';
 import { ASK_PICKS_KEY, askDefaultLabels, contextPickProblem, effortLabel, parseAskPicks, type AskPicks } from '../askChoices';
 import { projectChat, threadChat, type AskMode, type ProjectAskTurn } from '../projectChat';
-import { planContext, type PlanContext } from './LandingPlan';
-import { currentObservation, sameInputs, threadAdviceExpired, needsBaseReview } from '../../../src/core/landing/progress';
+import { previewOrder, planContext, type PlanContext } from './LandingPlan';
+import { suggestedSteps, currentObservation, sameInputs, threadAdviceExpired, needsBaseReview } from '../../../src/core/landing/progress';
 import '../ask-workspace.css';
 
 // Drafts stay local to the window. A release question never replaces an unsent project question.
@@ -30,9 +30,9 @@ const secs = (ms: number) => ms < 10_000 ? `${(ms / 1000).toFixed(1)}s` : `${Mat
 const SUGGESTIONS = ['Where is each thread stuck, and what is waiting on me?', 'What is in flight right now, grouped by feature? Which tool is on each?', 'What should I merge next, in what order, and why?', 'At the current pace, when will the Now lane be done? What is on the critical path?', 'Where are sessions colliding on the same branch, and what should I do about it?', 'What work is at risk of being lost (uncommitted, unpushed, deleted folders)?', 'Which branches look finished and ready to merge or clean up?', 'What changed in the last 24 hours?'];
 
 const starters: { label: string; icon: IconName; project: string; branch: string }[] = [
-  { label: 'Find blockers', icon: 'message', project: 'Which threads need my input? List the decision, project branch and next step for each.', branch: 'Which threads are waiting on this branch? What decision would unblock each one?' },
-  { label: 'Review changes', icon: 'branch', project: 'What changed in the last 24 hours? Group changes by branch and point out anything that needs review.', branch: 'What changed on this branch compared with the base? What still needs review?' },
-  { label: 'Plan a merge', icon: 'merge', project: 'Which branches should I merge first and why? Identify dependencies, conflicts and checks still needed.', branch: 'What needs to happen before merging this branch? Distinguish verified conflicts from possible risks.' },
+  { label: 'Which decisions need my input?', icon: 'message', project: 'Which threads need my input? List the decision, project branch and next step for each.', branch: 'Which threads are waiting on this branch? What decision would unblock each one?' },
+  { label: 'What changed recently?', icon: 'branch', project: 'What changed in the last 24 hours? Group changes by branch and point out anything that needs review.', branch: 'What changed on this branch compared with the base? What still needs review?' },
+  { label: 'Which branch should land first?', icon: 'merge', project: 'Which branches should I merge first and why? Identify dependencies, conflicts and checks still needed.', branch: 'What needs to happen before merging this branch? Distinguish verified conflicts from possible risks.' },
 ];
 
 export interface ThreadAskScope { id: string; title: string; tool: Session['tool']; loopRevision?: number; pendingQuestion?: string }
@@ -151,6 +151,15 @@ function AskWorkspace({ inbox, project, initialPlan, returnToPlan, consumeQuesti
   const pick = picks[provider] ?? { model: '', effort: '' };
   const active = turns.find((turn) => turn.pending);
   const providerProblem = providerError || (current && !current.ok ? current.detail : undefined) || (thread && !loadingProviders && !current ? 'No answer provider is ready for Thread Ask.' : undefined);
+  const collision = project.signals.find(s=>s.overlap?.merge==='conflict' &&
+    (!branch || [s.overlap.a.branch,s.overlap.b.branch].includes(branch)))?.overlap;
+  const prompts = starters.filter(item=>project.commonDir || item.icon!=='merge').map(item=>{
+    if (item.icon==='merge' && collision) return {...item,label:'How can I resolve the conflict between ' +
+      collision.a.branch + ' and ' + collision.b.branch + '?', prompt:'Review the conflict between ' +
+      JSON.stringify(collision.a.branch) + ' and ' + JSON.stringify(collision.b.branch) + ' for ' +
+      JSON.stringify(project.baseBranch) + '. What would preserve both changes and which tests should I verify? Flag missing evidence.'};
+    return {...item,prompt:branch ? item.branch : item.project};
+  });
   const inputLabel = thread ? 'Ask about this thread' : `Ask about ${branch || project.name}`;
   const send = async (question: string, how = mode, kind: 'ask' | 'memory' = 'ask', scope?: { branch?: string }) => {
     if (!question.trim() || busy || verifying.current) return;
@@ -192,6 +201,17 @@ function AskWorkspace({ inbox, project, initialPlan, returnToPlan, consumeQuesti
     }
     await request;
   };
+  async function preview(turn: ProjectAskTurn) {
+    if (!returnToPlan || !turn.planRef || verifying.current) return;
+    verifying.current=true;
+    try {
+      const view=await api.landing(project.id);
+      if (!alive.current) return;
+      previewOrder(project,view,turn.a,turn.planRef);
+      returnToPlan();
+    } catch(e) {if(alive.current)notify((e as Error).message);}
+    finally {verifying.current=false;}
+  }
   const save = async (turn: ProjectAskTurn) => {
     setSaving(turn.id);
     try { await api.journal(project.id, turn.q, turn.a, turn.provider); store.markSaved(turn.id); notify('Saved to the journal in Nethos’s memory folder'); }
@@ -253,16 +273,11 @@ function AskWorkspace({ inbox, project, initialPlan, returnToPlan, consumeQuesti
             </li>)}</ol>
             <p className="muted">Your question and the attached snapshot go to the selected model when you send.</p>
           </div>:<><h3>{inputLabel}</h3>
-          <p className="muted">Quick uses the project digest and notes. Deep can also read Git history and thread transcripts.</p></>}
-          {!initialPlan && <div className="ask-starters" role="group" aria-label="Draft a question">
-            {starters.map(item => <button key={item.label} className="btn small"
-              disabled={busy || !!input}
-              title={input ? 'Clear your draft to use a suggestion' : branch ? item.branch : item.project}
-              onClick={() => {
-                setInput(branch ? item.branch : item.project);
-                composer.current?.focus();
-              }}>
-              <Icon name={item.icon} size={15} /> {item.label}
+          <p className="muted">{mode === 'quick' ? 'Quick uses your project summary and notes.' : 'Deep can read Git history and thread transcripts.'} Answers stay in Ask.</p></>}
+          {!initialPlan && !input && <div className="ask-starters" role="group" aria-label="Draft a question">
+            {prompts.map(item => <button key={item.label} className="btn small" disabled={busy}
+              title={item.prompt} onClick={() => {setInput(item.prompt); composer.current?.focus();}}>
+              <Icon name={item.icon} size={15} /><span>{item.label}</span>
             </button>)}
           </div>}
         </div>)}
@@ -291,6 +306,8 @@ function AskWorkspace({ inbox, project, initialPlan, returnToPlan, consumeQuesti
                 <button className="btn small ghost" onClick={() => navigator.clipboard.writeText(turn.a).then(() => notify('Copied'), () => notify('Couldn’t reach the clipboard'))}>Copy</button>
               </>}
               {!turn.planLabel && turn.kind === 'ask' && turn.mode === 'quick' && !turn.error && !turn.stopped && <button className="btn small ghost" disabled={busy || !current?.ok} onClick={() => { setMode('deep'); send(turn.q, 'deep', 'ask', { branch: turn.branch }); }}>Dig deeper</button>}
+              {turn.planRef && returnToPlan && !turn.stopped && !turn.error && suggestedSteps(turn.a,turn.planRef.count) &&
+                <button className="btn small" disabled={busy} onClick={()=>void preview(turn)}>Preview suggested order</button>}
               {turn.planLabel && returnToPlan && <button className="btn small ghost" onClick={returnToPlan}>Review merge order</button>}
               {!turn.planLabel && (turn.error || turn.stopped) && <button className="btn small" disabled={busy || !current?.ok} onClick={() => send(turn.q, turn.mode, turn.kind, { branch: turn.branch })}>Try again</button>}
               <span className="muted ask-turn-usage">{turn.kind === 'memory' ? 'Project notes' : turn.mode === 'quick' ? 'Quick' : 'Deep'}{turn.firstMs !== undefined ? ` · first words ${secs(turn.firstMs)}` : ''}{turn.usage?.outputTokens !== undefined ? ` · ${turn.usage.outputTokens.toLocaleString()} tokens out` : ''}{turn.usage?.costUsd !== undefined ? ` · $${turn.usage.costUsd < 0.01 ? turn.usage.costUsd.toFixed(4) : turn.usage.costUsd.toFixed(2)}` : ''}</span>
@@ -351,7 +368,7 @@ function AskWorkspace({ inbox, project, initialPlan, returnToPlan, consumeQuesti
             </>}
           </ComposerMenu>}
           <QuestionIdeas composer={composer} write={setInput} draft={input} busy={busy}
-            questions={branch ? starters.map(item => item.branch) : SUGGESTIONS} />
+            questions={branch ? prompts.map(item => item.prompt) : project.commonDir ? SUGGESTIONS : prompts.map(item => item.prompt)} />
         </>}
         right={<>
           <ModeSwitch mode={mode} setMode={setMode} disabled={busy} hints={{ quick: thread ? 'Answer from the recent transcript' : 'Answer from the project digest and notes', deep: 'Read git history and thread transcripts with read-only tools' }} />
@@ -375,7 +392,7 @@ function AskWorkspace({ inbox, project, initialPlan, returnToPlan, consumeQuesti
           <div className="ask-note-actions">
             <button className={updateCount ? 'btn small primary' : 'btn small'} onClick={() => editNotes(updateCount ? 'review' : 'notes')}>{updateCount ? 'Review memory updates' : 'Edit notes'}</button>
             <button className="btn small ghost" disabled={busy || !current?.ok} onClick={() => send('Update the project notes with the current status.', 'deep', 'memory')}>Update project notes</button>
-            {turns.length > 0 && <button className="btn small ghost" disabled={busy} onClick={() => store.clear()}>Clear chat</button>}
+            {turns.length > 0 && <button className="btn small ghost" disabled={busy} onClick={() => store.clear()}>Clear conversation</button>}
           </div>
         </div>
       </div>

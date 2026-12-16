@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { sourceMark } from '../BrandMark';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, type FollowItem, type FollowView } from '../api';
@@ -9,10 +10,11 @@ import { Icon } from '../icons';
 import { since } from '../format';
 import { IntegrationMark } from './IntegrationRow';
 import './reader.css';
+import { groupedRows, IssueLine, JiraControls, estimate } from './JiraFollow';
 
 type Source = FollowView['sources'][number];
 type Item = FollowItem & { match?: string };
-type Update = (action: 'track' | 'drafts' | 'done', args: Record<string, unknown>, notice?: string) => Promise<void>;
+type Update = (action: 'jira-update' | 'track' | 'drafts' | 'done', args: Record<string, unknown>, notice?: string) => Promise<void>;
 export type LocalDrafts = Map<string, { text: string; include: boolean; context: boolean }>;
 type Props = {
   drafts: LocalDrafts;
@@ -21,6 +23,7 @@ type Props = {
   items: Item[];
   update: Update;
   initialMessage?: string;
+  showAllSprints?: boolean;
 };
 const reference = ({ id, at }: Item) => ({ id, at });
 const version = (i: Item) => JSON.stringify([i.id, i.at, i.messageId]);
@@ -32,6 +35,11 @@ const mark = (s?: Source) =>
     : s?.kind === 'slack' || s?.binding?.scope.service === 'slack' || s?.tools?.some((t) => /slack/i.test(t))
       ? 'channels'
       : 'issues';
+
+function messageMark(source?: Source, label?: string) {
+  if (label === 'Gmail' || label === 'Outlook' || label === 'Slack' || label === 'Jira') return label.toLowerCase();
+  return sourceMark(source);
+}
 
 function original(url?: string) {
   if (!url) return;
@@ -337,7 +345,7 @@ function MessagePane({ item, source, project, view, close, update, drafts, auto 
       </div>
       <div className="reader-body" tabIndex={0} aria-label="Conversation">
         <div className="reader-line">
-          <IntegrationMark kind={kind} />
+          <IntegrationMark kind={kind} brand={messageMark(source, link?.label)} />
           <span>
             {item.where} · {stamp(item.at)}
           </span>
@@ -345,7 +353,14 @@ function MessagePane({ item, source, project, view, close, update, drafts, auto 
         <h3 ref={heading} tabIndex={-1}>
           {kind === 'channels' && detail ? 'Slack conversation' : item.title}
         </h3>
+        {item.jira && <div className="jira-detail">
+          <div>{[item.snippet,item.jira.sprint?.name,item.jira.epic?.id,estimate(item),item.jira.unassigned?'Unassigned':item.jira.assignee].filter(Boolean).join(' · ')}</div>
+          {!stale && !item.match && source?.binding?.fingerprints?.['atlassian.editJiraIssue'] &&
+            (item.jira.unassigned || item.jira.points===null) &&
+            <JiraControls project={project} item={item} update={update}/>}
+        </div>}
         {item.match && <p className="reader-note">Shared · matched “{item.match}”</p>}
+        {item.newerReply && !detail && <p className="reader-note">Showing the original post. The time reflects a newer reply.</p>}
         {item.why && <p>{item.why}</p>}
         {stale && <p className="reader-note">Last saved result. Refresh this source before drafting.</p>}
         {detail ? (
@@ -358,7 +373,7 @@ function MessagePane({ item, source, project, view, close, update, drafts, auto 
               <p>{part.text || 'No message text.'}</p>
             </div>
           ))
-        ) : (
+        ) : item.jira ? null : (
           <div className="reader-part">
             <b>{item.from}</b>
             {item.snippet && <p>{item.snippet}</p>}
@@ -375,7 +390,7 @@ function MessagePane({ item, source, project, view, close, update, drafts, auto 
           </p>
         )}
         {detail?.note && <p className="reader-note">{detail.note}</p>}
-        {!detail && !waiting && !stale && (
+        {!item.jira && !detail && !waiting && !stale && (
           <p className="reader-note">
             Saved excerpt{link ? ' · Open the original for full details.' : ' · No original link was supplied.'}
           </p>
@@ -545,7 +560,7 @@ export function InboxReader(props: Props) {
       {preferenceError && <p role="status">This preference only applies while this Inbox is open.</p>}
       <div className={'reader-layout' + (active ? ' reading' : '')}>
         <div className="reader-list" ref={list} role="region" aria-label="Messages" tabIndex={0}>
-          {items.map((i) => {
+          {groupedRows(items,(i) => {
             const s = source(i);
             const tracked = view.tracked?.includes(i.id);
             const externalMail = mailTarget(project, i.url, external);
@@ -561,7 +576,7 @@ export function InboxReader(props: Props) {
                     setOpened(openKey(i));
                   }, external)}
                 >
-                  <IntegrationMark kind={mark(s)} />
+                  {i.jira ? <IssueLine item={i}/> : <><IntegrationMark kind={mark(s)} brand={messageMark(s, original(i.url)?.label)} size={17} />
                   <span className="reader-copy">
                     <span className="reader-sender">
                       <span>{i.from || i.where}</span>
@@ -570,15 +585,16 @@ export function InboxReader(props: Props) {
                     <b>{i.title}</b>
                     {i.snippet && <span>{i.snippet}</span>}
                     <span className="reader-source">
+                      {i.newerReply && <strong>New reply · Original post · </strong>}
                       {tracked && <strong>Tracking · </strong>}
                       {i.kind === 'ask' && <strong>Needs reply · </strong>}
                       {i.where}
                       {externalMail && ' ↗'}
                       {s?.status.error && ' · Last saved'}
                     </span>
-                  </span>
+                  </span></>}
                 </button>
-                {!active && (
+                {!active && !i.jira && (
                   <div className="reader-quick">
                     <button
                       className="btn small ghost"
@@ -603,6 +619,9 @@ export function InboxReader(props: Props) {
                 )}
               </div>
             );
+          },i=>sources.length>1?source(i)?.label:undefined,i=>{
+            const scope=source(i)?.binding?.scope;
+            return props.showAllSprints && scope?.service==='jira' ? scope.sprints : undefined;
           })}
         </div>
         {active && (

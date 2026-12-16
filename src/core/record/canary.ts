@@ -26,5 +26,5 @@ export function judgeScan(report: ScanReport | undefined, lastParsed: number | u
 
 /** A store whose tables or columns moved fails the query itself; say what that most likely means. */
 export function explainReadError(message: string): string {
-  return /no such (column|table)|malformed|not a database|unexpected token|json/i.test(message) ? `${FORMAT_CHANGED}: ${message.slice(0, 200)}` : message;
+  return /no such (column|table)|unsupported database layout|malformed|not a database|unexpected token|json/i.test(message) ? `${FORMAT_CHANGED}: ${message.slice(0, 200)}` : message;
 }

@@ -84,10 +84,12 @@ export function buildDigest(
   const h = opts.health;
   if (h) {
     lines.push('', `## Base branch health: ${h.verdict.toUpperCase()}`, `${h.summary}.`);
-    if (h.head) lines.push(`Head ${h.head.sha.slice(0, 9)} "${clip(h.head.subject, 100)}" ${ago(h.head.at)}. ${h.landings.length} merges landed in 7 days, ${h.direct7} direct commits.`);
+    if (h.head) lines.push(`Local head ${h.head.sha.slice(0, 9)} "${clip(h.head.subject, 100)}" ${ago(h.head.at)}.`);
+    const history = h.history;
+    if (history) lines.push(history.issue || `Saved Git history on ${history.ref}, 10 calendar days: ${history.entries.length} ${history.kind === 'gitlab' ? 'target-specific MR merge records' : 'first-parent merge commits'}. This does not verify live request status.`);
     const off = h.sync.filter((x) => x.ahead || x.behind).map((x) => `${x.remote}: ${x.ahead} unpushed, ${x.behind} unpulled`);
     if (off.length) lines.push(`Sync: ${off.join('; ')}.`);
-    if (h.reverts.length) lines.push(`Reverts in 14 days: ${h.reverts.map((r) => `"${clip(r.subject, 80)}"`).join('; ')}.`);
+    if (h.reverts.length) lines.push(`Local revert messages in 14 days: ${h.reverts.map((r) => `"${clip(r.subject, 80)}"`).join('; ')}.`);
   }
 
   const w = opts.work;
@@ -95,10 +97,12 @@ export function buildDigest(
   // A project with no tickets anywhere has no plan to describe.
   if (w && w.features.length) {
     const v = w.velocity;
-    lines.push(
+    const partial = !!w.progress?.incomplete;
+    if (partial) lines.push('', 'Tracker refresh incomplete. These are partial records. Withhold totals and forecasts.');
+    else lines.push(
       '',
       '## Velocity (from tracked tickets and commits)',
-      `Tickets done: ${v.done7} in 7 days (${v.sp7} SP), ${v.done30} in 30 days (${v.sp30} SP). Merges to base: ${v.landed7} in 7 days.` +
+      `Tickets done: ${v.done7} in 7 days (${v.sp7} SP), ${v.done30} in 30 days (${v.sp30} SP).` +
         ` Left in Now+Next: ${v.remaining.tickets} tickets / ${v.remaining.sp} SP; Monte Carlo forecast ${v.forecast ? `${v.forecast.p50}–${v.forecast.p85} days (50%–85%)` : 'unavailable'}.` +
         ` Throughput samples, tickets/day over the last 28 days: ${v.samples.join(',')}.`,
     );
@@ -109,7 +113,7 @@ export function buildDigest(
       const deps = f.dependsOn.map((d) => w.features.find((x) => x.id === d.id)?.key ?? d.id);
       lines.push(
         `- ${f.key} "${f.title}"${f.area && !squash(f.title).includes(squash(f.area)) ? ` in ${f.area}` : ''}${f.tracker !== 'docs' && f.tracker !== 'plan' ? ` (${f.tracker})` : ''} [${f.lane}, ${f.wave ? `wave ${f.wave}` : 'order unassigned'}] ${f.counts.done}/${f.counts.total - f.counts.dropped} done, ${f.counts.remaining} left (${f.sp.remaining} SP)` +
-          `${f.forecast ? `, forecast ${f.forecast.p50}–${f.forecast.p85}d` : ''}${deps.length ? `, after ${deps.join(', ')}` : ''}` +
+          `${!partial && f.forecast ? `, forecast ${f.forecast.p50}–${f.forecast.p85}d` : ''}${deps.length ? `, after ${deps.join(', ')}` : ''}` +
           `${f.branches.length ? `; branches: ${f.branches.slice(0, 4).join(', ')}${f.branches.length > 4 ? ` +${f.branches.length - 4}` : ''}` : ''}` +
           `${f.criticalPath.length > 1 ? `; critical path ${f.criticalPath.slice(0, 6).join('>')}` : ''}${f.resume?.active ? `; active: ${clip(f.resume.active, 100)}` : ''}`,
       );

@@ -155,3 +155,36 @@ test('Codex Slack accepts verified transcripts and structured replies without tr
   for (const change of [{schema_version:2},{ok:false},{channel_id:'C0000000'},{message_ts:'1000000000.000001'}])
     await assert.rejects(thread(change),/did not match/);
 });
+
+test('Slack orders replies by thread activity and never attributes a reply to the original author',async()=>{
+  const src=source({service:'slack',channel:'C0123456',name:'release'});
+  const ts=(at/1000).toFixed(6);
+  const latest=((at+1000)/1000).toFixed(6);
+  const root={ts,latest_reply:latest,user_name:'Anna',text:'Original post'};
+  const answer={ts:latest,thread_ts:ts,user_name:'Chris',text:'Latest reply'};
+  for (const messages of [[root,answer],[answer,root]]) {
+    const {items}=await readConnected(src,at+1,async()=>({messages}));
+    assert.equal(items.length,1);
+    assert.deepEqual([items[0].from,items[0].title,items[0].newerReply],['Chris','Latest reply',undefined]);
+    assert.equal(items[0].id,'fixture:slack:C0123456:'+ts);
+  }
+  const cached=await readConnected(src,at+1,async()=>({messages:[root]}));
+  assert.equal(cached.items[0].newerReply,true);
+  assert.equal(cached.items[0].at,at+1000);
+});
+
+test('Gmail keeps the newest matching message per conversation and preserves identical subjects',async()=>{
+  const src=source({service:'gmail',rules:{subject:'Release'}});
+  const emails=[
+    {subject:'Release',thread_id:'first',email_ts:at,id:'older'},
+    {subject:'Release',thread_id:'second',email_ts:at+100,id:'other'},
+    {subject:'Re: Release',threadId:'first',internalDate:String(at+200),id:'latest'},
+    {subject:'Unrelated',threadId:'first',internalDate:String(at+300),id:'ignore'},
+  ];
+  const result=await readConnected(src,at-1,async name=>{
+    if (name==='gmail.get_profile') return {emailAddress:'sample@example.invalid'};
+    assert.equal(name,'gmail.search_emails');
+    return {emails};
+  });
+  assert.deepEqual(result.items.map(i=>i.messageId),['latest','other']);
+});

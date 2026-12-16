@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import type { Branch, Project, Session, Signal } from './types';
+import { workingAt } from './status';
+import { commitsIncluded, localTargetHead } from './commit-status';
 import type { Settings } from './settings';
 import type { RecordOverlap } from './record/schema';
 import { conflictFileLabel } from './record/schema';
@@ -41,7 +43,8 @@ const sharedBranch: DriftRule = {
   run(ctx) {
     const out: Signal[] = [];
     for (const b of ctx.project.branches) {
-      const hot = mainSessions(b, ctx).filter((s) => s.live || ctx.now - s.updatedAt < 24 * HOUR);
+      const hot = mainSessions(b, ctx).filter((s) => !s.closed && (s.live ||
+        (ctx.now - s.updatedAt < 24 * HOUR && (!s.reportedBranch || s.reportedBranch === b.name || workingAt(s.status,ctx.now)))));
       if (hot.length < 2) continue;
       // Sessions in different worktrees on one branch can't both commit cleanly.
       const places = new Set(hot.map((s) => s.worktreePath ?? s.cwd));
@@ -66,14 +69,20 @@ const behindBase: DriftRule = {
   label: 'Active branch far behind base',
   run(ctx) {
     const limit = ctx.settings.drift.behindBaseWarn;
+    const target = localTargetHead(ctx.project);
+    if (!target) return [];
     return ctx.project.branches
-      .filter((b) => !b.isBase && (b.activity === 'live' || b.activity === 'active') && (b.behind ?? 0) >= limit)
+      .filter((b) => !b.isBase && b.exists && b.head && b.state !== 'closed' &&
+        (b.activity === 'live' || b.activity === 'active') && b.behind !== undefined && b.behind > 0 && b.behind >= limit &&
+        (b.dirty > 0 || !commitsIncluded(b, target)))
       .map((b) => ({
         id: `behind-base:${b.name}`,
         rule: this.id,
         severity: (b.behind ?? 0) >= limit * 4 ? 'risk' : 'warn',
-        title: `${b.name} is ${b.behind} commits behind ${ctx.project.baseBranch}`,
-        detail: `${b.ahead ?? 0} commits of its own. Rebase or merge ${ctx.project.baseBranch} before the gap grows.`,
+        title: `${b.name} is ${b.behind} ${b.behind === 1 ? 'commit' : 'commits'} behind ${ctx.project.baseBranch}`,
+        detail: commitsIncluded(b, target)
+          ? 'All commits are in the target. Review the uncommitted changes before updating this checkout.'
+          : `${b.ahead === undefined ? 'Local commit count unavailable.' : b.ahead + (b.ahead === 1 ? ' commit outside the target.' : ' commits outside the target.')} Compare the changes before updating.`,
         branch: b.name,
       }));
   },
@@ -88,7 +97,7 @@ const staleDirty: DriftRule = {
     for (const w of ctx.project.worktrees) {
       const st = w.status;
       if (!st || w.owner === 'scratch') continue;
-      const changes = st.staged + st.unstaged + st.untracked;
+      const changes = st.staged + st.unstaged + st.untracked + st.conflicted;
       if (!changes) continue;
       const lastTouch = Math.max(
         0,
@@ -153,20 +162,21 @@ const missingCheckout: DriftRule = {
 
 const mergedLeftover: DriftRule = {
   id: 'merged-leftover',
-  label: 'Merged branch still checked out',
+  label: 'Included branch still checked out',
   run(ctx) {
+    const target = localTargetHead(ctx.project);
     return ctx.project.branches
       .filter(
         (b) =>
-          !b.isBase &&
-          b.exists &&
-          b.ahead === 0 &&
+          commitsIncluded(b, target) &&
+          !b.dirty && !b.needsYou && !b.openTools?.length && b.state !== 'closed' &&
           (b.behind ?? 0) > 0 &&
           b.activity !== 'live' &&
           b.activity !== 'active' &&
           b.worktrees.some((p) => {
             const w = ctx.project.worktrees.find((x) => x.path === p);
-            return w && w.owner !== 'scratch' && !(w.status && w.status.staged + w.status.unstaged + w.status.untracked);
+            return w?.exists && !w.isMain && w.owner !== 'scratch' && w.branch === b.name && w.head === b.head &&
+              w.status && !(w.status.staged + w.status.unstaged + w.status.untracked + w.status.conflicted);
           }),
       )
       .map((b) => ({
@@ -174,7 +184,7 @@ const mergedLeftover: DriftRule = {
         rule: this.id,
         severity: 'info' as const,
         title: `${b.name} has nothing left to merge`,
-        detail: `Every commit is already in ${ctx.project.baseBranch} and its checkout is clean. The worktree can be removed.`,
+        detail: `Every commit is in ${ctx.project.baseBranch}. Review this checkout in Branches → Clean up.`,
         branch: b.name,
       }));
   },
@@ -195,8 +205,8 @@ const unpushed: DriftRule = {
           id: `unpushed:${b.name}`,
           rule: this.id,
           severity: 'info',
-          title: `${b.name} has ${b.ahead} commit${b.ahead === 1 ? '' : 's'} and no remote branch`,
-          detail: 'Work that exists only on this laptop. Push it or open a merge request so it is not lost.',
+          title: `${b.name} has ${b.ahead} commit${b.ahead === 1 ? '' : 's'} beyond the target and no upstream`,
+          detail: 'Check the remote for a matching branch before publishing. No upstream is configured for comparison.',
           branch: b.name,
         });
       } else if (ahead && ahead > 0) {
@@ -205,7 +215,7 @@ const unpushed: DriftRule = {
           rule: this.id,
           severity: 'info',
           title: `${b.name} is ${ahead} commit${ahead === 1 ? '' : 's'} ahead of ${b.upstream}`,
-          detail: 'Committed locally but not pushed.',
+          detail: 'These commits are absent from the last fetched upstream. Fetch again before deciding whether to push.',
           branch: b.name,
         });
       }

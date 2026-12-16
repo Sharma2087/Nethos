@@ -115,7 +115,7 @@ export function DepGraph({ nodes, overviewIds, onClick, kind = 'feature', scope 
       <small>{(incoming ? selected!.evidence?.[n.id] : n.evidence?.[selected!.id])?.join(' · ') ?? (incoming ? `${selected!.id} depends on ${n.id}` : `${n.id} depends on ${selected!.id}`)}</small></div>) : <p className="dm-empty">None recorded in scope</p>}
   </section>;
   return <section data-snapshot-root="" className="dep-map" aria-label={`${kind === 'feature' ? 'Feature' : 'Ticket'} dependency map`}
-    onKeyDown={e => { if (selected && e.key === 'Escape') { e.stopPropagation(); select(undefined); } }}>
+    onKeyDown={e => { if (selected && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); select(undefined); } }}>
     <header className="dm-bar">
       {selected ? <button className="dm-back" onClick={() => select(undefined)}><Icon name="chevronLeft" size={14} />All {noun}</button> : <strong>{overview.length} {overview.length === 1 ? kind : noun}<span> · {topology.links.length} {topology.links.length === 1 ? 'link' : 'links'}</span></strong>}
       <div className="snapshot-toolbar">

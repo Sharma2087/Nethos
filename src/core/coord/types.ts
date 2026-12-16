@@ -96,6 +96,9 @@ export interface ThreadDetail {
   item?: InboxItem;
   send: { ok: boolean; why: string };
   deliver: {
+    /** Only the thread drawer can offer the CLI queue, separate from Nethos check-ins. */
+    codexQueue?: string;
+    canEnableSending?: boolean;
     best: 'send' | 'queue' | 'native';
     send: { ok: boolean; why: string };
     queue: { ok: boolean; why: string; seen?: number };
@@ -103,9 +106,11 @@ export interface ThreadDetail {
   };
   /** The last few messages, oldest first. */
   messages: ThreadMessage[];
-  /** Side chats opened from this thread. */
-  side: { id: string; title: string; updatedAt: number }[];
-  parent?: { id: string; title: string };
+  /** Direct children declared by the source, including separately runnable forks. */
+  side: { id: string; title: string; updatedAt: number; kind?: Session["kind"]; branch?: string }[];
+  parent?: { id: string; title: string; branch?: string };
+  /** Recorded branch changes in this conversation. Links require a unique project match. */
+  branchHistory?: { name: string; from?: string; available: boolean }[];
 }
 
 /** The coordinator can recognize a question in a completed reply before it has an inbox item. */
@@ -134,7 +139,7 @@ export interface Draft {
 /**
  * Something a thread is waiting on you for.
  *   open      waiting
- *   handed    you copied an answer to paste in the tool; it is logged once the thread shows it
+ *   handed    copied or dispatched, waiting for the answer to appear in the thread
  *   answered  the thread got your answer (typed in the tool, or pasted)
  *   sent      Nethos sent the answer
  *   moved-on  the thread carried on without an answer here (approved in the tool, or it went on alone)
@@ -160,6 +165,8 @@ export interface InboxItem {
   drafting?: boolean;
   draftError?: string;
   answer?: string;
+  /** A launch request is not a confirmed answer. */
+  requestedAt?: number;
   closedAt?: number;
 }
 
@@ -179,7 +186,7 @@ export interface CoordEvent {
 export interface Decision {
   /** Format of the line; lines written before 2026-11-15 have none. */
   v?: 1;
-  /** Who decided. Every line here is an answer you gave; agents' own notes live in the record's notes.jsonl. */
+  /** Only an explicit Nethos send establishes authorship. */
   source?: 'you';
   id: string;
   at: number;
@@ -203,7 +210,7 @@ export interface CoordSettings {
   /** Draft a reply as soon as a thread asks you something. */
   autoDraft: boolean;
   draftsPerHour: number;
-  /** Let Nethos send a reply into a thread that is not open in its app. */
+  /** Allow explicit CLI replies and native Codex follow-ups. */
   send: boolean;
 }
 

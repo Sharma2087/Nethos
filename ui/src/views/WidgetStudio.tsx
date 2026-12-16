@@ -133,7 +133,10 @@ export function WidgetStudio({r,visible,open,close,applied}:{
     <button type="button" onClick={open}><Icon name="message"/>{writing?'Working…':view?.preview||view?.previewError?'Review pending preview':view?.turns.length?'Continue chat':'Ask about this widget or change the view'}<Icon name="chevronRight"/></button>
   </div>;
   const source=target.spec.query?.source;
-  const starter=mode==='ask'
+  const audit=mode==='ask' && target.spec.html?.includes('<widget-canvas');
+  const starter=audit
+    ? 'Check the saved chart’s grouping, filters and totals against the supplied rows. Flag possible double counting and missing coverage. Cite the relevant rows and suggest one next step. Say what cannot be verified.'
+    :mode==='ask'
     ? source==='commits'?'Which days stand out, and which projects are missing from the counts?':
       'What needs my attention here? Show the evidence and any gaps.'
     :target.data?.kind==='brief'?'Turn this brief into a compact reading view with expandable details.':
@@ -163,7 +166,7 @@ export function WidgetStudio({r,visible,open,close,applied}:{
           {!view?.turns.length && !busy && <div className="studio-start">
             <h3>{mode==='ask'?'What do you want to know?':'What would make this view useful?'}</h3>
             <p>{mode==='ask'?'Explore the data, compare results or draft an update. Asking keeps your widget unchanged.':'Describe the result you want. Check the live preview before applying it.'}</p>
-            <button onClick={()=>draft(starter)}>{starter}<Icon name="arrowUpRight"/></button>
+            <button onClick={()=>draft(starter)}>{audit?'Audit this chart':starter}<Icon name="arrowUpRight"/></button>
           </div>}
           {view?.turns.map((turn,i)=><article key={turn.at+'-'+i}>
             <div className="studio-question">{turn.question}</div>

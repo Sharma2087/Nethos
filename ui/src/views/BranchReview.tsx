@@ -6,11 +6,11 @@ import { amount } from '../branchReview';
 import type { RecordPacket } from '../api';
 import { Icon } from '../icons';
 import { ConflictFiles } from './ConflictFiles';
-import { BranchComparison } from './BranchComparison';
+import { BranchRiskList } from './BranchComparison';
 import type { Project } from '../../../src/core/types';
 
 type Check = RecordPacket['evidence']['readiness']['checks'][number];
-const names: Record<Check['id'], string> = { thread: 'Agent thread', committed: 'Working tree', ci: 'CI', merges: 'Merge into base', collisions: 'Other branches' };
+const names: Record<Check['id'], string> = { thread: 'Agent thread', committed: 'Working tree', ci: 'CI', merges: 'Merge into base', collisions: 'Other branches', order: 'Merge order' };
 
 function Checks({ openThread, project, packet, checks, question, openQuestion, showOverlaps }: { openThread?: (id:string)=>void; project: Project; packet: RecordPacket; checks: Check[]; question?: string; openQuestion?: () => void; showOverlaps?: () => void }) {
   const [filesOpen, setFilesOpen] = useState(false);
@@ -59,7 +59,7 @@ export function BranchReview({ openThread, project, packet, at, openQuestion, co
     </section>
     {packet.mismatches.length > 0 && <section className="br-section"><h3>Report discrepancies</h3><ul className="br-notes">{packet.mismatches.map((m,i) => <li key={i}>{m}</li>)}</ul></section>}
     {overlaps.length > 0 && <details ref={fold} className="br-fold" onToggle={e => setPeersOpen(e.currentTarget.open)}><summary>Branch overlaps <span className="br-number">{overlaps.length}</span></summary>
-      {peersOpen && overlaps.map(o => <BranchComparison openThread={openThread} key={o.b.branch} repo={project} current={packet.branch} overlap={o} />)}</details>}
+      {peersOpen && <BranchRiskList items={overlaps} repo={project} current={packet.branch} openThread={openThread}/>}</details>}
     {!!packet.evidence.uncheckedPeers && <p className="muted">Comparison limit reached · {amount(packet.evidence.uncheckedPeers, 'active branch', 'active branches')} still to compare.</p>}
     {signals}
   </>;

@@ -69,16 +69,25 @@ function files(raw: string) {
 const list = (raw: string) => (raw || '').split(/[\s,]+/).filter(Boolean);
 const count = (n: number, word: string) => n ? n + ' ' + word + (n === 1 ? '' : 's') : '';
 
+function sprintSummary(periods: string[]) {
+  if (!periods.length) return 'All sprints and backlog';
+  if (periods.length === 1 && periods[0] === 'current') return 'Following active sprints';
+  if (periods.length > 3) return count(periods.length, 'pinned sprint');
+  return 'Pinned to ' + periods.map(id => '#' + id).join(', ');
+}
+
 export function scopeSummary({ id, config }: Pick<TrackerStatus, 'id' | 'config'>) {
   const jira = id === 'jira';
   if (id === 'docs' || id === 'tasks') return count(files(String(config.ledgerFiles || '')).length, 'selected file');
   if (!jira && id !== 'linear') return '';
-  const iterations = list(String(config.periods || ''));
+  const iterations = list(String(config.periods || '').toLowerCase());
   const roots = list(String(config.featureKeys || ''));
   return [
     jira ? String(config.projects || '') : [String(config.teams || ''), count(String(config.projects || '').split(/[,\n]/).filter(Boolean).length, 'project'), config.initiatives && 'Initiative filter'].filter(Boolean).join(' · '),
+    jira && config.jiraBoard && 'Board #' + config.jiraBoard,
     roots.length > 3 ? count(roots.length, 'feature') : roots.join(', '),
-    iterations[0] === 'current' ? (jira ? 'Following active sprints' : 'Following current cycles') : count(iterations.length, jira ? 'pinned sprint' : 'pinned cycle'),
+    jira ? (config.projects || iterations.length ? sprintSummary(iterations) : '') :
+      iterations[0] === 'current' ? 'Following current cycles' : count(iterations.length, 'pinned cycle'),
     count(list(String(config.issueKeys || '')).length, config.issueMode === 'exclude' ? 'excluded issue' : 'selected issue'),
     config.releaseVersions && 'Release filter', config.jql && 'JQL filter',
   ].filter(Boolean).join(' · ');
@@ -96,7 +105,6 @@ export function FocusEditor({ id, draft, discovery, change, busy, load }: {
   const periods = list(draft.periods?.toLowerCase());
   const current = periods.includes('current');
   const exclusion = draft.issueMode === 'exclude';
-  const unit = jira ? 'sprints' : 'cycles';
   const scope = (key: string, label: string, values: Option[] | undefined, chosen: string[]) => {
     if (!chosen.length && !values?.length) return null;
     return <ScopeChoices key={key} label={label} disabled={!!busy} values={values ?? chosen.map(id => ({ id, label: id }))} selected={chosen}
@@ -105,28 +113,34 @@ export function FocusEditor({ id, draft, discovery, change, busy, load }: {
         change(key, key === 'ledgerFiles' && next.length ? JSON.stringify(next) : next.join(', '));
       }} />;
   };
-  const canLoad = docs || !!draft.projects?.trim() || (!jira && !!(draft.teams?.trim() || draft.initiatives?.trim()));
+  const canLoad = jira ? !!draft.site?.trim() && !!draft.projects?.trim()
+    : docs || !!(draft.projects?.trim() || draft.teams?.trim() || draft.initiatives?.trim());
   const button = docs ? 'Browse Markdown files' : jira ? 'Browse epics, sprints & issues' : 'Browse cycles & issues';
-  return <section className="tw-focus" aria-label={docs ? 'Choose planning documents' : 'Narrow tracked work'}>
+  const title = docs ? 'Planning documents' : jira ? 'Sprint scope' : 'Narrow tracked work';
+  return <section className="tw-focus" aria-label={title}>
     <div className="tw-actions">
-      <strong>{docs ? 'Planning documents' : 'Narrow tracked work'}</strong>
+      <strong>{title}</strong>
       <button type="button" className="btn small" disabled={!!busy || !canLoad} onClick={load}>
         {busy === 'browse' ? <><Spinner /> Reading choices</> : focus ? 'Refresh choices' : button}
       </button>
     </div>
-    <span className="muted">{id === 'tasks' ? 'Choose committed Markdown files to include short lists. Automatic matching looks for at least three tasks.' : docs ? selected.length
-      ? 'Only the selected files count. Check tickets and linked design documents in the preview.'
-      : 'Automatic discovery looks for ticket ledgers. Choose files on the base branch to override it. Tables and ticket headings can include status and story points.'
-      : !canLoad ? (jira ? 'Choose a project first.' : 'Choose a project, team or initiative to browse its issues.')
-      : 'Empty groups include all work. Selected groups apply together.'}</span>
     {!docs && <label className="check tw-current">
       <input type="checkbox" checked={current} disabled={!!busy} onChange={e => change('periods', e.target.checked ? 'current' : '')}/>
-      <span>Follow {jira ? 'active sprints' : 'current cycles'} on refresh{!current && !!periods.length && ' (replaces pinned ' + unit + ')'}</span>
+      <span>Follow {jira ? 'active sprints' : 'current cycles'} on refresh{!current && !!periods.length && (jira ? ' (replaces pinned sprints)' : ' (replaces pinned cycles)')}</span>
     </label>}
+    {jira ? <span className="muted" role="status">{current
+      ? 'Follows each new sprint automatically. Other filters still apply.'
+      : periods.length ? sprintSummary(periods) + '. These IDs stay fixed when a sprint ends.'
+      : 'All sprints and backlog. Browse to pin a specific sprint or narrow by epic.'}</span>
+    : <span className="muted">{id === 'tasks' ? 'Choose committed Markdown files to include short lists. Automatic matching looks for at least three tasks.' : docs ? selected.length
+      ? 'Only the selected files count. Check tickets and linked design documents in the preview.'
+      : 'Nethos finds Markdown ticket tables and headings on the base branch. Select files to limit the search.'
+      : !canLoad ? 'Choose a project, team or initiative to browse its issues.'
+      : 'Empty groups include all work. Selected groups apply together.'}</span>}
     <div className="tw-focus-grid">
       {docs && scope('ledgerFiles', 'Markdown files', focus?.files, selected)}
-      {jira && scope('featureKeys', 'Epics and higher-level work', focus?.features, roots)}
       {!docs && !current && scope('periods', jira ? 'Active and future sprints' : 'Cycles with issues', focus?.periods, periods)}
+      {jira && scope('featureKeys', 'Epics and higher-level work', focus?.features, roots)}
       {!docs && (!!focus?.issues?.length || !!issues.length) && <div className="tw-issue-selection">
         <label className="tf">
           <span className="tf-label">Individual issues</span>

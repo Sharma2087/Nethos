@@ -9,6 +9,7 @@ import path from 'node:path';
 import { cursorThreadContext } from './threadContext';
 import type { Session, Turn } from '../types';
 import type { ScanReport, SessionSource, SourceContext } from './types';
+import { retainedClause } from './types';
 import { HOME, MINUTE, clip, clipEnds, clipText, parseJsonLines, readHeadTail, sqliteJson } from '../util';
 import { cleanPrompt, takeLast } from './claude';
 
@@ -42,7 +43,7 @@ interface HeaderRow {
  * Cursor's global state.vscdb can be 100+ GB, so only touch the small, indexed
  * `composerHeaders` table and pull fields out with json_extract.
  */
-const HEADERS_SQL = (since: number) => `
+const HEADERS_SQL = (since: number, retained?: ReadonlySet<string>) => `
   select composerId as id, createdAt, lastUpdatedAt as updatedAt, isSubagent,
     json_extract(value,'$.name') as name,
     substr(json_extract(value,'$.subtitle'),1,300) as subtitle,
@@ -59,7 +60,7 @@ const HEADERS_SQL = (since: number) => `
     json_extract(value,'$.hasPendingPlan') as plan,
     json_extract(value,'$.contextUsagePercent') as contextPercent
   from composerHeaders
-  where isArchived = 0 and lastUpdatedAt >= ${since}
+  where isArchived = 0 and (lastUpdatedAt >= ${since}${retainedClause('composerId', retained)})
     and coalesce(json_extract(value,'$.isDraft'), 0) = 0`;
 
 function pickBranch(reposJson: string | null): { repo?: string; branch?: string } {
@@ -187,7 +188,7 @@ export const cursorSource: SessionSource = {
 
   async collect(ctx: SourceContext) {
     lastReport = undefined;
-    const rows = await sqliteJson<HeaderRow>(GLOBAL_DB, HEADERS_SQL(ctx.since), 30_000);
+    const rows = await sqliteJson<HeaderRow>(GLOBAL_DB, HEADERS_SQL(ctx.since, ctx.retained), 30_000);
     const now = Date.now();
     const out: Session[] = [];
     for (const r of rows) {

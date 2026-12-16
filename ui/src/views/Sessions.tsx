@@ -4,7 +4,7 @@
 import { StatusChip } from '../StatusChip';
 import type { ViewModel } from '../model';
 import type { CoordView, Session, ThreadView } from '../api';
-import { BranchName, ToolTag } from '../bits';
+import { BranchName, SessionTag } from '../bits';
 import type { Track } from './Work';
 import { ago, shortPath } from '../format';
 
@@ -73,7 +73,7 @@ export function SessionsView({ v, open, track, openThread, coord }: { v: ViewMod
               </td>
               <td>
                 <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                  <ToolTag tool={s.tool} />
+                  <SessionTag session={s} />
                   {s.kind !== 'main' && <span className="tag">{KIND_LABEL[s.kind]}</span>}
                 </div>
                 {s.model && (
@@ -109,7 +109,10 @@ export function SessionsView({ v, open, track, openThread, coord }: { v: ViewMod
                 {ago(s.updatedAt)}
               </td>
               <td className="r row-action">
-                <button
+                {s.kind === 'main' ? <button className="btn ghost small" onClick={e => {
+                  e.stopPropagation();
+                  openThread(s.id);
+                }}>Open thread</button> : <button
                   className="btn ghost small"
                   title={s.closed ? 'Track this thread again' : 'Stop tracking this thread here. The thread stays in its tool.'}
                   onClick={(e) => {
@@ -118,7 +121,7 @@ export function SessionsView({ v, open, track, openThread, coord }: { v: ViewMod
                   }}
                 >
                   {s.closed ? 'Reopen' : 'Close'}
-                </button>
+                </button>}
               </td>
             </tr>
           );

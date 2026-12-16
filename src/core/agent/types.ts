@@ -9,6 +9,8 @@ export type AgentEvent =
   | { type: 'done'; usage?: { inputTokens?: number; outputTokens?: number; costUsd?: number } }
   | { type: 'error'; message: string };
 
+export interface PromptImage { mediaType: 'image/png' | 'image/jpeg'; data: string }
+
 export interface AskInput {
   /** Stable instructions (role, rules). */
   system: string;
@@ -17,6 +19,8 @@ export interface AskInput {
   /** Earlier turns of this conversation, oldest first. */
   history: { role: 'user' | 'assistant'; text: string }[];
   question: string;
+  /** Transient, size-checked raster inputs for the current design only. */
+  images?: PromptImage[];
   /** Project root; CLI agents run here with read-only tools. */
   cwd: string;
   model?: string;
@@ -28,7 +32,7 @@ export interface AskInput {
   quick?: boolean;
   /** Exact-thread context. The provider must not load repository tools or resume a session. */
   transcriptOnly?: boolean;
-  /** Generate a widget definition or its brief in a fresh, isolated text run. */
+  /** Generate a widget definition or its brief in a fresh, isolated run. */
   widgetOnly?: boolean;
   /** Additional folders for a cross-project Deep ask. Present (even empty) means no connected tool servers. */
   dirs?: { path: string; git: boolean }[];
@@ -53,6 +57,7 @@ export interface AgentProvider {
   label: string;
   description: string;
   supportsThreadAsk?: boolean;
+  supportsImages?: boolean;
   /** `signIn` marks a provider that is installed and only needs its own sign-in. */
   available(): Promise<{ ok: boolean; detail: string; signIn?: boolean }>;
   ask(input: AskInput, emit: (e: AgentEvent) => void, signal: AbortSignal, tools: ToolHost): Promise<void>;

@@ -57,11 +57,7 @@ export function ProjectWidgets({ project, nav, notify, startAsk, clearStartAsk, 
             })}
           </div>}
         </section>
-      ) : <div className="section-title with-control">
-        Widgets <span className="hint">Pin a chart, list or brief for this project</span>
-        <span className="spacer" />
-        {create}
-      </div>}
+      ) : <div className="overview-add-widget">{create}</div>}
       {maker && wv && <WidgetMaker key={maker.job?.id} start={maker} metrics={wv.metrics} refresh={wv.refresh} projects={[{ id: project.id, name: project.name }]} place={{ id: project.id, name: project.name }} close={() => setMaker(undefined)} saved={saved} library={wv.removed} libraryChanged={id => { if (id) { setFolded(false); setRestoredId(id); } void loadWidgets(id); }} notify={notify} />}
     </>
   );

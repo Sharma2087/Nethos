@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { ANSWER_FORMATS } from '../agent/types';
-import { widgetInstructions, parseDesign } from './designer';
+import { widgetInstructions, parseDesign, widgetVisualGuide, widgetWritingGuide } from './designer';
 import { arcRequest, installedLayout } from './chart-spec';
 import { htmlHasArc } from './html-view';
 import { DesignQuestion, type WidgetSpec } from './types';
@@ -19,7 +19,10 @@ const askRules = [
   'Help the user think, analyze, plan, compare, design or explain in whatever format best solves their actual question. Answer directly. You are in Ask mode. For a lasting change suggest Edit view.',
   'Columns name the cells in order. Cite exact current records inline as [R1] [R4] using only supplied refs. Include representative references for calculations. Never reuse historical row IDs as evidence.',
   'Distinguish inferences from observations. Account for stale data, the source note, filters, omitted rows and missing coverage. Never count unavailable sources as zero. If data is absent, say what you need.',
+  widgetWritingGuide,
   ANSWER_FORMATS,
+  'Use a visual when requested or when it makes the answer easier to understand. For visual answers and design suggestions, follow these defaults:',
+  widgetVisualGuide,
 ].join('\n');
 
 /** A local source failure is not model feedback. It can contain private details. */
@@ -62,9 +65,9 @@ function layout(output:string,prior:WidgetSpec) {
 
 export async function reviseWidget<T>(invoke:Invoke,question:string,prior:WidgetSpec,validate:(value:unknown)=>Promise<T>) {
   const system=[
-    widgetInstructions(prior.place), rules,
+    widgetInstructions(prior.place,'studio'), rules,
     'Expanded widget editor. Prefer {"kind":"layout","title":"optional","html":"…","appearance":…} to update any existing widget in place. All properties except kind are optional. Omit unchanged fields. html:null restores the native display.',
-    'Design to the user’s intent. You can compose a report, comparison, searchable directory, drill-down, decision aid or another responsive interface. Combine local CSS, details, :checked controls, live fields and optional interactive Vega-Lite. Never invent nonfunctional controls, hard-code observations or place private row values in static text.',
+    'For a small change, leave unrelated parts of the existing design intact. Keep working search, sort, drill-down and live bindings. Never hard-code observations or place private row values in static text.',
     'Use exactly the keys listed in bindings for {{row.FIELD}} and {{sum.FIELD}}. If keeping the source, prefer kind layout to copying its definition. No interpolation in styles, IDs or other attributes except numeric meter/progress fields. For series use {{label}} and {{value}} (sum at each x). Do not assume the first column is numeric. Live calculations belong in the view, not a snapshot.',
     'Only use a full data or query recipe when changing the dataset or native view. Use layout only for briefs and connectors. No changes to schedule, project scope, provider or permissions. No projectNames. If unavailable explain what input is missing using unsupported.',
   ].join('\n');

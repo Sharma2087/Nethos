@@ -9,6 +9,7 @@
  *          model. Widget chat can include selected source rows in an explicit request.
  *   query  a custom combination of supported data, filters, grouping and aggregation.
  *   connector  a reviewed project task count from a host tool or a user-imported result.
+ *   snapshot   a bounded CSV or JSON table imported explicitly. No connection or model.
  *   brief  a few lines written by the small model from the portfolio digest (a status for
  *          your manager, the top risks). Each refresh is one short model run.
  *
@@ -49,7 +50,7 @@ export interface WidgetSpec {
   appearance?: import('./appearance').Appearance;
   previousAppearance?: import('./appearance').Appearance|null;
   id: string;
-  kind: 'data' | 'query' | 'brief' | 'connector';
+  kind: 'data' | 'query' | 'brief' | 'connector' | 'snapshot';
   title: string;
   /** What you asked for, in your words. */
   ask: string;
@@ -78,6 +79,9 @@ export interface WidgetSpec {
   designer?: import('./drafts').DesignerChoice;
   chart?: import('./chart-spec').ChartDefinition;
   connector?: TaskBinding;
+  /** Disconnected CSV/JSON. No file handle, credentials or refresh worker. */
+  localTable?: import('./local-table').LocalTable;
+  importedAt?: number;
   // brief
   /** What to write, as an instruction to the model. */
   prompt?: string;

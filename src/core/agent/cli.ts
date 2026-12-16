@@ -6,6 +6,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentEvent, AgentProvider, AskInput } from './types';
+import { claudeContent } from './image-content';
 import { HOME, run } from '../util';
 import { DATA_DIR, loadSettings } from '../settings';
 
@@ -211,6 +212,12 @@ export function composePrompt(input: AskInput): string {
   return parts.join('\n');
 }
 
+export function claudeStdin(input: AskInput): string {
+  const content = claudeContent(composePrompt(input), input.images);
+  if (typeof content === 'string') return content;
+  return JSON.stringify({type: 'user', message: {role: 'user', content}, parent_tool_use_id: null}) + '\n';
+}
+
 /** Read-only tools granted to CLI agents: they may look at code and git history but not change anything. */
 const CLAUDE_READ_ONLY = [
   'Read',
@@ -297,8 +304,9 @@ export function claudeAcrossPolicyError(paths: ClaudePolicyPaths = claudePolicyP
  * `claude -p` for one answer. Deep: read-only tools on top of Claude Code's own prompt. Quick: no
  * tools, no MCP servers to connect and no skills to load, so the first words arrive in seconds.
  */
-export function claudeAskArgs(input: Pick<AskInput, 'system' | 'model' | 'effort' | 'contextWindow' | 'quick' | 'dirs' | 'transcriptOnly'>): string[] {
+export function claudeAskArgs(input: Pick<AskInput, 'system' | 'model' | 'effort' | 'contextWindow' | 'quick' | 'dirs' | 'transcriptOnly' | 'images'>): string[] {
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--no-session-persistence'];
+  if (input.images?.length) args.push('--input-format', 'stream-json');
   if (input.transcriptOnly) args.push('--system-prompt', input.system, '--tools', '', '--strict-mcp-config', '--disallowedTools', '*', '--disable-slash-commands', '--restricted', '--settings', JSON.stringify({ disableAllHooks: true, disableClaudeAiConnectors: true }));
   else if (input.quick) args.push('--system-prompt', input.system, '--tools', '', '--strict-mcp-config', '--disable-slash-commands');
   else if (input.dirs !== undefined) {
@@ -315,7 +323,7 @@ export function claudeAskArgs(input: Pick<AskInput, 'system' | 'model' | 'effort
 }
 
 /** `codex exec` for one answer, read-only, on the model and effort picked (its own defaults when left out). */
-export function codexAskArgs(input: Pick<AskInput, 'cwd' | 'model' | 'effort' | 'contextWindow' | 'widgetOnly'>): string[] {
+export function codexAskArgs(input: Pick<AskInput, 'cwd' | 'model' | 'effort' | 'contextWindow' | 'widgetOnly'>, imageFiles: string[] = []): string[] {
   const args = ['exec', '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral', '--json', '-C', input.cwd];
   if (input.widgetOnly) {
     args.unshift('--ask-for-approval', 'never');
@@ -327,8 +335,23 @@ export function codexAskArgs(input: Pick<AskInput, 'cwd' | 'model' | 'effort' | 
   if (input.model) args.push('-m', input.model);
   if (input.effort) args.push('-c', `model_reasoning_effort="${input.effort}"`);
   if (input.contextWindow !== undefined) args.push('-c', `model_context_window=${input.contextWindow}`);
+  for (const file of imageFiles) args.push('--image', file);
   args.push('-');
   return args;
+}
+
+/** codex exec accepts local files. widgetText owns a unique temporary cwd and
+ * removes it in finally, including on an interrupted or partially written run. */
+export async function codexWidgetArgs(input: AskInput): Promise<string[]> {
+  if (!input.images?.length) return codexAskArgs(input);
+  if (!input.widgetOnly) throw Error('Attach screenshots in the widget designer.');
+  const files: string[] = [];
+  for (const image of input.images) {
+    const file = 'reference-' + (files.length + 1) + (image.mediaType === 'image/png' ? '.png' : '.jpg');
+    await fs.writeFile(path.join(input.cwd, file), image.data, {encoding:'base64', mode:0o600, flag:'wx'});
+    files.push(file);
+  }
+  return codexAskArgs(input, files);
 }
 
 function quickDir(): string {
@@ -339,6 +362,7 @@ function quickDir(): string {
 
 export const claudeCliProvider: AgentProvider = {
   id: 'claude-cli',
+  supportsImages: true,
   label: 'Claude Code (subscription)',
   description: 'Runs `claude -p` with your Claude sign-in. Read-only: it can read files and git history in the project.',
   supportsThreadAsk: true,
@@ -375,7 +399,7 @@ export const claudeCliProvider: AgentProvider = {
     // A quick answer reads nothing in the project, so it starts in an empty folder: no project
     // instructions, hooks or settings to load first (about half the wait for the first words).
     const cwd = input.transcriptOnly ? mkdtempSync(path.join(os.tmpdir(), 'nethos-thread-ask-')) : input.quick ? quickDir() : input.cwd;
-    const res = await runLines(bin, args, composePrompt(input), cwd, signal, (line) => {
+    const res = await runLines(bin, args, claudeStdin(input), cwd, signal, (line) => {
       let ev: Record<string, unknown>;
       try {
         ev = JSON.parse(line);
@@ -422,6 +446,7 @@ export const claudeCliProvider: AgentProvider = {
 
 export const codexCliProvider: AgentProvider = {
   id: 'codex-cli',
+  supportsImages: true,
   label: 'Codex (subscription)',
   description: 'Runs `codex exec` in a read-only sandbox with your ChatGPT sign-in.',
 
@@ -443,7 +468,7 @@ export const codexCliProvider: AgentProvider = {
     if (input.dirs !== undefined && !input.quick) return emit({ type: 'error', message: 'Codex Deep across projects is unavailable because this CLI has no verified way to disable every connected tool server for one run. Choose Claude Code or the API.' });
     const bin = codexBinary();
     if (!bin) return emit({ type: 'error', message: 'Codex CLI not found' });
-    const args = codexAskArgs(input);
+    const args = await codexWidgetArgs(input);
     emit({ type: 'status', text: 'Asking Codex…' });
     let gotText = false;
     let done = false;

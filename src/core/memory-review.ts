@@ -8,7 +8,7 @@ import type { Project } from './types';
 import type { WorkView } from './work';
 import type { Decision } from './coord/types';
 import type { LoopReference } from './loops/preview';
-import { readDecisions } from './coord/store';
+import { sentDecisions } from './coord/store';
 import { DATA_DIR } from './settings';
 import { noteRevision, readProjectNotes, writeProjectNotes } from './memory';
 import { receipt, receiptSet } from './memory-receipts';
@@ -211,7 +211,7 @@ export function reviewMemory(project: Project, work?: WorkView, edit?: ReviewAct
   const revision = noteRevision(notes);
   const saved = choices(project);
   const current = currentReceipts(saved.accepted,notes);
-  const suggestions = memorySuggestions(project,notes,work,Date.now(),readDecisions(project)).filter(s => {
+  const suggestions = memorySuggestions(project,notes,work,Date.now(),sentDecisions(project)).filter(s => {
     if (saved.dismissed.includes(s.id)) return false;
     const prior = current.get(s.reference);
     return !prior || (s.sourceId === prior.sourceId && (s.observedAt > prior.observedAt || s.evidence === prior.evidence));

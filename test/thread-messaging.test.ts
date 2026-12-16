@@ -7,7 +7,7 @@ import { mkdtempSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createThreadDraftStore } from '../ui/src/threadDrafts';
-import { createReplyObservations, currentThreadExchange, mailboxReceipt, previousThreadMessages, replyEvidence, threadReplyPreview } from '../ui/src/threadMessaging';
+import { questionFocus, createReplyObservations, currentThreadExchange, mailboxReceipt, previousThreadMessages, replyEvidence, threadReplyPreview } from '../ui/src/threadMessaging';
 import type { Engine } from '../src/core/engine';
 import type { Project, Session, Snapshot, Turn } from '../src/core/types';
 
@@ -158,4 +158,61 @@ test('a historical clipboard handoff earns draft attribution only when the obser
     lastAsk: scenarios[sessions.indexOf(s)].observed, lastAskAt: now - 1000 });
   await new Coordinator(engine).observe(snapshot, project);
   for (const [i, s] of sessions.entries()) assert.equal(readDecisions(project).find(d => d.threadId === s.id)?.via, scenarios[i].via);
+});
+
+test('the reader lifts one verbatim question from long prose without discarding context', () => {
+  const ask = 'May I update the fixture for the new schema?';
+  const line = 'The integration tests still use an older version of the schema.';
+  const paragraph = [line, 'The rollout introduced a column in the events table.', ask,
+    'Only the release fixtures would change.', 'The migration tests will keep their previous revisions.'].join(' ');
+  const focus = questionFocus(paragraph)!;
+  assert.equal(focus.headline, ask);
+  assert.equal(focus.line, line);
+  assert.equal(focus.paragraphs.join(' '), paragraph);
+  for (const text of [ask, paragraph + ' Or wait?', paragraph + ' See `release.md`.', paragraph + ' https://example.org',
+    paragraph.replace('?', '.'), paragraph + '\n- Only after the release']) {
+    assert.equal(questionFocus(text), undefined);
+  }
+});
+
+test('direct reply requires a main chat, a direct route and permission, with approvals kept native', async () => {
+  const { replyRoute } = await import('../ui/src/threadMessaging');
+  const detail = {session: {kind:'main'}, phase:'finished', deliver:{best:'send',send:{ok:true},queue:{ok:true}}} as import('../ui/src/api').ThreadDetail;
+  assert.equal(replyRoute(detail), 'send');
+  detail.deliver.send.ok = false;
+  assert.equal(replyRoute(detail), 'queue');
+  detail.session.tool = 'codex';
+  detail.deliver.codexQueue = 'session-key';
+  assert.equal(replyRoute(detail), 'codex');
+  detail.phase = 'approval';
+  assert.equal(replyRoute(detail), 'native');
+  detail.phase = 'working';
+  detail.session.kind = 'subagent';
+  assert.equal(replyRoute(detail), 'native');
+  detail.session.kind = 'main';
+  detail.deliver.queue.ok = false;
+  assert.equal(replyRoute(detail), 'native');
+});
+
+test('a clipped last ask does not follow the full prompt as a second message', () => {
+  const text = 'Please audit all of these changes and report where the linked documentation needs work. '.repeat(50);
+  const history = previousThreadMessages({messages: [{who:'you', text}], lastAsk:text.slice(0,2999)+'…'});
+  assert.equal(history.length,1);
+  assert.equal(history[0].text,text);
+});
+
+test('Something else restores the typed answer per recipient and never rebinds a changed question', () => {
+  const drafts = createThreadDraftStore();
+  const id = 'claude:parent';
+  drafts.text(id, 'Ask for one more test.', 'q1');
+  drafts.choose(id, 'First', 'q1');
+  drafts.choose(id, 'Second', 'q1');
+  drafts.choose('claude:child', 'Other', 'q2');
+  drafts.choose(id, 'New question', 'q3');
+  assert.equal(drafts.get(id).text, 'Second');
+  drafts.choose(id, undefined, 'q1');
+  assert.equal(drafts.get(id).text, 'Ask for one more test.');
+  assert.equal(drafts.get('claude:child').text, 'Other');
+  drafts.choose('claude:child', undefined, 'q2');
+  assert.equal(drafts.get('claude:child').text, '');
 });

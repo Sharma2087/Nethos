@@ -35,6 +35,7 @@ test('branch CI: reads each tip commit, compares failures with base, notices unp
   const { branchCi } = await import('../src/core/health/branches');
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'nethos-bci-')));
   const g = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim();
+  let jobsVisible = false;
   const fake = {
     id: 'fake',
     label: 'FakeCI',
@@ -43,7 +44,10 @@ test('branch CI: reads each tip commit, compares failures with base, notices unp
     runs: async (_t: unknown, ref: string) => (ref === 'base' ? [{ id: 'b1', status: 'failed' as const, sha: shas.base, at: 1 }] : []),
     runsForSha: async (_t: unknown, sha: string) =>
       sha === shas.a ? [{ id: 'a1', status: 'failed' as const, sha, at: 2 }] : sha === shas.b ? [{ id: 'b2', status: 'success' as const, sha, at: 3 }] : [],
-    failedJobs: async (_t: unknown, r: CiRun) => (r.id === 'b1' ? ['lint'] : ['lint', 'test: api']),
+    failedJobs: async (_t: unknown, r: CiRun) => {
+      if (!jobsVisible && r.id === 'a1') throw new Error('private provider response');
+      return r.id === 'b1' ? ['lint'] : ['lint', 'test: api'];
+    },
   };
   const shas: Record<string, string> = {};
   CI_PROVIDERS.push(fake);
@@ -76,6 +80,13 @@ test('branch CI: reads each tip commit, compares failures with base, notices unp
       signals: [],
       lastActivityAt: 0,
     } as unknown as import('../src/core/types').Project;
+    const [limited] = await branchCi(project, ['a']);
+    const { ciCheck } = await import('../src/core/record/ready');
+    assert.equal(limited.verdict, 'failing');
+    assert.match(limited.comparisonIssue!, /job read access/);
+    assert.doesNotMatch(limited.comparisonIssue!, /private provider/);
+    assert.equal(ciCheck([limited]).state, 'unknown');
+    jobsVisible = true;
     const rows = await branchCi(project, ['a', 'b', 'c']);
     assert.deepEqual(
       rows.map((r) => [r.branch, r.verdict, r.pushed, r.sameAsBase, r.newHere]),

@@ -14,6 +14,7 @@ import { sides, type Inspection } from './eligibility';
 
 export type Runner = (dir: string, file: string, signal: AbortSignal) => Promise<number>;
 export async function checkAssignments(input: Inspection, plan: IntegrationPlan) {
+  const blobs: string[] = [];
   for (const side of sides) {
     const file = plan.tests[side],
       tip = input.facts.pair[side];
@@ -26,7 +27,8 @@ export async function checkAssignments(input: Inspection, plan: IntegrationPlan)
       '--',
       file,
     ]);
-    if (result.code || !/^100(?:644|755) blob /.test(result.stdout) || !result.stdout.endsWith('\t' + file + '\0'))
+    const blob = /^100(?:644|755) blob ([a-f0-9]{40}|[a-f0-9]{64})\t/.exec(result.stdout);
+    if (result.code || !blob || result.stdout !== blob[0] + file + '\0')
       throw Error(
         'Choose a committed test file on ' +
           tip.branch +
@@ -36,7 +38,9 @@ export async function checkAssignments(input: Inspection, plan: IntegrationPlan)
           tip.head.slice(0, 8) +
           '.',
       );
+    blobs.push(blob[1]);
   }
+  return blobs;
 }
 
 export function passedCount(py: boolean, output: string) {
@@ -79,6 +83,7 @@ export const runIsolated: Runner = async (dir, file, signal) => {
     cwd = realpathSync(dir);
   await regular(cwd, file);
   const binary = runtime(py);
+  const brew = !py && /^(\/(?:opt\/homebrew|usr\/local))\/Cellar\//.exec(binary)?.[1];
   const profile = [
     '(version 1)(deny default)(import "system.sb")',
     '(allow file-map-executable)(allow process-exec (literal ' + JSON.stringify(binary) + '))',
@@ -86,6 +91,11 @@ export const runIsolated: Runner = async (dir, file, signal) => {
     '(allow file-read-metadata)(allow file-read* (subpath "/System") (subpath "/usr/lib") (subpath "/usr/share")',
     '(literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal "/dev/dtracehelper") (subpath "/private/var/db/timezone")',
     py ? '(subpath "/Library/Developer/CommandLineTools")' : '',
+    // Dynamically linked Homebrew Node needs its package libraries and OpenSSL config.
+    brew
+      ? '(regex #"^' + brew + '/(Cellar/[^/]+/[^/]+|opt/[^/]+)/lib/lib[^/]+[.]dylib$") ' +
+        '(literal "' + brew + '/etc/openssl@3/openssl.cnf")'
+      : '',
     '(literal ' +
       JSON.stringify(binary) +
       ') (subpath ' +
@@ -93,7 +103,7 @@ export const runIsolated: Runner = async (dir, file, signal) => {
       '))(allow file-write* (literal "/dev/null"))',
     '(deny network*)',
   ].join(' ');
-  const args = py ? ['-B', '-E', '-s', '-m', 'unittest', file] : [file];
+  const args = py ? ['-B', '-E', '-s', '-m', 'unittest', file] : ['--test-reporter=tap', file];
   const result = await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', profile, binary, ...args], {
     cwd,
     env: { PATH: '/usr/bin:/bin', HOME: cwd },
@@ -140,7 +150,7 @@ export async function verifyTests(
         if (phase === 'source') await rm(dir, { recursive: true, force: true });
       }
       signal.throwIfAborted();
-      const passed = count > 0 && count >= baseline[side];
+      const passed = Number.isSafeInteger(count) && count > 0 && (phase === 'source' || count === baseline[side]);
       receipt({ phase, side, sha, file, count, passed });
       if (!passed)
         throw Error(

@@ -73,13 +73,13 @@ export function portfolioDigest(i: PortfolioInput): string {
     const by = (ph: string) => threads.filter(t => ph === 'working' ? workingAt(t.status, now) : t.status?.status === (ph === 'finished' ? 'handed-back' : ph));
     const week = p.landed.filter((l) => l.at >= now - 7 * DAY);
     const w = i.work.get(p.id);
-    const v = w?.features.some((f) => f.hasStatus) ? w.velocity : undefined;
+    const v = !w?.progress?.incomplete && w?.features.some((f) => f.hasStatus) ? w.velocity : undefined;
     out.push(`### ${p.name}`);
     out.push(
       `Threads: ${p.waiting} waiting on you, ${p.working} working, ${by('finished').length} finished recently, ${by('stopped').length} stopped. ` +
         `Branches: ${n('working')} working, ${n('active')} in progress, ${n('ready')} ready to merge, ${n('stalled')} stalled. ` +
-        `Merged in 7 days: ${week.length}.` +
-        (v ? ` Tickets done: ${v.done7} in 7 days, ${v.done30} in 30; ${v.remaining.tickets} left in Now and Next.` : ' No plan with tickets.') +
+        `Local branch landings in 7 days: ${week.length}.` +
+        (v ? ` Tickets done: ${v.done7} in 7 days, ${v.done30} in 30; ${v.remaining.tickets} left in Now and Next.` : w?.progress?.incomplete ? ' Ticket data incomplete. Withhold progress totals.' : ' No plan with tickets.') +
         (p.health ? ` Base CI: ${p.health}.` : ''),
     );
     for (const t of by('working').slice(0, 5)) out.push(`- working: ${t.tool} “${clip(t.title, 70)}”${t.branch ? ` on ${t.branch}` : ''}${t.running ? `, running ${t.running.tool}` : ''}`);
@@ -87,7 +87,7 @@ export function portfolioDigest(i: PortfolioInput): string {
     for (const t of by('stopped').slice(0, 3)) out.push(`- stopped mid-turn ${ago(now, t.since)} ago: ${t.tool} “${clip(t.title, 70)}”`);
     const ready = open.filter((b) => isReady(b)).slice(0, 5);
     if (ready.length) out.push(`- ready to merge: ${ready.map((b) => `${b.name} (+${b.ahead ?? '?'})`).join(', ')}`);
-    if (week.length) out.push(`- merged this week: ${week.slice(0, 6).map((l) => l.branch || clip(l.subject ?? '', 50)).join(', ')}${week.length > 6 ? `, and ${week.length - 6} more` : ''}`);
+    if (week.length) out.push(`- included in the local base this week: ${week.slice(0, 6).map((l) => l.branch || clip(l.subject ?? '', 50)).join(', ')}${week.length > 6 ? `, and ${week.length - 6} more` : ''}`);
     const slow = w?.features.filter((f) => f.lane === 'now' && f.counts.remaining > 0).sort((a, b) => b.counts.remaining - a.counts.remaining).slice(0, 4) ?? [];
     if (slow.length) out.push(`- features in flight: ${slow.map((f) => `${f.title} (${f.counts.done}/${f.counts.total - f.counts.dropped} done)`).join('; ')}`);
     out.push('');

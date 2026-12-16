@@ -81,7 +81,7 @@ export async function gitlabReader(target: CiTarget): Promise<Get> {
     });
     if (!response.ok) {
       const help = [401, 403, 404].includes(response.status)
-        ? 'Verify the selected project and read access in Health.'
+        ? 'Check the project and direct GitLab API read access in Health.'
         : response.status === 429
           ? 'Wait for the rate limit to reset before checking again.'
           : 'Try again later.';

@@ -215,7 +215,7 @@ export interface RecordClaim {
 
 // ---- Ready on evidence (Part 4) ----
 
-export type CheckId = 'thread' | 'committed' | 'ci' | 'merges' | 'collisions';
+export type CheckId = 'thread' | 'committed' | 'ci' | 'merges' | 'collisions' | 'order';
 export type CheckState = 'pass' | 'fail' | 'unknown';
 
 export interface ReadyCheck {
@@ -369,6 +369,7 @@ export interface RecordMessage {
 
 /** What the caller's own work looks like from outside it: the briefing an agent reads before editing. */
 export interface RecordContext extends RecordEnvelope {
+  mergeOrder?: string;
   shared?: import('../shared-context').SharedCheckIn;
   reviewedEvidence?: string[];
   landingBrief?: string;

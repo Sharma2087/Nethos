@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { BrandMark } from '../BrandMark';
+import { codexService } from '../../../src/core/tools-discovery';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { Icon, type IconName } from '../icons';
+import { Icon } from '../icons';
 import { Spinner } from '../bits';
 import { since } from '../format';
 import type {
@@ -20,10 +22,9 @@ import { argumentFields, readArguments } from './widgetSourceForm';
 import { ArgumentInput } from './ConnectorWidgetSetup';
 import './tool-hub.css';
 
-const routes: Record<Provider, { name: string; icon: IconName; via: string; detail: string; action: string }> = {
+const routes: Record<Provider, { name: string; via: string; detail: string; action: string }> = {
   gmail: {
     name: 'Gmail',
-    icon: 'mail',
     via: 'Direct account',
     detail:
       'Use your Google Desktop OAuth client with the Gmail API enabled. Google will ask you to select a mailbox and allow metadata access. Previews include sender, subject and read status. Message bodies stay out of the hub.',
@@ -31,7 +32,6 @@ const routes: Record<Provider, { name: string; icon: IconName; via: string; deta
   },
   linear: {
     name: 'Linear',
-    icon: 'layers',
     via: 'Direct account',
     detail:
       'Use a personal API key limited to reads. Verify your account and workspace before reading issues assigned to you.',
@@ -39,7 +39,6 @@ const routes: Record<Provider, { name: string; icon: IconName; via: string; deta
   },
   claude: {
     name: 'Claude Code',
-    icon: 'bolt',
     via: 'Agent tools',
     detail:
       'Find read tools available to Claude Code in this project. Discovery and reads use Claude. Your filter guides the model, which can see results from the selected tool. Check the active account in Claude Code.',
@@ -47,7 +46,6 @@ const routes: Record<Provider, { name: string; icon: IconName; via: string; deta
   },
   codex: {
     name: 'Codex',
-    icon: 'terminal',
     via: 'Agent tools',
     detail:
       'Find compatible read tools through the local Codex app server. Check the active account in Codex before using it. Nethos saves one tool and its exact filters.',
@@ -55,7 +53,6 @@ const routes: Record<Provider, { name: string; icon: IconName; via: string; deta
   },
   mcp: {
     name: 'Custom MCP',
-    icon: 'plug',
     via: 'HTTPS server',
     detail:
       'Use a trusted Streamable HTTP endpoint. Only tools advertised as read-only with compatible inputs are listed. A server can mislabel a tool. Use a token limited to reads.',
@@ -72,11 +69,7 @@ const permissionNames: Record<keyof Grants, string> = {
 };
 const uses = Object.keys(off) as (keyof Grants)[];
 function Badge({ provider }: { provider: Provider }) {
-  return (
-    <span className={'th-badge th-' + provider}>
-      <Icon name={routes[provider].icon} size={18} />
-    </span>
-  );
+  return <BrandMark name={provider} size={19}/>;
 }
 function Permissions({
   value,
@@ -130,8 +123,9 @@ function Identity({ source }: { source: Pick<Catalog, 'account' | 'endpoint' | '
   );
 }
 type Send = (req: Omit<HubRequest, 'project'>, message: string) => Promise<HubView | undefined>;
-function Setup({ send, busy, cancel }: { send: Send; busy: string; cancel: () => void }) {
-  const [draft, set] = useState<Draft>({ provider: 'gmail' });
+export type HubIntent = { project: string; service: string; title: string };
+function Setup({ send, busy, cancel, target }: { send: Send; busy: string; cancel: () => void; target?: HubIntent }) {
+  const [draft, set] = useState<Draft>({ provider: target ? 'codex' : 'gmail' });
   const [catalog, show] = useState<Catalog>();
   const [choice, select] = useState(0);
   const [label, name] = useState('');
@@ -164,9 +158,11 @@ function Setup({ send, busy, cancel }: { send: Send; busy: string; cancel: () =>
   }
   const provider = draft.provider;
   const info = routes[provider];
+  const matches = (item: Catalog['choices'][number]) => !target || codexService(item.server, item.name) === target.service;
   const tool = catalog?.choices[choice];
   const fields = tool ? argumentFields(tool.schema) : [];
   async function find() {
+    warn('');
     const result = await send(
       { action: 'discover', draft },
       provider === 'gmail' ? 'Waiting for Google sign-in…' : 'Checking ' + info.name + '…',
@@ -174,9 +170,16 @@ function Setup({ send, busy, cancel }: { send: Send; busy: string; cancel: () =>
     set({ provider, endpoint: draft.endpoint, clientId: draft.clientId });
     if (!result?.catalog) return;
     const found = result.catalog;
+    const first = found.choices.findIndex(matches);
+    if (first < 0) {
+      warn('No matching reads are available. Check the connection in Codex and try again.');
+      return;
+    }
+    // Save the original catalog index, even when showing a single service.
+    select(first);
     show(found);
     name(
-      (found.account
+      (target ? target.title + ' · Codex' : found.account
         ? info.name + ' · ' + found.account.display
         : info.name + ' · ' + found.choices[0].server
       ).slice(0, 72),
@@ -196,7 +199,7 @@ function Setup({ send, busy, cancel }: { send: Send; busy: string; cancel: () =>
   return (
     <div className="th-setup">
       <div className="th-line">
-        <h3>{catalog ? '2 · Review access' : '1 · Choose a connection'}</h3>
+        <h3>{target ? target.title + ' through Codex' : catalog ? '2 · Review access' : '1 · Choose a connection'}</h3>
         <button className="btn small ghost" disabled={busy === 'Saving connection…'} onClick={cancel}>
           Cancel
         </button>
@@ -204,7 +207,7 @@ function Setup({ send, busy, cancel }: { send: Send; busy: string; cancel: () =>
       <fieldset disabled={!!busy || importing} className="th-form">
         {!catalog ? (
           <>
-            <div className="th-options" role="group" aria-label="Provider">
+            {!target && <div className="th-options" role="group" aria-label="Provider">
               {types.map((k) => (
                 <button
                   type="button"
@@ -225,8 +228,9 @@ function Setup({ send, busy, cancel }: { send: Send; busy: string; cancel: () =>
                   </span>
                 </button>
               ))}
-            </div>
-            <p>{info.detail}</p>
+            </div>}
+            <p>{target ? 'Choose a read and its filters. You can run it on demand or use it in a project widget.' : info.detail}</p>
+            {problem && <p role="alert">{problem}</p>}
             {provider === 'gmail' && (
               <div className="th-actions">
                 <label className="th-import">
@@ -313,7 +317,7 @@ function Setup({ send, busy, cancel }: { send: Send; busy: string; cancel: () =>
                   (provider === 'linear' && !draft.secret)
                 }
               >
-                {info.action}
+                {target ? 'Find ' + target.title + ' reads' : info.action}
               </button>
               <small>
                 {provider === 'claude' || provider === 'codex'
@@ -350,7 +354,7 @@ function Setup({ send, busy, cancel }: { send: Send; busy: string; cancel: () =>
                     warn('');
                   }}
                 >
-                  {catalog.choices.map((t, i) => (
+                  {catalog.choices.map((t, i) => matches(t) && (
                     <option key={i} value={i}>
                       {readNames[provider] ?? t.server + ' · ' + t.name}
                     </option>
@@ -405,9 +409,11 @@ function Setup({ send, busy, cancel }: { send: Send; busy: string; cancel: () =>
 }
 
 type ReportRows = (view:{project:string;rows:Connection[]})=>void;
-function HubProject({ scope, selector, reportRows }: { scope: Scope; selector: React.ReactNode; reportRows?:ReportRows }) {
+function HubProject({ scope, selector, reportRows, request }: { scope: Scope; selector: React.ReactNode; reportRows?:ReportRows; request?:HubIntent }) {
   const [rows, setRows] = useState<Connection[]>([]);
   const [adding, open] = useState(false);
+  const [target, setTarget] = useState<HubIntent>();
+  const handled = useRef<HubIntent>();
   const [editing, edit] = useState('');
   const [removing, confirm] = useState('');
   const [busy, progress] = useState('');
@@ -429,6 +435,7 @@ function HubProject({ scope, selector, reportRows }: { scope: Scope; selector: R
   function close() {
     release();
     open(false);
+    setTarget(undefined);
     progress('');
     report('');
     show(undefined);
@@ -484,6 +491,17 @@ function HubProject({ scope, selector, reportRows }: { scope: Scope; selector: R
     reload();
     return release;
   }, [project]);
+  useEffect(() => {
+    if (!request || request.project !== project || request === handled.current || !ready || busy) return;
+    handled.current = request;
+    if (adding || editing) {
+      report('Finish or cancel this setup before adding another connection.');
+      return;
+    }
+    close();
+    setTarget(request);
+    open(true);
+  }, [request, project, ready, busy, adding, editing]);
   const schedules = rows.filter((r) => r.grants.scheduled).length;
   return (
     <>
@@ -513,7 +531,7 @@ function HubProject({ scope, selector, reportRows }: { scope: Scope; selector: R
           )}
         </div>
       </div>
-      {adding && <Setup send={send} busy={busy} cancel={close} />}
+      {adding && <Setup send={send} busy={busy} cancel={close} target={target} />}
       {busy && (
         <div className="th-actions th-status" role="status">
           <Spinner />
@@ -671,7 +689,7 @@ function HubProject({ scope, selector, reportRows }: { scope: Scope; selector: R
   );
 }
 
-export function ToolHub({ projects, initialProject, report }: { projects: Scope[]; initialProject?: string; report?:ReportRows }) {
+export function ToolHub({ projects, initialProject, report, request }: { projects: Scope[]; initialProject?: string; report?:ReportRows; request?:HubIntent }) {
   const [id, choose] = useState(() => projects.find((p) => p.id === initialProject)?.id ?? projects[0]?.id ?? '');
   const selected = projects.find((p) => p.id === id) ?? projects[0];
   return (
@@ -679,7 +697,7 @@ export function ToolHub({ projects, initialProject, report }: { projects: Scope[
       {selected ? (
         <HubProject
           key={JSON.stringify([selected.id, selected.root])}
-          scope={selected} reportRows={report}
+          scope={selected} reportRows={report} request={request}
           selector={
             <select
               aria-label="Tools hub project"

@@ -6,23 +6,27 @@ import { ModelPicker } from '../ModelPicker';
 import type { AskPick } from '../askChoices';
 import { AskProgress } from '../AskProgress';
 import { Markdown } from '../markdown';
-import { Progress } from '../bits';
+import { Progress, ToolTag } from '../bits';
 import { HARBOR_THREADS, SAMPLE_THREAD_IDS, finishSampleTurn, sampleWorkflow } from '../sampleWorkflow';
 import { WorkflowMap } from './WorkflowMap';
 import { BriefingDialog, MeetingNoteDialog } from './WorkflowDialogs';
 import { meetingNoteDrafts, pinMeetingNotes } from '../../../src/core/loops/meeting-notes';
 import type { MeetingNoteDraft, LoopReference } from '../../../src/core/loops/preview';
 import type { AskMode, AskPhase } from '../projectChat';
-import { SAMPLE_ANSWER, SAMPLE_MODEL_CATALOG, SAMPLE_PROJECTS, SAMPLE_THREADS, sampleReceipt, sampleRelease, type SampleReceipt, type SampleSource } from '../sampleWorkspace';
+import { sampleAnswer, sampleDelivery, SAMPLE_MODEL_CATALOG, SAMPLE_PROJECTS, SAMPLE_THREADS, sampleReceipt, sampleRelease, sampleSprint, type SampleReceipt, type SampleSource } from '../sampleWorkspace';
 import '../ask-workspace.css';
+import { Icon } from '../icons';
+import { JiraIssues } from './JiraIssues';
+import { IssueContent } from './JiraIssueInfo';
+import { ViewHelp } from './ViewHelp';
 import './SampleWorkspace.css';
 
 const STEPS = [
-  { id: 'home', title: 'Home', intro: 'Start with the decision that is holding up work, then follow it to the exact thread.', next: 'Open waiting question' },
-  { id: 'coordinate', title: 'Coordinate', intro: 'Check the provider, ticket and checkout before leaving a message. Try a simulated check-in.', next: 'See the workflow' },
-  { id: 'workflow', title: 'Workflow', intro: 'Select a thread or meeting note to inspect the decision behind the work.', next: 'Review release scope' },
-  { id: 'plan', title: 'Plan', intro: 'Compare the same release in Jira, Linear or a Markdown ledger. Each ticket counts once.', next: 'Ask about the blocker' },
-  { id: 'ask', title: 'Ask', intro: 'Ask connects the question to the ticket and checkout. This answer is scripted and works offline.', next: '' },
+  { id: 'home', title: 'Home', next: 'Open waiting question' },
+  { id: 'coordinate', title: 'Threads', next: 'See the workflow' },
+  { id: 'workflow', title: 'Workflow', next: 'Check the sprint' },
+  { id: 'plan', title: 'Plan', next: 'Ask about the blocker' },
+  { id: 'ask', title: 'Ask', next: '' },
 ] as const;
 type Step = typeof STEPS[number]['id'];
 type Destination = 'map' | 'tracker' | 'workflow';
@@ -32,7 +36,7 @@ type SampleRun = { id: number; phase: AskPhase; pending: boolean; startedAt: num
 /** Offline fixture state. Copy briefing is an explicit clipboard action. */
 export function SampleWorkspace({ close, finish, initialStep = 'home' }: { close: () => void; finish?: (target: Destination) => void; initialStep?: Step }) {
   const [step, setStep] = useState<Step>(initialStep);
-  const [harborOnly, setHarborOnly] = useState(false);
+  const [harborOnly, setHarborOnly] = useState(true);
   const [workflow, setWorkflow] = useState(() => sampleWorkflow(Date.now()));
   const [noteEditor, setNoteEditor] = useState<MeetingNoteDraft | null>();
   const [briefThread, setBriefThread] = useState<string>();
@@ -42,10 +46,11 @@ export function SampleWorkspace({ close, finish, initialStep = 'home' }: { close
   const [drafts, setDrafts] = useState<Record<string, string>>({ compat: INITIAL_DRAFT });
   const [receipts, setReceipts] = useState<Record<string, SampleReceipt | undefined>>({});
   const [opened, setOpened] = useState<Record<string, boolean>>({});
+  const [sprint, setSprint] = useState(true);
   const [source, setSource] = useState<SampleSource>('jira');
+  const [showOptions, setShowOptions] = useState(false);
   const [mode, setMode] = useState<AskMode>('deep');
   const [pick, setPick] = useState<AskPick>({ model: '', effort: '' });
-  const [question, setQuestion] = useState('What is blocking API v2, and where should I respond?');
   const [run, setRun] = useState<SampleRun>();
   const sequence = useRef(0);
   const dialog = useRef<HTMLDivElement>(null);
@@ -59,6 +64,14 @@ export function SampleWorkspace({ close, finish, initialStep = 'home' }: { close
   const testsFinished = workflow.rows.some(row => row.id === 'contract' && row.state === 'finished');
   const draft = drafts[thread.id] ?? '';
   const receipt = receipts[thread.id];
+  const delivery = sampleDelivery(receipts.compat);
+  const workflowPreview = useMemo(() => {
+    const status = sampleDelivery(receipts.compat);
+    if (!status) return workflow;
+    return { ...workflow, rows: workflow.rows.map(row => row.id !== 'compat' ? row : {
+      ...row, ...status, state: 'watching' as const, question: undefined,
+    }) };
+  }, [workflow, receipts.compat]);
   useEffect(() => {
     const previous = document.activeElement;
     dialog.current?.focus();
@@ -75,7 +88,10 @@ export function SampleWorkspace({ close, finish, initialStep = 'home' }: { close
     document.addEventListener('keydown', key, true);
     return () => { document.removeEventListener('keydown', key, true); if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
   }, []);
-  useEffect(() => { heading.current?.focus(); }, [step]);
+  useEffect(() => {
+    heading.current?.focus({preventScroll:true});
+    dialog.current?.querySelector('.sample-body')?.scrollTo(0,0);
+  }, [step,threadId]);
   useEffect(() => {
     if (!run?.pending) return;
     const id = run.id;
@@ -83,8 +99,8 @@ export function SampleWorkspace({ close, finish, initialStep = 'home' }: { close
     const timers = [
       setTimeout(() => update({ phase: 'waiting', status: 'Waiting for the scripted sample response' }), 250),
       setTimeout(() => update({ phase: 'reading', status: 'Reading Harbor · compatibility question and API v2 tickets' }), 650),
-      setTimeout(() => update({ phase: 'writing', status: undefined, answer: 'Harbor is waiting on the compatibility decision in **HARBOR-8**.' }), 1050),
-      setTimeout(() => update({ phase: 'complete', pending: false, status: undefined, answer: SAMPLE_ANSWER, ms: performance.now() - run.startedAt }), 1700),
+      setTimeout(() => update({ phase: 'writing', status: undefined, answer: '**HARBOR-8** is holding up the API v2 rollout.' }), 1050),
+      setTimeout(() => update({ phase: 'complete', pending: false, status: undefined, answer: sampleAnswer(receipts.compat), ms: performance.now() - run.startedAt }), 1700),
     ];
     return () => timers.forEach(clearTimeout);
   }, [run?.id, run?.pending]);
@@ -93,8 +109,12 @@ export function SampleWorkspace({ close, finish, initialStep = 'home' }: { close
     setThreadId(id);
     setStep('coordinate');
   };
-  const act = (action: 'queue' | 'check-in' | 'cancel') => setReceipts((previous) => ({ ...previous, [thread.id]: sampleReceipt(previous[thread.id], action) }));
-  const reset = () => { setStep('home'); setWorkflow(sampleWorkflow(Date.now())); setNoteEditor(undefined); setBriefThread(undefined); setBriefCopied(false); setReview(undefined); setHarborOnly(false); setThreadId('compat'); setDrafts({ compat: INITIAL_DRAFT }); setReceipts({}); setOpened({}); setSource('jira'); setMode('deep'); setPick({ model: '', effort: '' }); setQuestion('What is blocking API v2, and where should I respond?'); setRun(undefined); };
+  const act = (action: 'queue' | 'check-in' | 'cancel') => {
+    setReceipts(previous => ({...previous, [thread.id]:sampleReceipt(previous[thread.id], action)}));
+    setRun(undefined);
+    setReview(undefined);
+  };
+  const reset = () => { setStep('home'); setWorkflow(sampleWorkflow(Date.now())); setNoteEditor(undefined); setBriefThread(undefined); setBriefCopied(false); setReview(undefined); setHarborOnly(true); setThreadId('compat'); setDrafts({ compat: INITIAL_DRAFT }); setReceipts({}); setOpened({}); setSource('jira'); setSprint(true); setShowOptions(false); setMode('deep'); setPick({ model: '', effort: '' }); setRun(undefined); };
   const saveNote = async (value: MeetingNoteDraft | null) => {
     const previous = workflow.policy.references;
     const drafts = meetingNoteDrafts(previous);
@@ -112,70 +132,112 @@ export function SampleWorkspace({ close, finish, initialStep = 'home' }: { close
     setStep('ask');
   };
   const finishTour = (target: Destination) => { close(); finish?.(target); };
-  const ask = () => { if (!question.trim() || run?.pending) return; const now = performance.now(); setRun({ id: ++sequence.current, phase: 'preparing', pending: true, startedAt: now, lastActivityAt: now, answer: '' }); };
+  const ask = () => { if (run?.pending) return; setShowOptions(false); const now = performance.now(); setRun({ id: ++sequence.current, phase: 'preparing', pending: true, startedAt: now, lastActivityAt: now, answer: '' }); };
 
   return <div className="sample-overlay" onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="sample-workspace" ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="sample-title">
-      <header className={`sample-header${step === 'workflow' ? ' sample-header-workflow' : ''}`}>
-        <div><span className="tag info">Sample workspace</span><h2 id="sample-title">{step === 'workflow' ? 'Harbor · API v2' : 'See a day across your agents'}</h2>
-          {step !== 'workflow' && <p className="muted">Fictional projects. Explore without connecting an account or running an agent.</p>}
-        </div>
+      <header className="sample-header">
+        <h2 id="sample-title">Sample workspace</h2>
+        <span className="muted">Fictional projects · Offline</span>
         <div className="sample-header-actions"><button className="btn small ghost" onClick={reset}>Reset sample</button><button className="btn small" onClick={close}>Exit sample</button></div>
       </header>
-      <nav className="sample-steps" aria-label="Sample tour">{STEPS.map((item, index) => <button key={item.id} className={`btn${step === item.id ? ' primary' : ' ghost'}`} aria-current={step === item.id ? 'step' : undefined} onClick={() => setStep(item.id)}><span className="muted">{index + 1}</span> {item.title}</button>)}</nav>
+      <nav className="sample-steps" aria-label="Sample tour">{STEPS.map(item =>
+        <button key={item.id} aria-current={step === item.id ? 'step' : undefined} onClick={() => setStep(item.id)}>{item.title}</button>)}
+        <ViewHelp key={step+String(sprint)+source} project={step==='coordinate' ? thread.project : 'Harbor'}
+          tab={step==='coordinate' ? 'chats' : step==='workflow' ? 'coord' : step}
+          selected={step==='workflow' ? 'loop' : step==='plan' && source==='jira' && sprint ? 'sprint' : undefined}/>
+      </nav>
       <div className="sample-body">
-        <div className={`sample-step-intro${step === 'workflow' ? ' sample-intro-workflow' : ''}`}><h3 ref={heading} tabIndex={-1}>{current.title}</h3><p className="muted">{step === 'ask' && review ? 'Read the question alongside the meeting notes pinned to its workflow.' : current.intro}</p></div>
+        <h3 className="sample-reader-status" ref={heading} tabIndex={-1}>{current.title}</h3>
         {step === 'home' && <>
-          <section className="sample-priority card"><span className="tag warn">Needs you first</span><h3>Harbor · confirm the API v2 compatibility contract</h3><p>A Codex migration is waiting on <b>HARBOR-8</b> in <code>feature/api-compat</code>. Answering lets the rollout continue.</p><button className="btn primary" onClick={() => openThread('compat')}>Open waiting question</button></section>
-          <div className="sample-projects">{SAMPLE_PROJECTS.map((project, index) => <button className="card sample-project" key={project.id} onClick={() => openThread(SAMPLE_THREADS[index].id)}><span className="tag">{project.tool}</span><h3>{project.name}</h3><p>{project.description}</p><strong>{project.count}</strong><p className="muted">{project.need}</p></button>)}</div>
+          <section className="sample-priority">
+            <div><ToolTag tool="codex"/> Harbor <code>HARBOR-8</code></div>
+            <h3>{delivery?.label ?? 'Should older clients keep the original error format?'}</h3>
+            <p>{delivery?.reason ?? (testsFinished ? 'Claude’s tests passed. Codex still needs your decision on the error format.' : 'Codex needs your decision before the API v2 rollout. Claude is checking the older clients.')}</p>
+            <button className="btn primary" onClick={() => openThread('compat',true)}>{delivery ? 'View Codex thread' : 'Open waiting question'} <Icon name="chevronRight" size={16}/></button>
+          </section>
+          <div className="sample-projects"><h3>Other projects</h3>
+            {SAMPLE_PROJECTS.slice(1).map((project,index) => <button className="sample-project" key={project.id} onClick={()=>openThread(SAMPLE_THREADS[index+1].id)}>
+              <ToolTag tool={project.tool.toLowerCase()}/><strong>{project.name}</strong><span>{project.need}</span><Icon name="chevronRight" size={16}/>
+            </button>)}
+          </div>
         </>}
         {step === 'coordinate' && <div className="sample-coordinate">
-          <div className="sample-thread-list" role="group" aria-label="Fictional threads">{threadChoices.map((item) => <button key={item.id} className={`sample-thread-choice${item.id === thread.id ? ' sel' : ''}`} aria-pressed={item.id === thread.id} onClick={() => setThreadId(item.id)}><span className="tag">{item.tool}</span><strong>{item.project}</strong><span>{item.title}</span></button>)}</div>
-          <section className="card sample-recipient"><h3>{thread.title}</h3><dl className="sample-identity"><div><dt>Provider / project</dt><dd>{thread.tool} · {thread.project}</dd></div><div><dt>Thread</dt><dd>{thread.id}</dd></div><div><dt>Ticket / branch</dt><dd>{thread.ticket} · <code>{thread.branch}</code></dd></div><div><dt>Checkout</dt><dd><code>{thread.checkout}</code></dd></div></dl><p className="sample-question">{thread.id === 'contract' && testsFinished ? 'The legacy client contract tests passed. The branch still needs its review check.' : thread.question}</p>
-            {thread.action === 'review' ? <div className="sample-evidence"><strong>Review evidence</strong><p><code>tests/retry.test.ts</code> appears in both <code>migration/retry-tests</code> and <code>review/retry-tests</code>. The sample does not claim a merge conflict; it asks you to inspect the same-file changes.</p><button className="btn small" onClick={() => setOpened((previous) => ({ ...previous, [thread.id]: true }))}>Simulate opening the review</button>{opened[thread.id] && <p role="status">Sample review opened. No repository was opened.</p>}</div> : <>
+          <div className="sample-thread-list" role="group" aria-label="Fictional threads">{threadChoices.map((item) => <button key={item.id} className={`sample-thread-choice${item.id === thread.id ? ' sel' : ''}`} aria-pressed={item.id === thread.id} onClick={() => setThreadId(item.id)}><ToolTag tool={item.tool.toLowerCase()}/>{!harborOnly && <strong>{item.project}</strong>}<span>{item.title}</span></button>)}</div>
+          <section className="card sample-recipient"><h3>{thread.title}</h3><div className="sample-identity">
+            <ToolTag tool={thread.tool.toLowerCase()}/>{thread.project} · {thread.ticket} <code>{thread.branch}</code>
+            <details><summary>Checkout</summary><code>{thread.checkout}</code></details>
+          </div><p className="sample-question">{thread.id === 'contract' && testsFinished ? 'The legacy client contract tests passed. The branch still needs its review check.' : thread.question}</p>
+            {thread.action === 'review' ? <div className="sample-evidence"><strong>Review evidence</strong><p><code>tests/retry.test.ts</code> appears in both <code>migration/retry-tests</code> and <code>review/retry-tests</code>. Compare the assertions. Editing the same file alone doesn’t prove a conflict.</p><button className="btn small" onClick={() => setOpened((previous) => ({ ...previous, [thread.id]: true }))}>Simulate opening the review</button>{opened[thread.id] && <p role="status">Sample review opened. No repository was opened.</p>}</div> : <>
               {thread.action === 'queue' && <label className="sample-message-label">Your sample message<textarea className="field" rows={3} maxLength={2000} value={draft} disabled={receipt === 'queued' || receipt === 'returned'} onChange={(event) => setDrafts((previous) => ({ ...previous, [thread.id]: event.target.value }))} /></label>}
-              <div className="sample-message-actions">{thread.action === 'queue' ? <><button className="btn primary" disabled={!draft.trim() || draft.split('\n').length > 40 || receipt === 'queued' || receipt === 'returned'} onClick={() => act('queue')}>Queue sample answer</button>{receipt === 'queued' && <><button className="btn" onClick={() => act('check-in')}>Simulate check-in</button><button className="btn ghost" onClick={() => act('cancel')}>Cancel sample queue</button></>}</> : <button className="btn primary" onClick={() => setOpened((previous) => ({ ...previous, [thread.id]: true }))}>Open sample checkout</button>}</div>
-              <div className="sample-receipt" role="status">{receipt === 'queued' ? 'Queued in this sample. It is waiting for a simulated check-in.' : receipt === 'returned' ? 'Returned at check-in. The tool response included the message; this is not an agent acknowledgement.' : receipt === 'canceled' ? 'Sample queue canceled. Your draft is kept.' : opened[thread.id] ? 'Sample checkout selected. In Cursor, choose the conversation by title.' : 'No real message will be queued, sent or opened.'}</div>
-              {thread.action === 'queue' && <p className="muted small">In your workspace, the agent receives queued messages when it checks in with Nethos.</p>}
+              <div className="sample-message-actions">{thread.action === 'queue' ? <><button className="btn primary" hidden={receipt==='queued'||receipt==='returned'} disabled={!draft.trim() || draft.split('\n').length > 40 || receipt === 'queued' || receipt === 'returned'} onClick={() => act('queue')}>Queue sample answer</button>{receipt === 'queued' && <><button className="btn primary" onClick={() => act('check-in')}>Simulate check-in</button><button className="btn ghost" onClick={() => act('cancel')}>Cancel sample queue</button></>}</> : <button className="btn primary" onClick={() => setOpened((previous) => ({ ...previous, [thread.id]: true }))}>Open sample checkout</button>}</div>
+              <div className="sample-receipt" role="status">{receipt === 'queued' ? 'Queued in this sample. It is waiting for a simulated check-in.' : receipt === 'returned' ? 'Returned at check-in. The agent has yet to confirm it acted on your answer.' : receipt === 'canceled' ? 'Sample queue canceled. Your draft is kept.' : opened[thread.id] ? 'Sample checkout selected. Find this conversation by title in the original tool.' : thread.action === 'queue' ? 'A queued reply waits until this agent checks in.' : ''}</div>
             </>}
           </section>
         </div>}
         {step === 'workflow' && <section className="sample-workflow" aria-label="Harbor project loop">
-          <WorkflowMap view={workflow} threadIds={SAMPLE_THREAD_IDS} openThread={id => openThread(id, true)}
+          <WorkflowMap view={workflowPreview} threadIds={SAMPLE_THREAD_IDS} openThread={id => openThread(id, true)}
             reviewInAsk={reviewDecision} onAddNote={() => setNoteEditor(null)}
             copyBriefing={id => { setBriefCopied(false); setBriefThread(id); }}
             onEditNote={id => setNoteEditor(meetingNoteDrafts(workflow.policy.references).find(note => note.id === id))} />
-          <span className="sample-reader-status" role="status">{testsFinished && 'Claude finished the contract tests. Codex still needs the compatibility decision.'}</span>
+          <span className="sample-reader-status" role="status">{testsFinished && 'Claude finished the contract tests.'}</span>
           {briefCopied && <p className="muted small" role="status">Sample briefing copied.</p>}
         </section>}
         {step === 'plan' && <section className="sample-plan">
-          <div className="sample-source-choices" role="group" aria-label="Sample tracker view">{(['jira', 'linear', 'docs'] as SampleSource[]).map((value) => <button className={`btn${source === value ? ' primary' : ''}`} key={value} aria-pressed={source === value} onClick={() => setSource(value)}>{value === 'jira' ? 'Jira' : value === 'linear' ? 'Linear' : 'Repository docs'}</button>)}</div>
-          <div className="card"><div className="sample-scope-path"><span className="tag">{source === 'jira' ? 'HARBOR + PLAT' : source === 'linear' ? 'API + Platform teams' : 'docs/releases/API_v2.md'}</span><strong>{source === 'docs' ? 'API v2 ledger → ticket rows' : source === 'jira' ? 'Customer onboarding → API v2 epic → stories and tasks' : 'Customer onboarding → API v2 project → issues'}</strong></div>{source === 'linear' && <p className="muted">This one project also belongs to <b>Platform readiness</b>. Initiative membership does not add a second copy of its issues.</p>}{source === 'docs' && <details><summary>Linked design document</summary><p className="muted"><code>docs/design/api-v2.md</code> · Preserve the legacy error envelope for existing clients and negotiate API v2 using the compatibility header. This is fictional document content.</p></details>}<div className="sample-plan-totals"><div><strong>{release.population.counts.done} of {release.population.counts.total}</strong><span>unique items complete</span><Progress done={7} total={12} /></div><div><strong>{release.population.counts.remaining}</strong><span>items remaining</span></div><div><strong>No release date</strong><span>Platform has only one completion in the sample history.</span></div></div><p className="muted">API and Platform have separate estimate scales. Their point totals are not combined, and one team’s pace is not borrowed for another.</p></div>
-          <div className="sample-table-wrap"><table className="table"><thead><tr><th>Item</th><th>Work</th><th>Team</th><th>Status</th></tr></thead><tbody>{release.feature.tickets.map((ticket) => <tr key={ticket.canonicalId}><td><code>{source === 'linear' ? ticket.id.replace('HARBOR', 'API') : ticket.id}</code></td><td>{ticket.title}</td><td>{ticket.capacityGroup?.endsWith('platform') ? 'Platform' : 'API'}</td><td><span className={`tag${ticket.status === 'done' ? ' ok' : ticket.status === 'blocked' ? ' warn' : ''}`}>{ticket.status}</span></td></tr>)}</tbody></table></div>
+          <div className="sample-source-choices" role="group" aria-label="Sample tracker view">{(['jira', 'linear', 'docs'] as SampleSource[]).map((value) => <button className={`btn${source === value ? ' primary' : ''}`} key={value} aria-pressed={source === value} onClick={() => { setSource(value);setSprint(true); }}>{value === 'jira' ? 'Jira' : value === 'linear' ? 'Linear' : 'Repository docs'}</button>)}</div>
+          {source==='jira' && <button className="link-quiet sample-switch" onClick={()=>setSprint(!sprint)}>{sprint?'See full release':'Back to sprint'}</button>}
+          {source==='jira' && sprint ? <HarborSprint openQuestion={()=>openThread('compat',true)}/> : <>
+          <div className="card"><div className="sample-scope-path"><span className="tag">{source === 'jira' ? 'HARBOR + PLAT' : source === 'linear' ? 'API + Platform teams' : 'docs/releases/API_v2.md'}</span><strong>{source === 'docs' ? 'API v2 ledger → ticket rows' : source === 'jira' ? 'Customer onboarding → API v2 epic → stories and tasks' : 'Customer onboarding → API v2 project → issues'}</strong></div>{source === 'linear' && <p className="muted">This one project also belongs to <b>Platform readiness</b>. Initiative membership does not add a second copy of its issues.</p>}{source === 'docs' && <details><summary>Linked design document</summary><p className="muted"><code>docs/design/api-v2.md</code> · Preserve the legacy error envelope for existing clients and negotiate API v2 using the compatibility header. This is fictional document content.</p></details>}<div className="sample-plan-totals"><div><strong>{release.population.counts.done} of {release.population.counts.total}</strong><span>unique items complete</span><Progress done={release.population.counts.done} total={release.population.counts.total} /></div><div><strong>{release.population.counts.remaining}</strong><span>items remaining</span></div><div><strong>No release date</strong><span>Platform has only one completion in the sample history.</span></div></div><p className="muted">API and Platform have separate estimate scales. Their point totals are not combined, and one team’s pace is not borrowed for another.</p></div>
+          <div className="sample-table-wrap"><table className="table"><thead><tr><th>Item</th><th>Work</th><th>Team</th><th>Status</th></tr></thead><tbody>{release.feature.tickets.map((ticket) => <tr key={ticket.canonicalId}><td><code>{source === 'linear' ? ticket.id.replace('HARBOR', 'API') : ticket.id}</code></td><td>{ticket.title}</td><td>{ticket.capacityGroup?.endsWith('platform') ? 'Platform' : 'API'}</td><td><span className={`tag${ticket.status === 'done' ? ' ok' : ticket.status === 'blocked' ? ' warn' : ''}`}>{ticket.rawStatus}</span></td></tr>)}</tbody></table></div></>}
         </section>}
         {step === 'ask' && review && <SampleReview key={review.id} review={review}
           back={() => openThread(review.id, true)} projectAsk={() => setReview(undefined)} />}
         {step === 'ask' && !review && <section className="sample-ask card">
-          <div className="sample-ask-modes"><strong>Ask about Harbor</strong><div className="seg small ask-mode" role="group" aria-label="Sample answer mode"><button className={mode === 'quick' ? 'sel' : ''} disabled={run?.pending} aria-pressed={mode === 'quick'} onClick={() => setMode('quick')}>Quick</button><button className={mode === 'deep' ? 'sel' : ''} disabled={run?.pending} aria-pressed={mode === 'deep'} onClick={() => setMode('deep')}>Deep</button></div></div>
-          <label className="sample-message-label">Sample question<textarea className="field" value={question} rows={2} onChange={(event) => setQuestion(event.target.value)} /></label>
+          <div className="sample-ask-heading">
+            <span>Harbor · Scripted answer</span>
+            <button className="btn small ghost" aria-expanded={showOptions} onClick={() => setShowOptions(!showOptions)}>
+              Model options <Icon name={showOptions ? 'chevronDown' : 'chevronRight'} size={14}/>
+            </button>
+          </div>
+          {showOptions && <>
+          <div className="sample-ask-modes"><span className="muted small">Sample controls only. No model receives this question.</span><div className="seg small ask-mode" role="group" aria-label="Sample answer mode"><button className={mode === 'quick' ? 'sel' : ''} disabled={run?.pending} aria-pressed={mode === 'quick'} onClick={() => setMode('quick')}>Quick</button><button className={mode === 'deep' ? 'sel' : ''} disabled={run?.pending} aria-pressed={mode === 'deep'} onClick={() => setMode('deep')}>Deep</button></div></div>
           <div className={`sample-ask-settings ask-settings ${mode}`}><label className="ask-provider-field"><span className="lbl">Provider</span><select className="field" disabled value="sample-codex"><option value="sample-codex">Codex · simulated</option></select></label>{mode === 'deep' ? <ModelPicker showContext contextWindow={pick.contextWindow} catalog={SAMPLE_MODEL_CATALOG} model={pick.model} effort={pick.effort} keep={{ model: 'Default sample model', modelId: 'sample-model', effort: 'Default' }} disabled={run?.pending} onChange={(model, effort, contextWindow) => setPick({ model, effort, contextWindow })} /> : <span className="muted ask-mode-note">Digest only · scripted sample</span>}</div>
-          <div className="sample-message-actions">{run?.pending ? <button className="btn" onClick={() => setRun((current) => current ? { ...current, pending: false, phase: 'stopped', status: undefined, ms: performance.now() - current.startedAt } : current)}>Stop sample answer</button> : <button className="btn primary" disabled={!question.trim()} onClick={ask}>{run ? 'Replay sample answer' : 'Ask the sample'}</button>}<span className="muted small">Scripted response · no model call or cost</span></div>
-          {run && <div className="sample-answer"><AskProgress phase={run.phase} pending={run.pending} status={run.status} startedAt={run.startedAt} lastActivityAt={run.lastActivityAt} ms={run.ms} />{run.answer && <Markdown text={run.answer} />}{run.phase === 'complete' && <div className="sample-message-actions"><button className="btn small" onClick={() => openThread('compat')}>Open compatibility question</button><button className="btn small ghost" onClick={() => setStep('plan')}>See release scope</button></div>}</div>}
+          </>}
+          <h3>What’s blocking API v2, and where should I respond?</h3>
+          {run && <div className="sample-answer">
+            {run.phase !== 'complete' && <AskProgress phase={run.phase} pending={run.pending} status={run.status}
+              startedAt={run.startedAt} lastActivityAt={run.lastActivityAt} ms={run.ms} />}
+            <div role="status">{run.answer && <Markdown text={run.answer} />}</div>
+          </div>}
+          <div className="sample-message-actions">
+            {run?.phase === 'complete' && <>
+              <button className="btn primary" onClick={() => openThread('compat',true)}>
+                {delivery ? 'View Codex thread' : 'Open compatibility question'}
+              </button>
+              <button className="btn ghost" onClick={() => { setSource('jira'); setSprint(false); setStep('plan'); }}>See release scope</button>
+            </>}
+            {run?.pending
+              ? <button className="btn" onClick={() => setRun(current => current && {...current, pending:false,
+                phase:'stopped', status:undefined, ms:performance.now()-current.startedAt})}>Stop sample answer</button>
+              : <button className={run?.phase === 'complete' ? 'btn small ghost' : 'btn primary'} onClick={ask}>
+                {run ? 'Replay sample answer' : 'Ask the sample'}
+              </button>}
+          </div>
         </section>}
       </div>
       {noteEditor !== undefined && <MeetingNoteDialog initial={noteEditor ?? undefined} save={saveNote} close={() => setNoteEditor(undefined)} />}
-      {briefThread && <BriefingDialog project={{ id: workflow.policy.project, name: 'Harbor' }} view={workflow} thread={briefThread}
+      {briefThread && <BriefingDialog project={{ id: workflow.policy.project, name: 'Harbor' }} view={workflowPreview} thread={briefThread}
         stale={false} close={() => setBriefThread(undefined)} copied={() => setBriefCopied(true)} />}
-      <footer className="sample-footer">
-        <span className="muted">{stepIndex + 1} of {STEPS.length} · Fictional workspace</span>
+      {step!=='home' && <footer className="sample-footer">
+        <span className="muted">{stepIndex + 1} of {STEPS.length}</span>
         {step === 'workflow' && <button className="btn small" disabled={testsFinished} onClick={() => setWorkflow(view => finishSampleTurn(view, Date.now()))}>{testsFinished ? 'Claude’s turn finished' : 'Simulate Claude’s turn ending'}</button>}
         <span className="spacer" />
-        {step === 'workflow' && finish && <button className="btn small ghost" onClick={() => finishTour('workflow')}>Open a project loop</button>}
-        <button className="btn ghost" disabled={stepIndex === 0} onClick={() => setStep(STEPS[stepIndex - 1].id)}>Back</button>
+        {step === 'workflow' && finish && <button className="btn small ghost" onClick={() => finishTour('workflow')}>Set up my project loop</button>}
+        <button className="btn ghost" onClick={() => setStep(STEPS[stepIndex - 1].id)}>Back</button>
         {stepIndex < STEPS.length - 1
-          ? <button className="btn primary" onClick={() => step === 'home' ? openThread('compat') : setStep(STEPS[stepIndex + 1].id)}>{current.next}</button>
-          : <><button className="btn" onClick={() => finishTour('map')}>Map your folders</button><button className="btn primary" onClick={() => finishTour('tracker')}>Connect a tracker</button></>}
-      </footer>
+          ? <button className="btn" onClick={() => setStep(STEPS[stepIndex + 1].id)}>{current.next}</button>
+          : <><button className="btn" onClick={() => finishTour('map')}>Map your folders</button><button className="btn" onClick={() => finishTour('tracker')}>Connect a tracker</button></>}
+      </footer>}
     </div>
   </div>;
 }
@@ -196,5 +258,30 @@ function SampleReview({ review, back, projectAsk }: { review: SampleReviewContex
       {review.notes.map(note => <blockquote key={note.id}><strong>{note.label} · {note.revision}</strong><p>{note.detail}</p></blockquote>)}
       <small className="muted">Scripted review · Your reply belongs in the thread.</small>
     </div>}
+  </section>;
+}
+
+const descriptions: Record<string,string> = {
+  'HARBOR-6':'Count requests from older clients before the rollout.',
+  'HARBOR-7':'Roll out API v2 after the compatibility test passes for both response formats.',
+  'HARBOR-8':'Older clients fail to parse the new error format. Keep the previous format unless the request includes the API v2 header.',
+};
+
+function HarborSprint({openQuestion}:{openQuestion:()=>void}) {
+  const {items,counts,estimates}=useMemo(sampleSprint,[]);
+  return <section className="jsprint sample-sprint" aria-label="Harbor sample sprint">
+    <div className="jsprint-title"><div className="muted">Harbor · Jira sample</div><h3>API v2 rollout</h3></div>
+    <p>Keep older clients working while new clients switch to API v2.</p>
+    <div className="jsprint-stats"><strong>{counts.done} of {counts.total} issues done</strong>
+      <span>{estimates.done} of {estimates.total} points</span>
+    </div>
+    <JiraIssues items={items} groups={[]} stale={false} showSprints={false}
+      renderSample={key=><>
+        <IssueContent data={{key,description:descriptions[key],comments:key==='HARBOR-8'
+          ? [{author:'Rae',body:'The legacy client test covers the old format. Please confirm the rule with Codex before rollout.'}] : []}}/>
+        {key==='HARBOR-8' && <button className="ji-link" type="button" onClick={openQuestion}>
+          Open Codex question <Icon name="chevronRight" size={14}/>
+        </button>}
+      </>}/>
   </section>;
 }

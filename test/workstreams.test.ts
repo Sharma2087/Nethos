@@ -88,6 +88,27 @@ test('workstream filters combine tool, status and ticket key while preserving un
   assert.deepEqual(filterWorkstreams(rows, 'all', '', 'WEBHOOK')[0].threads.map((value) => value.id), ['unmapped']);
 });
 
+test('workstream badges match confirmed recipients and keep branch-only warnings', async () => {
+  Object.defineProperty(globalThis, 'location', { value: new URL('http://localhost/'), configurable: true });
+  let workstreamAttention: typeof import('../ui/src/views/Workstreams').workstreamAttention;
+  try {
+    ({ workstreamAttention } = await import('../ui/src/views/Workstreams'));
+  } finally {
+    Reflect.deleteProperty(globalThis, 'location');
+  }
+  const status: ThreadView['status'] = { status: 'needs-you', strength: 'single', reason: 'question', sources: [], since: 10, seenAt: 20 };
+  const parent = thread('parent', { phase: 'asked', reply: 'The child needs a decision.', status });
+  const child = thread('child', { phase: 'approval', status: { ...status, reason: 'approval' } });
+  const old = thread('old', { phase: 'asked', question: { text: 'Continue?', options: [] }, item: 'missing', status });
+  const threads = [parent, child, old];
+  const attention = workstreamAttention({ threads, items: [] }, 22);
+  assert.deepEqual(threads.filter(attention.waiting), [child]);
+  const warning = branch('work', { needsYou: { count: 2, since: 10 } });
+  assert.equal(attention.needsYou({ branch: warning, threads: [parent, old] }), false);
+  assert.equal(attention.needsYou({ branch: branch('child'), threads: [child] }), true);
+  assert.equal(attention.needsYou({ branch: warning, threads: [] }), true);
+});
+
 test('tmux results prove only exact, existing checkout matches and never a particular agent', () => {
   const a = branch('main', { worktrees: ['/fixture/main/'] });
   const p = project({ branches: [a], worktrees: [

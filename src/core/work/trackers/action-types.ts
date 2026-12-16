@@ -28,6 +28,8 @@ export interface ScopeCheck {
   scales: EstimateScale[];
 }
 export interface TrackerScopePreview {
+  boards?: ScopeOption[];
+  sprintNames?: string[];
   provider: string;
   complete: boolean;
   historyComplete: boolean;
@@ -49,6 +51,8 @@ export interface TrackerFocus {
   files?: ScopeOption[];
 }
 export interface TrackerSetupOptions {
+  boards?: ScopeOption[];
+  jiraDirectory?: { sites: string[]; site?: string; connector: string };
   /** Requested separately, after choosing the project or team. */
   focus?: TrackerFocus;
   projects: { id: string; key?: string; label: string }[];

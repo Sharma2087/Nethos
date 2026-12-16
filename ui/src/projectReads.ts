@@ -17,12 +17,13 @@ export class ProjectReads {
 
   accept({ project, generatedAt }: ProjectData) {
     if (this.active?.project === project.id && generatedAt < this.generatedAt) return;
-    const head = project.branches.find(branch => branch.isBase)?.head;
+    const base = project.branches.find(branch => branch.isBase);
+    const head = base?.head;
     const main = project.worktrees.find(tree => tree.isMain);
     const status = main?.status;
     const dirty = status ? status.staged + status.unstaged + status.untracked : 0;
     const key = JSON.stringify([project.id, project.root, project.baseBranch, head]);
-    const healthKey = JSON.stringify([key, main?.path, main?.branch, main?.head, dirty, project.remotes]);
+    const healthKey = JSON.stringify([key, base?.upstream, main?.path, main?.branch, main?.head, dirty, project.remotes]);
     if (key !== this.active?.key) {
       this.active = { key, project: project.id, base: project.baseBranch, head, healthKey, healthRequest: 0, checking: false };
     } else if (healthKey !== this.active.healthKey) {

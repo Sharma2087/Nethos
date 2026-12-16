@@ -10,6 +10,7 @@ import './widget-workspace.css';
 import { WidgetStudio } from './WidgetStudio';
 
 interface Props {
+  home?: boolean;
   r: WidgetResult;
   scope: string;
   nav: WidgetNav;
@@ -24,7 +25,7 @@ interface Props {
 }
 
 /** Promote the live card to the top layer. Keeping its DOM preserves chart brushes and controls. */
-export function WidgetCard({r,scope,nav,onReveal,...actions}: Props) {
+export function WidgetCard({r,scope,nav,onReveal,home,...actions}: Props) {
   const surface = useRef<HTMLDialogElement>(null);
   const page = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -75,17 +76,18 @@ export function WidgetCard({r,scope,nav,onReveal,...actions}: Props) {
       leaveDisplay();
     };
   },[]);
+  const compact = home && !expanded;
   const source = r.spec.connector?.tool.tool ?? r.spec.query?.source ?? (r.spec.kind === 'brief' ? 'Project digest' : undefined);
   return <dialog open ref={surface} className="widget-surface" aria-label={r.spec.title} role={expanded ? 'dialog' : 'region'}
     onCancel={e => { e.preventDefault(); if (chat) {setChat(false);chatButton.current?.focus();} else back(); }} data-snapshot-root="">
     <div ref={page} className="widget-page"><div className="home-sec widget-toolbar">
       <div className="widget-heading">
         <span className="home-sec-title">{r.spec.title}</span>
-        {expanded && <small className="muted">{[scope,source,r.spec.connector?.mode === 'snapshot' ? 'Imported snapshot' : r.spec.onChange?'On source change':refreshLabel(r.spec.refreshMin)].filter(Boolean).join(' · ')}</small>}
+        {expanded && <small className="muted">{[scope,source,r.spec.kind==='snapshot'||r.spec.connector?.mode === 'snapshot' ? 'Imported snapshot' : r.spec.onChange?'On source change':refreshLabel(r.spec.refreshMin)].filter(Boolean).join(' · ')}</small>}
       </div>
-      <WidgetHead {...actions} r={r} scope={scope} edit={() => {leaveDisplay(); actions.edit();}}
+      <WidgetHead {...actions} compact={compact} r={r} scope={scope} edit={() => {leaveDisplay(); actions.edit();}}
         importUpdate={actions.importUpdate && (() => {back(); actions.importUpdate!();})}/>
-      {expanded && <button ref={chatButton} className={'btn small widget-chat-toggle '+(chat?'':'tonal')} aria-expanded={chat}
+      {expanded && r.spec.kind!=='snapshot' && <button ref={chatButton} className={'btn small widget-chat-toggle '+(chat?'':'tonal')} aria-expanded={chat}
         onClick={()=>setChat(v=>!v)}><Icon name="message"/> Chat</button>}
       {expanded && document.fullscreenEnabled && !displayMode && !document.fullscreenElement && <button className="btn small ghost widget-display" title="Use the whole display" onClick={async () => {
         try { native.current=true; entering.current=page.current!.requestFullscreen(); await entering.current; }
@@ -98,10 +100,25 @@ export function WidgetCard({r,scope,nav,onReveal,...actions}: Props) {
     </div>
     <div className="widget-stage">
     <div className="widget-content" style={widgetSurface(r.spec.appearance)} data-glass={r.spec.appearance?.glass} data-snapshot-content="">
-      <WidgetBody r={r} nav={{project:(...args) => { back(); nav.project(...args); },thread:id => {back(); nav.thread(id);}}} asTable={actions.asTable}/>
-      {r.note && (r.spec.kind === 'query' || r.data?.kind !== 'stat') && <div className="wg-note muted">{r.note}</div>}
+      {compact && r.spec.metric==='project_status' && !r.spec.html && !r.error && r.data?.kind==='table' && r.data.rows.length ?
+        <div className="home-projects">
+          {r.data.rows.map((row,i)=>{
+            const target = String(row._project);
+            return <div className="home-project" key={target+i}>
+              <button className="home-project-name" onClick={()=>nav.project(target)}>{row.project}</button>
+              {Number(row.waiting)>0 && <button onClick={()=>nav.project(target,'coord')}>{row.waiting} waiting</button>}
+              {Number(row.working)>0 && <button onClick={()=>nav.project(target,'chats')}>{row.working} working</button>}
+              {Number(row.ready)>0 && <button onClick={()=>nav.project(target,'merge')}>{row.ready} ready</button>}
+              {Number(row.stalled)>0 && <button onClick={()=>nav.project(target,'health')}>{row.stalled} stalled</button>}
+              {row.ci && row.ci!=='—' && <button onClick={()=>nav.project(target,'health')}>CI {row.ci}</button>}
+              {![row.waiting,row.working,row.ready,row.stalled].some(v=>Number(v)>0) && <span>{row.status}</span>}
+              <button aria-label={'Open '+row.project} onClick={()=>nav.project(target)}><Icon name="chevronRight" size={14}/></button>
+            </div>;
+          })}
+        </div> : <WidgetBody r={r} nav={{project:(...args) => { back(); nav.project(...args); },thread:id => {back(); nav.thread(id);}}} asTable={actions.asTable}/>}
+      {r.note && (r.spec.kind === 'query' || r.data?.kind !== 'stat') && (compact && !r.error && !r.running && r.spec.kind!=='connector' ? <details className="home-data-note"><summary>About this data</summary>{r.note}</details> : <div className="wg-note muted">{r.note}</div>)}
     </div>
-    {expanded && <WidgetStudio key={JSON.stringify(r.spec)} r={r} visible={chat} open={()=>setChat(true)} close={()=>{setChat(false);chatButton.current?.focus();}}
+    {expanded && r.spec.kind!=='snapshot' && <WidgetStudio key={JSON.stringify(r.spec)} r={r} visible={chat} open={()=>setChat(true)} close={()=>{setChat(false);chatButton.current?.focus();}}
       applied={()=>{if (actions.asTable) actions.toggleTable();actions.notify('Widget saved. Open Versions to undo.');}}/>}
     </div></div>
   </dialog>;

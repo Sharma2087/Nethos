@@ -6,13 +6,16 @@ import { StatusChip } from '../StatusChip';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, type BranchDetail, type Project, type RecordPacket, type Session } from '../api';
 import { packetMarkdown } from '../../../src/core/record/packet';
-import { SignalRow, Spinner, StateBadge, ToolTag } from '../bits';
+import { Spinner, StateBadge, ToolTag } from '../bits';
 import { Icon } from '../icons';
 import type { Track } from './Work';
 import { ago, tildify } from '../format';
 import { amount, matchesReview } from '../branchReview';
 import { BranchReview } from './BranchReview';
-import { BranchComparison } from './BranchComparison';
+import { BranchRiskList } from './BranchComparison';
+import { commitStatus } from '../../../src/core/commit-status';
+import { CommitStatusLine } from './CommitStatusLine';
+import { CleanupList } from './Cleanup';
 import './branch-drawer.css';
 
 function SessionCard({ s, openThread }: { s: Session; openThread?: (id: string) => void }) {
@@ -81,14 +84,14 @@ function Changes({ d, openIn }: { d: BranchDetail; openIn: (p: string, app: 'cur
         const s = w.status;
         return <article key={w.path} className="br-checkout"><strong className="mono">{tildify(w.path)}</strong>
           <div className="br-peer-meta"><span>{w.isMain ? 'Main checkout' : w.owner}</span>
-            <span>{!w.exists ? 'Folder missing' : !s ? 'Status unknown' : s.staged + s.unstaged + s.untracked ? `${s.staged} staged · ${s.unstaged} modified · ${s.untracked} untracked` : 'Clean'}</span>
+            <span>{!w.exists ? 'Folder missing' : !s ? 'Status unknown' : s.conflicted ? amount(s.conflicted, 'unresolved conflict') : s.staged + s.unstaged + s.untracked ? `${s.staged} staged · ${s.unstaged} modified · ${s.untracked} untracked` : 'Clean'}</span>
             {!!s?.aheadUpstream && <span>{s.aheadUpstream} unpushed</span>}</div>
           {w.exists && <div className="br-tools">{(['cursor','terminal','reveal'] as const).map((app,i) => <button key={app} className="btn small" onClick={() => openIn(w.path,app)}>{['Cursor','Terminal','Finder'][i]}</button>)}</div>}
           {!!w.files.length && <details className="br-disclosure"><summary>Uncommitted paths</summary><pre className="br-pre">{w.files.join('\n')}</pre></details>}
         </article>;
       })}
     </section>
-    {!!d.commits.length && <details className="br-fold"><summary>{d.branch.isBase ? 'Latest commits' : 'Commits outside ' + d.baseBranch} <span className="br-number">{d.commits.length} shown</span></summary>
+    {!!d.commits.length && <details className="br-fold"><summary>{d.branch.isBase || !d.baseHead ? 'Latest commits' : 'Commits outside ' + d.baseBranch} <span className="br-number">{d.commits.length} shown</span></summary>
       <ul className="br-commits">{d.commits.map(c => <li key={c.sha}><code>{c.sha.slice(0,8)}</code><span>{c.subject}</span><small>{ago(c.at)}</small></li>)}</ul>
     </details>}
     {!!d.diff?.top.length && <details className="br-fold"><summary>Most-changed files</summary><pre className="br-pre">{d.diff.top.join('\n')}</pre></details>}
@@ -96,6 +99,9 @@ function Changes({ d, openIn }: { d: BranchDetail; openIn: (p: string, app: 'cur
 }
 
 interface Props {
+  returnLabel?: string;
+  covered?: boolean;
+  notify?: (message:string)=>void;
   project: Project; branch: string; close: () => void; askAbout: (branch: string) => void;
   track: Track; openThread?: (id: string) => void; openBranch?: (branch: string) => void;
 }
@@ -105,9 +111,8 @@ export function BranchDrawer(props: Props) {
 }
 
 const tabs = ['Review','Changes','Threads'] as const;
-function BranchPanel({ project, branch, close, askAbout, track, openThread, openBranch }: Props) {
+function BranchPanel({ project, branch, close, returnLabel, covered, askAbout, track, openThread, openBranch, notify }: Props) {
   const live = project.branches.find(b => b.name === branch);
-  const eligible = !!live && !live.isBase && live.state !== 'merged';
   const [tab, setTab] = useState<typeof tabs[number]>('Review');
   const [attempt, setAttempt] = useState(0);
   const [detail, setDetail] = useState<BranchDetail>();
@@ -122,6 +127,11 @@ function BranchPanel({ project, branch, close, askAbout, track, openThread, open
   const baseHead = project.branches.find(b => b.isBase)?.head;
   const currentHead = live?.head;
   const base = project.baseBranch;
+  const commits = live && !live.isBase ? commitStatus(project,live) : undefined;
+  const eligible = commits?.kind === 'ahead' || commits?.kind === 'matching';
+  const [checkCleanup, setCheckCleanup] = useState(false);
+  const reviewCleanup = commits?.included && !commits.dirty && !commits.inUse && notify &&
+    project.worktrees.some(w=>w.exists && !w.isMain && w.branch === branch && w.head === currentHead);
   useEffect(() => {
     const node = root.current, opener = document.activeElement;
     node?.showModal(); heading.current?.focus({ preventScroll:true });
@@ -144,9 +154,7 @@ function BranchPanel({ project, branch, close, askAbout, track, openThread, open
   const threadId = packet?.says.thread?.id;
   const openQuestion = openThread && threadId && detail?.sessions.some(s => s.kind === 'main' && s.id === threadId) ? () => openThread(threadId) : undefined;
   const signals = !!detail?.signals.length && <details className="br-fold"><summary>Branch signals <span className="br-number">{detail.signals.length}</span></summary>
-    {detail.signals.map(s => s.overlap
-      ? <BranchComparison openThread={openThread} repo={project} key={s.id} overlap={s.overlap} open={openBranch} current={branch} />
-      : <SignalRow key={s.id} s={s} />)}</details>;
+    <BranchRiskList items={detail.signals} repo={project} open={openBranch} current={branch} openThread={openThread}/></details>;
   const retry = <button className="btn small" onClick={() => setAttempt(n => n+1)}>Retry</button>;
   const openIn = async (path: string, app: 'cursor' | 'terminal' | 'reveal') => {
     setOpenError('');
@@ -156,22 +164,33 @@ function BranchPanel({ project, branch, close, askAbout, track, openThread, open
     if (!packet) return false;
     try { await navigator.clipboard.writeText(packetMarkdown(packet,project.name)); return true; } catch { return false; }
   };
-  return <dialog ref={root} className="drawer branch-review" aria-labelledby={id+'-title'}
-    onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation(); }}
-    onCancel={e => { e.preventDefault(); close(); }}
+  return <dialog ref={root} data-covered={covered || undefined} className="drawer branch-review" aria-labelledby={id+'-title'}
+    onKeyDown={e => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing ||
+          !(e.target instanceof Element) || e.target.closest('dialog') !== e.currentTarget) return;
+      // One Escape must never dismiss the feature or conversation underneath.
+      e.stopPropagation();
+      e.preventDefault();
+      const disclosure = e.target.closest('details[open]');
+      if (disclosure instanceof HTMLDetailsElement) {
+        disclosure.open = false;
+        disclosure.querySelector('summary')?.focus();
+      } else close();
+    }}
+    onCancel={e => { if (e.target === e.currentTarget) { e.preventDefault(); close(); } }}
     onClick={e => { if (e.target !== root.current) return; const r = e.currentTarget.getBoundingClientRect();
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close(); }}>
     <header className="br-head">
       <div className="br-heading"><div><div className="br-where"><Icon name="branch" size={15} />{project.name} <span>/</span> Branch</div>
         <h2 id={id+'-title'} ref={heading} tabIndex={-1}>{branch}</h2></div>
-        <button className="btn small primary" onClick={() => askAbout(branch)}>Ask about this branch</button>
-        <button className="btn small ghost br-close" onClick={close} aria-label="Dismiss branch details">×</button>
+        <button className="btn small" onClick={() => askAbout(branch)}>Ask about branch</button>
+        <button type="button" className="btn small ghost br-close" onClick={close}><Icon name="chevronLeft" size={16}/>Back{returnLabel && ' to ' + returnLabel}</button>
       </div>
-      <div className="br-context">{live && (live.state === 'ready' ? <span>Idle</span> : <StateBadge workingSeenAt={live.workingSeenAt} state={live.state} />)}
+      <div className="br-context">{live && live.state !== 'merged' && live.state !== 'unavailable' && (live.state === 'ready' ? <span>Idle</span> : <StateBadge workingSeenAt={live.workingSeenAt} state={live.state} />)}
         {detail && !stale && [...new Set([...detail.sessions.map(s => s.tool), ...(live?.openTools ?? [])])].map(tool =>
           <UsageBadge key={tool} tool={tool} named />)}
-        <span>{live?.isBase ? 'Base branch' : <>Base <code>{base}</code></>}</span>
-        {detail && !stale && !live?.isBase && detail.branch.ahead !== undefined && <span>{amount(detail.branch.ahead,'commit')} ahead{detail.branch.behind !== undefined && ` · ${detail.branch.behind.toLocaleString()} behind`}</span>}
+        {commits && !stale ? <CommitStatusLine status={commits}/> : <span>{live?.isBase ? 'Base branch' : <>Base <code>{base}</code></>}</span>}
+        {detail && !stale && eligible && !!live?.behind && <span>{amount(live.behind,'commit')} behind</span>}
       </div>
     </header>
     <div className="br-tabs" role="tablist" aria-label="Branch details">{tabs.map((name,i) =>
@@ -184,10 +203,16 @@ function BranchPanel({ project, branch, close, askAbout, track, openThread, open
     <div className="br-body" ref={body}>{tabs.map(name => <div key={name} role="tabpanel" tabIndex={0} id={id+'-panel-'+name} aria-labelledby={id+name} hidden={name !== tab}>
       {name === tab && (error || stale ? <p role="alert">{error || 'The branch or base changed during review.'} {retry}</p> : !detail ? <p role="status"><Spinner /> Reading branch…</p> :
         name === 'Changes' ? <>{openError && <p role="alert">{openError}</p>}<Changes d={detail} openIn={openIn} /></> : name === 'Threads' ? <><Threads detail={detail} packet={packet} openThread={openThread} />{packetError && <p role="alert">Review notes unavailable. {packetError} {retry}</p>}</> :
-        !eligible ? <><section className="br-section"><h3>{live?.isBase ? 'Base branch' : live?.state === 'merged' ? 'Merged branch' : 'Branch unavailable'}</h3><p className="muted">{live?.isBase ? 'Other branches are compared with this branch.' : live?.state === 'merged' ? 'The recorded changes have landed on the base branch.' : 'Refresh the project to check its current branches.'}</p></section>{signals}</> :
+        !eligible ? <><section className="br-section">
+          <h3>{live?.isBase ? 'Base branch' : commits?.included ? commits.dirty ? 'Local edits remain' : 'No commits left to merge' : 'Merge status unknown'}</h3>
+          <p className="muted">{live?.isBase ? 'Other branches are compared with this branch.' : !commits?.included ? 'Refresh the project to check its current branches.'
+            : commits.dirty ? 'Review uncommitted work in Changes before cleanup.' : commits.inUse ? 'A thread still uses this branch. Keep its checkout.' : reviewCleanup ? !checkCleanup && 'Check for local changes and recent activity before removing a checkout.' : 'No separate checkout to review.'}</p>
+          {reviewCleanup && notify && (checkCleanup ? <CleanupList key={branch+currentHead+baseHead} branch={branch} project={project.id} notify={notify}/>
+            : <button type="button" className="btn small" onClick={()=>setCheckCleanup(true)}>Review cleanup</button>)}
+        </section>{signals}</> :
         packet && response ? <BranchReview openThread={openThread} project={project} packet={packet} at={response.at} openQuestion={openQuestion} signals={signals} copy={copy} /> :
         <>{packetError ? <p role="alert">Review unavailable. {packetError} {retry}</p> : <p role="status"><Spinner /> Checking merge readiness…</p>}{signals}</>)}
     </div>)}</div>
-    {eligible && live && <footer className="br-footer"><span>Nethos tracking</span><button className="btn ghost small" title="Change tracking for this branch and its threads in Nethos" onClick={() => track({ branches:[branch], closed:live.state !== 'closed' })}>{live.state === 'closed' ? 'Resume tracking' : 'Stop tracking'}</button></footer>}
+    {(eligible || live?.state === 'closed') && live && <footer className="br-footer"><span>Nethos tracking</span><button className="btn ghost small" title="Change tracking for this branch and its threads in Nethos" onClick={() => track({ branches:[branch], closed:live.state !== 'closed' })}>{live.state === 'closed' ? 'Resume tracking' : 'Stop tracking'}</button></footer>}
   </dialog>;
 }

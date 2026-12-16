@@ -21,6 +21,19 @@ test('normStatus: "NOT DONE" is not done, and a ticket superseded by another is 
   assert.equal(normStatus('CLOSED 450bb6f'), 'done');
 });
 
+test('a final resume pointer preserves the next step without Markdown syntax', () => {
+  const doc = parseLedger(`# Thing
+| ID | Title | SP | Status |
+|---|---|---|---|
+| TH-1 | One | 3 | DONE |
+| TH-2 | Two | 5 | TODO |
+## Resume Pointer
+- **Active:** none — Review closed.
+- **Next**: Verify [release](release.md)
+- Blockers: none`, 'docs/Thing/THING_JIRA_BREAKDOWN.md');
+  assert.deepEqual(doc?.resume,{active:'none — Review closed.', next:'Verify release', blockers:'none'});
+});
+
 test('parseLedger: follow-up tables are kept apart from the tickets', () => {
   const md = [
     '# Thing — JIRA Implementation Breakdown',

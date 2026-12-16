@@ -1,56 +1,126 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { conflictFileLabel } from '../../../src/core/record/overlap-format';
-import type { RecordOverlap } from '../api';
-import { BranchName, ToolTag } from '../bits';
-import { Icon } from '../icons';
+import type { Project, RecordOverlap, Signal } from '../api';
+import { BrandMark } from '../BrandMark';
+import { BranchName, toolLabel } from '../bits';
 import { amount } from '../branchReview';
+import { ago } from '../format';
+import { Icon } from '../icons';
 import { ConflictFiles } from './ConflictFiles';
 import { MergeReviewAction } from './MergeReview';
-import type { Project } from '../../../src/core/types';
 import './branch-comparison.css';
 
-type SideProps = { side: RecordOverlap['a']; open?: (branch: string) => void; current?: string };
+type Item = Signal | RecordOverlap;
+type Actions = {
+  repo: Project;
+  open?: (branch: string) => void;
+  current?: string;
+  openThread?: (id: string) => void;
+  openHealth?: () => void;
+};
+type Disclosure = { active?: string; toggle: (id: string) => void };
 
-function BranchSide({ side, open, current }: SideProps) {
-  const selected = side.branch === current;
-  const contents = <>
-    <span className="comparison-branch-label">{selected ? 'Current branch' : !side.tools.length && 'Branch'}
-      {side.tools.map(tool => <ToolTag key={tool} tool={tool} />)}
-    </span>
-    <span className="comparison-name"><Icon name="branch" size={15} /><BranchName name={side.branch} />
-      {open && !selected && <Icon name="chevronRight" size={14} />}
-    </span>
-  </>;
-  return open && !selected
-    ? <button className="comparison-side" aria-label={'Open branch ' + side.branch} onClick={() => open(side.branch)}>{contents}</button>
-    : <div className="comparison-side">{contents}</div>;
+export function comparisonSummary(o: RecordOverlap) {
+  const conflict = o.merge === 'conflict';
+  const label = conflict ? 'Merge conflict' : o.severity === 'both-editing' ? 'Overlapping edits'
+    : o.severity === 'intent' ? 'Planned overlap' : 'Shared files';
+  const count = conflict ? conflictFileLabel(o, 'conflicting file') : amount(o.fileCount, 'shared file');
+  const evidence = conflict ? 'Git merge check' : o.merge === 'clean' ? 'Committed tips merge cleanly' : 'Merge unverified';
+  return { label, count, evidence };
 }
 
-export function BranchComparison({ openThread, repo, overlap: o, open, current }: { openThread?:(id:string)=>void; repo:Project; overlap: RecordOverlap; open?: SideProps['open']; current?: string }) {
-  const [expanded, setExpanded] = useState(false);
-  const conflict = o.merge === 'conflict';
-  const shared = o.files.map(f => f.path);
-  const leadPath = conflict ? o.conflictFiles[0] : shared[0];
-  const count = conflict ? conflictFileLabel(o, 'conflicting file') : amount(o.fileCount, 'shared file');
-  const label = conflict ? 'Merge conflict' : o.severity === 'both-editing' ? 'Overlapping edits' : o.severity === 'intent' ? 'Planned overlap' : 'Shared files';
-  const evidence = conflict ? 'Git merge check' : o.merge === 'clean' ? 'Committed tips merge cleanly' : 'Merge unverified';
-  const pair = o.a.head && o.b.head ? {project:repo.id,left:{branch:o.a.branch,head:o.a.head},
-    right:{branch:o.b.branch,head:o.b.head},mergeFirst:o.mergeFirst ?? o.a.branch} : undefined;
-  return <article className="branch-comparison" data-risk={conflict ? 'conflict' : o.severity} aria-label={label + ' between ' + o.a.branch + ' and ' + o.b.branch}>
-    <div className="comparison-heading"><h4><Icon name={conflict ? 'merge' : 'compare'} size={16} />{label}</h4><span>{evidence}</span></div>
-    <div className="comparison-pair">
-      <BranchSide side={o.a} open={open} current={current} /><span className="comparison-joint" aria-hidden="true"><Icon name="compare" size={16} /></span><BranchSide side={o.b} open={open} current={current} />
-    </div>
-    <details className="comparison-evidence" onToggle={event => setExpanded(event.currentTarget.open)}>
-      <summary><Icon name="chevronRight" size={13} /><strong>{count ?? 'File evidence'}</strong>{leadPath && <code title={leadPath}>{leadPath}</code>}</summary>
-      {expanded && <ConflictFiles openThread={openThread} key={JSON.stringify([repo.id,o.a.head,o.b.head])} repo={repo}
-        pair={conflict ? pair : undefined}
-        paths={conflict ? o.conflictFiles : []} total={o.conflictFileCount} shared={shared} sharedCount={o.fileCount}/>}
+function Side({ side, open, current }: Pick<Actions, 'open' | 'current'> & { side: RecordOverlap['a'] }) {
+  const content = <>
+    {side.tools.length ? side.tools.map(tool => <span key={tool} title={toolLabel(tool)} aria-label={toolLabel(tool)} role="img">
+      <BrandMark name={tool} size={15}/>
+    </span>) : <Icon name="branch" size={15}/>}
+    <BranchName name={side.branch}/>
+  </>;
+  return open && current !== side.branch
+    ? <button type="button" className="risk-side" onClick={() => open(side.branch)}
+        aria-label={'Open branch ' + side.branch} title={'Open ' + side.branch}>
+        {content}<Icon name="arrowUpRight" size={14}/>
+      </button>
+    : <span className="risk-side" aria-current={current === side.branch ? 'true' : undefined}>{content}</span>;
+}
 
-    </details>
-    {pair && <MergeReviewAction key={JSON.stringify(pair)} pair={pair} openThread={openThread}/>}
-  </article>;
+function RiskRow({ item, expanded, toggle, ...actions }: Actions & { item: Item; expanded: boolean; toggle: () => void }) {
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const signal = 'rule' in item ? item : undefined;
+  const o = 'rule' in item ? item.overlap : item;
+  const summary = o && comparisonSummary(o);
+  const conflict = o?.merge === 'conflict';
+  const label = summary?.label ?? (signal?.rule === 'shared-branch' ? 'Shared branch' :
+    signal?.rule === 'behind-base' ? 'Compare changes' : signal?.rule === 'branch-moved' ? 'Check location' :
+    signal?.rule === 'stale-dirty' ? 'Unsaved work' : signal?.rule === 'unpushed' ? 'Local commits' :
+    signal?.severity === 'info' ? 'Note' : signal?.severity === 'warn' ? 'Warning' : 'Branch risk');
+  const pair = o?.a.head && o.b.head ? { project: actions.repo.id, left: { branch: o.a.branch, head: o.a.head },
+    right: { branch: o.b.branch, head: o.b.head }, mergeFirst: o.mergeFirst ?? o.a.branch } : undefined;
+  const count = summary ? (conflict ? summary.count : summary.count + (o?.merge === 'clean' ? ' · clean merge' : ' · unchecked')) : label;
+  const age = expanded && o?.firstSeenAt ? ago(o.firstSeenAt) : undefined;
+  const branch = signal?.branch;
+  const openBranch = !o && branch && actions.open && branch !== actions.current ? () => actions.open?.(branch) : undefined;
+  useEffect(() => {
+    if (expanded) trigger.current?.scrollIntoView({block: 'nearest'});
+  }, [expanded]);
+  return <li className="risk-row" data-risk={conflict ? 'conflict' : o?.severity ?? signal?.severity}
+    onKeyDown={event => {
+      if (!expanded || event.key !== 'Escape' || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      trigger.current?.focus();
+      toggle();
+    }}>
+    <div className="risk-head">
+      <button type="button" ref={trigger} className="risk-toggle" aria-expanded={expanded}
+        aria-label={o ? o.a.branch + ' and ' + o.b.branch + ' · ' + count : undefined}
+        aria-controls={expanded ? id : undefined} onClick={toggle}>
+        <Icon name={expanded ? 'chevronDown' : 'chevronRight'} size={16}/>
+        {!o && <span className="risk-title">{signal?.title}</span>}
+        <span className="risk-count" title={summary?.evidence}>
+          {conflict && <Icon name="merge" size={14}/>}{count}
+        </span>
+      </button>
+      {o && <div className="risk-pair">
+        <Side side={o.a} open={actions.open} current={actions.current}/><Icon name="compare" size={15}/>
+        <Side side={o.b} open={actions.open} current={actions.current}/>
+      </div>}
+      {pair ? <MergeReviewAction pair={pair} openThread={actions.openThread} compact/>
+        : !o && (openBranch || actions.openHealth) ? <button className="risk-open" type="button" onClick={openBranch ?? actions.openHealth}>
+            {openBranch ? 'Open' : 'Health'}<Icon name="arrowUpRight" size={15}/>
+          </button> : null}
+    </div>
+    {expanded && <div className="risk-detail" id={id}>
+      {o && summary ? <>
+        <div className="risk-evidence">
+          {conflict ? 'Git confirmed the conflict' : summary.label + ' · ' + summary.evidence}
+          {age && <> · First seen {age}{age !== 'now' && ' ago'}</>}
+        </div>
+        {!pair && !o.conflictFiles.length && <p>Rescan to capture both commits for review.</p>}
+        <ConflictFiles key={JSON.stringify([actions.repo.id, o.a.head, o.b.head])}
+          repo={actions.repo} openThread={actions.openThread} pair={conflict ? pair : undefined}
+          paths={conflict ? o.conflictFiles : []} total={conflict ? o.conflictFileCount : undefined}
+          shared={o.files.map(f => f.path)} sharedCount={o.fileCount}/>
+      </> : <>
+        {signal?.detail}
+      </>}
+    </div>}
+  </li>;
+}
+
+/** Each list owns a single expanded row. */
+export function BranchRiskList({ items, disclosure, ...actions }: Actions & { items: Item[]; disclosure?: Disclosure }) {
+  const [active, setActive] = useState<string>();
+  const selection = disclosure ?? { active, toggle: (id: string) => setActive(prev => prev === id ? undefined : id) };
+  if (!items.length) return null;
+  return <ul className="risk-list" aria-label="Branch risks">
+    {items.map(item => {
+      const key = 'risk:' + ('rule' in item ? item.id : JSON.stringify([item.a.branch, item.b.branch]));
+      return <RiskRow {...actions} key={key} item={item} expanded={selection.active === key} toggle={() => selection.toggle(key)}/>;
+    })}
+  </ul>;
 }

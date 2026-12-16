@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import { useEffect, useRef, useState } from 'react';
-import { api, type Project } from '../api';
+import { MergePlanContext, MergeReviewAction } from './MergeReview';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { api, subscribe, type Project } from '../api';
 import type { LandingPolicy } from '../../../src/core/landing/plan';
 import type { LandingAction, LandingView } from '../../../src/core/landing/store';
+import { IntegrationRequests } from './IntegrationDesk';
 import { CombinedChecks } from './CombinedChecks';
 import { Icon } from '../icons';
 import './landing-plan.css';
@@ -12,6 +14,7 @@ import './landing-plan.css';
 import type { Discovery } from '../../../src/core/landing/requests';
 import { LandingSteps, rehearsalLabels } from './LandingSteps';
 import {
+  requestedOrder,
   currentObservation,
   requestStatus,
   sameInputs,
@@ -62,13 +65,16 @@ function FindRequests({
   project: Project;
   revision: number;
   draft: LandingPolicy;
-  add: (branch: string) => void;
+  add: (branches: string[]) => void;
 }) {
   const [result, show] = useState<Discovery>();
   const [onlyRemote, filterRemote] = useState(false);
   const remoteRows = result?.rows.filter(r => r.match === 'missing') ?? [];
   const [error, report] = useState('');
   const [loading, start] = useState(false);
+  const candidates = [...new Set(result?.rows.filter(r=>r.match==='exact' && !r.draft &&
+    r.branch!==project.baseBranch && r.branch!==draft.production && !draft.order.includes(r.branch)).map(r=>r.branch))];
+  const remaining = 16-draft.order.length;
   async function find() {
     start(true);
     report('');
@@ -80,6 +86,8 @@ function FindRequests({
         base: project.baseBranch,
         forge: draft.forge,
       });
+      if (response.discovery?.base !== project.baseBranch || response.discovery.forge !== draft.forge)
+        throw Error('The target changed. Find merge requests again.');
       show(response.discovery);
     } catch (e) {
       report((e as Error).message);
@@ -93,8 +101,11 @@ function FindRequests({
         <button type="button" className="btn small" onClick={() => void find()} disabled={loading}>
           {loading ? 'Checking GitLab…' : result ? 'Refresh open MRs' : 'Find open MRs'}
         </button>
+        {!onlyRemote && candidates.length>1 && remaining>0 && <button type="button" className="btn small" onClick={()=>add(candidates.slice(0,remaining))}>
+          Add {candidates.length>remaining?'first '+remaining:candidates.length} matching MRs
+        </button>}
         <small>
-          Read-only · target <b>{project.baseBranch}</b>
+          Direct GitLab API · Read-only · Target <b>{project.baseBranch}</b>
         </small>
       </div>
       {error && <div role="alert">{error}</div>}
@@ -117,7 +128,7 @@ function FindRequests({
                 const reason =
                   r.match !== 'exact'
                     ? matches[r.match]
-                    : r.branch === draft.production
+                    : r.branch===project.baseBranch ? 'Target branch' : r.branch === draft.production
                       ? 'Production branch'
                       : selected
                         ? 'Added'
@@ -144,7 +155,7 @@ function FindRequests({
                       <button
                         type="button"
                         className="btn small"
-                        onClick={() => add(r.branch)}
+                        onClick={() => add([r.branch])}
                         aria-label={'Add !' + r.request + ' to the plan'}
                       >
                         + Add
@@ -194,38 +205,9 @@ function PlanEditor({
     [next[i], next[i + delta]] = [next[i + delta], next[i]];
     patch({ order: next });
   }
+  const [advanced, setAdvanced]=useState(!!(draft.production || draft.goal || draft.environment));
   return (
     <fieldset className="landing-setup" disabled={busy}>
-      <label>
-        Release goal
-        <input
-          className="field"
-          maxLength={1000}
-          value={draft.goal}
-          placeholder="What does this release need to deliver?"
-          onChange={(e) => patch({ goal: e.target.value })}
-        />
-      </label>
-      <div className="landing-fields">
-        <label>
-          Integration base<strong>{project.baseBranch}</strong>
-        </label>
-        <label>
-          Production branch
-          <select
-            className="field"
-            value={draft.production}
-            onChange={(e) => patch({ production: e.target.value })}
-          >
-            <option value="">Choose later</option>
-            {[...new Set([...branches, ...(draft.production ? [draft.production] : [])])]
-              .filter((b) => !draft.order.includes(b))
-              .map((b) => (
-                <option key={b}>{b}</option>
-              ))}
-          </select>
-        </label>
-      </div>
       {changed && (
         <label className="landing-permission">
           <input type="checkbox" checked={confirmed} onChange={(e) => confirm(e.target.checked)} />
@@ -235,40 +217,52 @@ function PlanEditor({
       {includesBase && (
         <small role="alert">Remove {project.baseBranch} from the order. A branch cannot land on itself.</small>
       )}
-      <label>
-        GitLab access
+      {(view.targets.length>0 || draft.forge) && <label>
+        Compare using
         <select
           className="field"
           value={draft.forge}
           onChange={(e) => patch({ forge: e.target.value, waitForCI: !!e.target.value, environment: '' })}
         >
-          <option value="">Local Git only</option>
+          <option value="">Local branches</option>
+          {draft.forge && !view.targets.includes(draft.forge) && <option value={draft.forge} disabled>GitLab project unavailable</option>}
           {view.targets.map((t) => (
             <option key={t} value={t}>
               Read {t.replace('https://', '')}
             </option>
           ))}
         </select>
-      </label>
-      {!view.targets.length && (
-        <small className="muted">No GitLab remote detected. You can still rehearse local branches.</small>
-      )}
+      </label>}
       {draft.forge && (
         <FindRequests
           key={draft.forge + project.baseBranch}
           project={project}
           revision={view.revision}
           draft={draft}
-          add={(branch) => patch({ order: [...draft.order, branch] })}
+          add={(branches) => {
+            const sorted=[...suggested.filter(b=>branches.includes(b)),...branches.filter(b=>!suggested.includes(b))];
+            patch({ order: [...new Set([...draft.order, ...sorted])].slice(0,16) });
+          }}
         />
       )}
       <div>
-        <strong>Landing order</strong>
-        <p className="muted">Add up to 16 branches. Use the arrows to put prerequisites first.</p>
+        <strong>Order to test</strong>
+        <small className="landing-caption">{draft.order.length ? 'First to last · ' + draft.order.length + ' of 16 branches' : 'Add branches in the order you expect to merge them.'}</small>
         <ol className="landing-order">
-          {draft.order.map((b, i) => (
-            <li key={b}>
-              <span>{b}</span>
+          {draft.order.map((b, i) => {
+            const tip = project.branches.find(t=>t.name===b);
+            const conflicts = project.signals.flatMap(({overlap:o})=>{
+              if (o?.merge!=='conflict') return [];
+              const [mine,peer] = o.a.branch === b ? [o.a,o.b] : [o.b,o.a];
+              if (mine.branch !== b || !mine.head || !peer.head || mine.head!==tip?.head ||
+                !project.branches.some(t=>t.name===peer.branch && t.head===peer.head)) return [];
+              return draft.order.slice(0,i).includes(peer.branch) ? [peer.branch] : [];
+            });
+            return <li key={b}>
+              <span>{b}
+                {!!conflicts.length && <small className="branch-issues">Pair conflict with {conflicts.join(', ')}. Check this order to review the files.</small>}
+                {!tip?.head && <small>Local revision unavailable</small>}
+              </span>
               <button aria-label={'Move ' + b + ' earlier'} disabled={i === 0} onClick={() => move(i, -1)}>
                 ↑
               </button>
@@ -285,8 +279,8 @@ function PlanEditor({
               >
                 ×
               </button>
-            </li>
-          ))}
+            </li>;
+          })}
         </ol>
         <select
           aria-label="Add a branch"
@@ -307,7 +301,7 @@ function PlanEditor({
             className="btn small ghost"
             onClick={() => patch({ order: suggested.filter((b) => choices.includes(b)).slice(0, 16) })}
           >
-            Use suggested merge order
+            Preview suggested order ({Math.min(16,suggested.filter(b=>choices.includes(b)).length)})
           </button>
         )}
       </div>
@@ -322,11 +316,40 @@ function PlanEditor({
             Wait for base CI after each merge
           </label>
           <small className="muted">
-            Requires a successful push pipeline on the exact merged commit. Turn off for projects without base
-            pipelines. Nethos only recommends the next step. GitLab controls merges.
+            {draft.waitForCI ? 'Continue after the merged commit passes its push pipeline.' : 'Continue after the merge appears on the target. GitLab still controls approvals and pipelines.'}
           </small>
         </div>
       )}
+      <details open={advanced} onToggle={e=>setAdvanced(e.currentTarget.open)}>
+        <summary>Release goal and deployment</summary>
+        <div className="landing-extra">
+      <label>
+        Release goal
+        <input
+          className="field"
+          maxLength={1000}
+          value={draft.goal}
+          placeholder="What does this release need to deliver?"
+          onChange={(e) => patch({ goal: e.target.value })}
+        />
+      </label>
+      <div className="landing-fields">
+        <label>
+          Production branch
+          <select
+            className="field"
+            value={draft.production}
+            onChange={(e) => patch({ production: e.target.value })}
+          >
+            <option value="">Choose later</option>
+            {[...new Set([...branches, ...(draft.production ? [draft.production] : [])])]
+              .filter((b) => !draft.order.includes(b))
+              .map((b) => (
+                <option key={b}>{b}</option>
+              ))}
+          </select>
+        </label>
+      </div>
       {draft.forge && (
         <label>
           GitLab environment
@@ -339,9 +362,10 @@ function PlanEditor({
           />
         </label>
       )}
+        </div>
+      </details>
       <label className="landing-permission">
-        <input type="checkbox" checked={draft.watch} onChange={(e) => patch({ watch: e.target.checked })} /> Check
-        this plan every five minutes while Nethos is running
+        <input type="checkbox" checked={draft.watch} onChange={(e) => patch({ watch: e.target.checked })} /> Recheck every five minutes while Nethos is open
       </label>
       <label className="landing-permission">
         <input type="checkbox" checked={!!draft.share} onChange={(e) => patch({ share: e.target.checked })} />{' '}
@@ -360,7 +384,7 @@ function PlanEditor({
         <button
           className="btn primary"
           disabled={
-            (!draft.order.length && (draft.watch || !view.revision)) || includesBase || (changed && !confirmed)
+            (!draft.order.length && (draft.watch || !view.revision)) || (!!draft.forge && !view.targets.includes(draft.forge)) || includesBase || (changed && !confirmed)
           }
           onClick={() => save({ ...draft, base: project.baseBranch })}
         >
@@ -371,10 +395,26 @@ function PlanEditor({
   );
 }
 
+export function previewOrder(project:Project, view:LandingView, answer:string, ref:{key:string; revision:number; count:number}) {
+  const order=requestedOrder(answer,ref,project,view,Date.now());
+  if (!order) throw Error('Check the current order and target before trying a new sequence.');
+  const key=draftId(project,view);
+  if(drafts.has(key)) throw Error('You have unsaved edits. Review them in Merge order first.');
+  drafts.set(key,{...view.policy,order});
+}
+
 export function planContext(view: LandingView) {
   const o = view.observed!;
   const lines = [
     'Review this landing plan for the project goal. Identify the next action, any missing checks, and how to resolve conflicts. Distinguish evidence from suggestions.',
+    'Give the proposed MR or branch order for this exact target in one line, then the first decision, change and retest. Respect prerequisites, merge trains, review and CI gates. Call out any unknowns. Never infer that a passing pair or clean Git result authorizes a merge. Do not execute any actions.',
+    ...(o.ordering?.conflicts ?? []).map(p=>'Direct conflict: '+p.first+' and '+p.second+' in '+p.files+' files.'),
+    ...(o.forge?.queue?.length ? ['GitLab train: '+o.forge.queue.map(id=>'!'+id).join(' → ')] : []),
+    ...(o.forge?.queueIssue ? [o.forge.queueIssue] : []),
+    ...(reviewFacts(o,view.checks??[])['Combined checks'] ? ['Manual check: '+reviewFacts(o,view.checks??[])['Combined checks']] : []),
+    ...(o.ordering?.proposal ? ['Proposed sequence: '+JSON.stringify(o.ordering.proposal)] : []),
+    ...(o.ordering?.issue ? [o.ordering.issue] : []),
+    ...(o.ordering?.unchecked ? [o.ordering.unchecked+' pairs could not be verified.'] : []),
     'Goal: ' + (view.policy.goal || 'Unspecified'),
     'Observed: ' + new Date(o.at).toISOString(),
     'Next step: ' + o.next,
@@ -453,6 +493,25 @@ export function planContext(view: LandingView) {
 
 export function LandingPlan({ project, suggested, ask, openThread, openBranch }: Props) {
   const [view, setView] = useState<LandingView>();
+  const navigation=useContext(MergePlanContext);
+  const incoming=navigation?.incoming;
+  const [draftNotice,notice]=useState('');
+  useEffect(()=>{
+    if(!view || !incoming || !navigation || incoming.project!==project.id || navigation.target!==project.baseBranch) return;
+    navigation.consumed();
+    const tips=[incoming.left,incoming.right].filter(t=>t.branch!==project.baseBranch);
+    const key=draftId(project,view);
+    const draft=drafts.get(key) ?? view.policy;
+    const order=[...new Set([...draft.order,...tips.map(t=>t.branch)])];
+    if (order.length>16 || tips.some(t=>t.branch===draft.production ||
+      !project.branches.some(b=>b.exists && !b.detached && b.name===t.branch && b.head===t.head))) {
+      notice('Choose current local branches for this plan. The reviewed pair no longer fits the selected target or order.');
+    } else {
+      drafts.set(key,{...draft,order});
+      notice('');
+    }
+    setEdit(true);
+  },[view,incoming]);
   const [edit, setEdit] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -481,7 +540,10 @@ export function LandingPlan({ project, suggested, ask, openThread, openBranch }:
         set(v);
         if (alive.current) {
           setError('');
-          if (drafts.has(draftId(project, v))) setEdit(true);
+          if (drafts.has(draftId(project, v)) || (!v.revision && !v.policy.order.length)) {
+            setEdit(true);
+            if(v.revision && !incoming) notice('Unsaved draft · Save and check to rehearse the new sequence.');
+          }
         }
       }
     } catch (e) {
@@ -524,7 +586,7 @@ export function LandingPlan({ project, suggested, ask, openThread, openBranch }:
       set(next);
       if (action.action === 'save') {
         if (view) drafts.delete(draftId(project, view));
-        if (alive.current) setEdit(false);
+        if (alive.current) {setEdit(false);notice('');}
         next = await api.landing(project.id, { action: 'refresh', revision: next.revision });
         set(next);
       }
@@ -546,6 +608,29 @@ export function LandingPlan({ project, suggested, ask, openThread, openBranch }:
   }
   const changed = !!view && needsBaseReview(view.policy, view.observed, project.baseBranch);
   const o = changed ? undefined : view?.observed;
+  const [revisionHistory,bumpHistory]=useState(0);
+  const [history,setHistory]=useState<Awaited<ReturnType<typeof api.integration>>>();
+  useEffect(()=>{
+    setHistory(h=>h?.items.every(a=>a.pair.project===project.id)?h:undefined);
+    let version=0;
+    function refresh() {
+      const ticket=++version;
+      api.integration({action:'list',project:project.id}).then(
+        v=>{if(ticket===version)setHistory(v);},()=>{if(ticket===version)setHistory(undefined);});
+    }
+    refresh();
+    const unsubscribe=subscribe(event=>{if(event.type==='integration' && event.project===project.id) refresh();});
+    return ()=>{version++;unsubscribe();};
+  },[project.id,o?.key,revisionHistory]);
+  const proposedRequest=history?.items.find(row=>{
+    const p=row.publication;
+    return row.pair.project===project.id && row.base===o?.base && row.baseHead===o.baseHead &&
+      p?.number && (p.state==='draft'||p.state==='open') &&
+      (!view?.policy.forge || view.policy.forge==='https://'+p.destination.host+'/'+p.destination.project) &&
+      [row.pair.left,row.pair.right].some(t=>t.branch===o.focusBranch) &&
+      [row.pair.left,row.pair.right].every(t=>o.rows.some(r=>r.branch===t.branch && r.head===t.head && !r.landedRevision));
+  })?.publication;
+  const proposal=o?.ordering?.proposal;
   const expired = !!o && threadAdviceExpired(o, Math.max(now, Date.now()));
   const facts = o && reviewFacts(o, view?.checks ?? []);
   const focusGate = o?.forge?.gates.find((g) => g.branch === o.focusBranch);
@@ -561,12 +646,12 @@ export function LandingPlan({ project, suggested, ask, openThread, openBranch }:
     !error;
   const stale = o && (!matches || o.at > Date.now() || Date.now() - o.at > 600000 || view?.error || error);
   return (
-    <section ref={panel} className="card landing-plan" aria-label="Landing plan">
+    <section ref={panel} className="landing-plan" aria-label="Landing plan">
       <header>
         <div>
-          <h3>Landing plan</h3>
+          <h3>Merge into <code>{project.baseBranch}</code></h3>
           <p className="muted">
-            {view?.policy.goal || 'Choose what lands first. Rehearse locally or follow GitLab merge requests.'}
+            {view?.policy.goal || (edit ? 'Test each merge against the previous result. Your branches stay unchanged.' : view?.policy.forge ? 'GitLab merge requests' : 'Local branches')}
           </p>
         </div>
         {view && !edit && (
@@ -592,15 +677,16 @@ export function LandingPlan({ project, suggested, ask, openThread, openBranch }:
           </button>
         </div>
       )}
+      {edit && draftNotice && <p role="status">{draftNotice}</p>}
       {edit && view ? (
-        <PlanEditor
+        incoming ? <p role="status">Preparing the two branches…</p> : <PlanEditor
           project={project}
           view={view}
           suggested={suggested}
           save={(policy) => void act({ action: 'save', revision: view.revision, policy })}
           cancel={() => {
             drafts.delete(draftId(project, view));
-            setEdit(false);
+            notice("");setEdit(false);
             showResult();
           }}
           busy={busy}
@@ -640,14 +726,15 @@ export function LandingPlan({ project, suggested, ask, openThread, openBranch }:
                   <div>
                     <small>{checked ? 'Next step' : 'Needs verification'}</small>
                     <strong>
-                      {stale
+                      {stale || (!checked && !expired)
                         ? 'Check now to refresh the recorded revisions and statuses.'
                         : expired
                           ? 'Thread activity has expired. Choose Check now to update the next step.'
+                          : proposedRequest ? 'Review the combined '+(proposedRequest.destination.provider==='gitlab'?'MR !':'PR #')+proposedRequest.number+' before landing either source branch. Confirm checks and approvals on the host.'
                           : o.next}
                     </strong>
                   </div>
-                  {checked && focusGate?.url && (
+                  {checked && !proposedRequest && focusGate?.url && !focusGate.issue && (
                     <a className="btn small" href={focusGate.url} target="_blank" rel="noreferrer">
                       Open !{focusGate.request} ↗
                     </a>
@@ -655,32 +742,44 @@ export function LandingPlan({ project, suggested, ask, openThread, openBranch }:
                   {view.policy.forge && (
                     <small className="muted">
                       Read-only ·{' '}
-                      {view.policy.waitForCI ? 'Wait for base CI after each merge' : 'Follow merge status'} · Merge
-                      and approve in GitLab
+                      {view.policy.waitForCI ? 'Wait for target CI after each merge' : 'Follow merge status'} · Approve and merge in GitLab
                     </small>
                   )}
                 </div>
-                <div className="landing-targets">
-                  {o.facts?.['Dependency suggestions'] === 'Unavailable' && (
-                    <span>Tracker dependencies unchecked</span>
-                  )}
-                  <span>
-                    Base <b>{o.base}</b> <code>{sha(o.baseHead)}</code>
-                  </span>
-                  {!view.policy.forge && <span>GitLab checks off</span>}
-                  {o.production && (
-                    <span>
-                      Production branch <b>{o.production}</b> <code>{sha(o.productionHead)}</code>
-                    </span>
-                  )}
+                {checked && !proposedRequest && proposal && <div className="landing-proposal">
+                  <strong>Suggested order</strong>
+                  <ol>{proposal.order.map(name=>{
+                    const gate=o.forge?.gates.find(g=>g.branch===name);
+                    return <li key={name}>{gate?.request && <b>!{gate.request} </b>}<code>{name}</code></li>;
+                  })}</ol>
+                  <p>{proposal.reason} {proposal.clean?'Git rehearsed this order without conflicts. Check tests and approvals separately.':'This order still needs conflict resolution or a fresh Git check.'}</p>
+                  <button className="btn small" disabled={busy} onClick={()=>{
+                    drafts.set(draftId(project,view),{...view.policy,order:proposal.order});
+                    notice('Suggested order · Save and check to replace the saved order.');
+                    setEdit(true);
+                  }}>Preview this order</button>
+                </div>}
+                {!!o.ordering?.unchecked && <p>{o.ordering.unchecked} branch {o.ordering.unchecked===1?'pair needs':'pairs need'} another check. Verify local commits and try again.</p>}
+                {o.ordering?.issue && o.ordering.issue!==o.next && <p>{o.ordering.issue}</p>}
+                <div className="checked-order-title">
+                  <strong>{checked ? 'Checked order' : 'Previous order'}</strong>
+                  <span>{o.rows.length} {o.rows.length === 1 ? 'branch' : 'branches'} → <code>{o.base}</code></span>
                 </div>
                 <LandingSteps
+                  project={project.id}
+                  review={(pair, targetFile) => <MergeReviewAction pair={pair} focusFile={targetFile} againstBase={!!targetFile} openThread={openThread} compact/>}
+                  attempts={history?.items}
                   o={o}
                   policy={view.policy}
                   current={checked}
                   openBranch={openBranch}
                   openThread={openThread}
                 />
+                <details className="landing-inputs"><summary>Comparison details</summary>
+                  <p>Target <code>{o.base} · {sha(o.baseHead)}</code>{o.production && <> · Production <code>{o.production} · {sha(o.productionHead)}</code></>}</p>
+                  <p>Each step includes earlier steps. Direct comparisons check just the two named branches.</p>
+                  {o.facts?.['Dependency suggestions'] === 'Unavailable' && <p>Tracker dependencies weren’t checked. Verify any required ticket order before merging.</p>}
+                </details>
                 {!!o.rows.length && (
                   <CombinedChecks
                     key={project.id}
@@ -774,7 +873,7 @@ export function LandingPlan({ project, suggested, ask, openThread, openBranch }:
                 {!!o.rows.length && (
                   <div className="landing-actions">
                     <button
-                      className="btn primary small"
+                      className="btn ghost small"
                       disabled={!checked || busy}
                       onClick={() => ask(planContext(view))}
                     >
@@ -789,7 +888,7 @@ export function LandingPlan({ project, suggested, ask, openThread, openBranch }:
                     </button>
                     <button
                       className="btn small"
-                      disabled={!!stale || missing || busy}
+                      disabled={!checked || missing || busy}
                       onClick={() => void act({ action: 'checkout', revision: view.revision, key: o.key })}
                     >
                       Prepare integration checkout
@@ -819,10 +918,10 @@ export function LandingPlan({ project, suggested, ask, openThread, openBranch }:
                 )}
               </>
             )}
-            {view.checkout && (
+            {!changed && view.checkout && (
               <div className="landing-checkout">
                 <strong>Integration checkout</strong> ·{' '}
-                {o?.key === view.checkout.key ? 'Reviewed inputs' : 'Earlier inputs'}
+                {checked && o?.key === view.checkout.key ? 'Current inputs' : 'Earlier inputs'}
                 {view.checkout.conflict && (
                   <p>Resolve {view.checkout.conflict} here and commit the resolution before continuing.</p>
                 )}
@@ -838,6 +937,7 @@ export function LandingPlan({ project, suggested, ask, openThread, openBranch }:
           </>
         )
       )}
+      {history && <IntegrationRequests openThread={openThread} key={project.id} history={history} project={project} refresh={()=>bumpHistory(n=>n+1)}/>}
     </section>
   );
 }

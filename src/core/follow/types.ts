@@ -4,18 +4,42 @@
 /**
  * Conversations a project follows outside the coding threads: Slack channels, email, a bug tracker.
  * Each source is read on its own schedule; what needs you shows in the project's Inbox and on Home.
- * Read-only throughout: nothing here sends, posts, reacts or changes anything.
+ * Reads never write. A Jira issue change requires a separate, confirmed action.
  */
 
 export type SourceKind = 'slack' | 'claude' | 'codex';
 export type MailRules = Partial<Record<'from' | 'recipient' | 'subject' | 'body' | 'opening', string>>;
+export type JiraChoice = { id: string; name: string; state?: string };
+export type JiraScope = {
+  service: 'jira'; site: string; key: string; currentSprint?: boolean;
+  sprints?: JiraChoice[]; epics?: JiraChoice[]; allDates?: boolean;
+};
+export type JiraOptions = { sprints: JiraChoice[]; epics: JiraChoice[]; notes: string[] };
+export type JiraIssue = {
+  sprint?: JiraChoice | null;
+  epic?: JiraChoice;
+  /** Absent means unavailable. Only null is an explicitly empty estimate. */
+  points?: number | null;
+  pointsId?: string;
+  unassigned?: boolean;
+  assignee?: string;
+};
+export type JiraChange = { action: 'points'; points: number } | { action: 'assign' };
+export type JiraAccess = { points: boolean; assign: boolean };
 export type ConnectedScope =
   | { service: 'slack'; channel: string; name?: string; workspace?:string }
   | { service: 'gmail'; rules: MailRules }
-  | { service: 'jira'; site: string; key: string; currentSprint?: boolean };
+  | JiraScope;
 export type ReadBinding = { scope: ConnectedScope; fingerprints: Record<string, string>; account?: string };
-export interface ReadCatalog { services: string[]; channelSearch: boolean; workspaceSearch?:boolean; message?: string }
-export interface ReadPreview { key: string; examples: FollowItem[]; count: number; summary: string; coverage?: string; sourceId: string }
+export interface ReadCatalog {
+  services: string[];
+  /** Generic Codex reads can be saved in Tools hub, separately from typed Inbox views. */
+  hubServices?: import('../tools-discovery').DetectedService[];
+  channelSearch: boolean;
+  workspaceSearch?:boolean;
+  message?: string;
+}
+export interface ReadPreview { sprints?:JiraChoice[]; key: string; examples: FollowItem[]; count: number; summary: string; coverage?: string; sourceId: string }
 
 
 export interface FollowSource {
@@ -50,6 +74,7 @@ export type InboxRequest = { action:'summary'|'draft'; items:ItemRef[]; provider
 export type InboxAnswer = { text:string; provider:string };
 
 export interface FollowItem {
+  jira?: JiraIssue;
   /** Exact Gmail message selected by the saved rules, distinct from its conversation ID. */
   messageId?:string;
   /** `${sourceId}:${id from the source}`. */
@@ -61,9 +86,11 @@ export interface FollowItem {
   from?: string;
   snippet?: string;
   url?: string;
+  /** The Slack provider gave a reply time but only the original post text. */
+  newerReply?: boolean;
   /** Latest activity. */
   at: number;
-  /** ask: someone is waiting on you (mentioned you, replied after you, asked you). new: nobody has answered. */
+  /** ask: someone is waiting on you (mentioned you, replied after you, asked you). new: recent activity without a confirmed request. */
   kind: 'ask' | 'new';
   why?: string;
 }
@@ -84,7 +111,7 @@ export interface FollowFile {
   version: 1;
   sources: FollowSource[];
   items: FollowItem[];
-  /** Item id → when you marked it done; new activity after that brings it back. */
+  /** Item id → last activity when dismissed; new activity after that brings it back. */
   done: Record<string, number>;
   muted?: string[];
   pins?: string[];

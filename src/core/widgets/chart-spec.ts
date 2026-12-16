@@ -50,6 +50,7 @@ export function arcRequest(request:string) {
 }
 export const chartGuide = [
   'For designed charts (including pie, donut, scatterplot, heatmap, layered trends), return kind query, view table, query and chart. table is only the underlying data view. Never substitute a bar chart for an arc.',
+  'Choose the comparison that makes the pattern easiest to see. Use a zero baseline for bar lengths, keep time in order and distinguish series with readable labels. Add a layer only for a requested comparison or a distinct insight. Draw target rules only for supplied thresholds.',
   'Example for blocked vs running agents: ' + JSON.stringify({kind:'query',title:'Waiting vs running agents',view:'table',query:{source:'threads',groupBy:'statusClass',measure:'count'},chart:EXAMPLE_CHART}),
   'For agents blocked awaiting the person, use waiting. For an explicit dependency blocker or transitions between states, report missing evidence. Thread charts count distinct main, open records. Do not infer history from a snapshot.',
   'chart version 1: dimensions (1–3 source grouping fields, query.groupBy first), measures (1–3 supported sums or count, query.measure first), layers (1–4). Optional facet is a dimension. categories selects known enum keys for the first dimension in fixed order. colors holds ordered hex colors. overrides is an optional array of {field,value,color} for exact named categories. domain is auto, expanding, or [min,max] for numeric position axes.',

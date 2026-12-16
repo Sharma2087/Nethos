@@ -3,12 +3,35 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decisionCopy, type DecisionEntry, groupWorkingThreads } from '../ui/src/coordinateThreads';
-import type { Branch, Decision, RecordNote, ThreadView } from '../ui/src/api';
+import { decisionCopy, type DecisionEntry, groupWorkingThreads, threadsForReview } from '../ui/src/coordinateThreads';
+import type { Branch, Decision, InboxItem, RecordNote, ThreadView } from '../ui/src/api';
 
 const thread = (id: string, details: Partial<ThreadView> = {}): ThreadView => ({
   id, tool: 'claude', title: id, cwd: '/fixture/repo', live: true, phase: 'working', since: 1, updatedAt: 2,
   waitsOn: [], send: { ok: false, why: 'Fixture' }, ...details,
+});
+
+test('a live approval still reaches the queue before an inbox item exists', () => {
+  const approval = thread('live', { phase: 'approval', status: {
+    status: 'needs-you', strength: 'single', reason: 'approval', sources: [], since: 1, seenAt: 10,
+  } });
+  assert.deepEqual(threadsForReview([approval, { ...approval, id: 'inactive', live: false }], 12, []), [approval]);
+});
+
+test('a parent reporting a child question does not create a second recipient', () => {
+  const question = { text: 'Keep the legacy route?', options: ['Keep', 'Remove'] };
+  const child = thread('child', { phase: 'asked', question, item: 'prompt',
+    status: { status: 'needs-you', strength: 'single', reason: 'question', sources: [], since: 1, seenAt: 10 } });
+  const parent = { ...child, id: 'parent', question: undefined, item: 'report', reply: 'The child asks: ' + question.text };
+  const item: InboxItem = { id: 'prompt', threadId: child.id, title: 'Migration', tool: child.tool,
+    kind: 'asked', question: question.text, options: question.options, at: 1, status: 'open' };
+  const report: InboxItem = { ...item, id: 'report', threadId: parent.id, question: parent.reply };
+  const list = (items: InboxItem[]) => threadsForReview([parent, child], 12, items);
+  assert.deepEqual(list([report, item]), [child]);
+  for (const change of [
+    { question: 'Old prompt' }, { status: 'handed' }, { kind: 'approval' },
+    { id: 'replacement' }, { threadId: parent.id }, { tool: 'codex' },
+  ] as const) assert.deepEqual(list([report, { ...item, ...change }]), []);
 });
 
 test('working groups preserve the order of their first thread and join features only by stable identity', () => {

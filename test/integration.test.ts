@@ -176,7 +176,25 @@ import { inspect } from '../src/core/integration/eligibility';
 import { construct, combineInsertions, intact } from '../src/core/integration/candidate';
 import { passedCount, verifyTests } from '../src/core/integration/checks';
 
-function repository() {
+import { appendRecord, recordFile } from '../src/core/record/store';
+import { runIsolated } from '../src/core/integration/checks';
+import { comparisonInputs } from '../src/core/git';
+
+const pairedPlan = parsePlan({
+  ...plan,
+  goals: { left: 'Register upload once and return stored:<name>.', right: 'Register import once and return parsed:<name>.' },
+  tests: { left: 'tests/upload.test.js', right: 'tests/import.test.js' },
+  check: 'Each name must be listed exactly once and route to its own handler. Keep the status handler working.',
+});
+
+function registration(dir: string, feature?: 'upload' | 'import', end = false) {
+  const name = feature ? '  "' + feature + '",\n' : '';
+  const handler = feature ? "  " + feature + ": name => '" + (feature === 'upload' ? 'stored:' : 'parsed:') + "' + name,\n" : '';
+  const insert = (base: string, line: string) => end ? base + line : line + base;
+  writeFileSync(path.join(dir, 'items.js'), 'module.exports = [\n' + insert('  "status",\n', name) + '];\n');
+  writeFileSync(path.join(dir, 'handlers.js'), "module.exports = {\n" + insert("  status: () => 'ok',\n", handler) + "};\n");
+}
+function repository(twoFiles = false) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'nethos-pair-')),
     repo = path.join(root, 'repo'),
     parent = path.join(root, 'output');
@@ -190,7 +208,8 @@ function repository() {
   const write = (file: string, text: string) => writeFileSync(path.join(repo, file), text);
   git('init', '--quiet', '-b', 'main');
   const items = (item: string) => 'module.exports = [\n' + (item ? '  "' + item + '",\n' : '') + '  "base"\n];\n';
-  write('items.js', items(''));
+  if (twoFiles) registration(repo);
+  else write('items.js', items(''));
   git('add', '.');
   git('commit', '-qm', 'base');
   const { snap, project } = fixture();
@@ -199,9 +218,20 @@ function repository() {
   project.branches[2].head = git('rev-parse', 'HEAD');
   for (const i of [0, 1]) {
     git('checkout', '-qb', project.branches[i].name, 'main');
-    write('items.js', items(i ? 'import' : 'upload'));
+    if (!twoFiles) write('items.js', items(i ? 'import' : 'upload'));
     mkdirSync(path.join(repo, 'tests'), { recursive: true });
-    if (!i)
+    if (twoFiles) {
+      const name = i ? 'import' : 'upload';
+      registration(repo, name, !!i);
+      write(pairedPlan.tests[i ? 'right' : 'left'], [
+        "const test = require('node:test'), assert = require('node:assert/strict');",
+        "const items = require('../items'), handlers = require('../handlers');",
+        "test('" + name + " registered once', () => assert.equal(items.filter(x => x === '" + name + "').length, 1));",
+        "test('" + name + " dispatch', () => assert.equal(handlers." + name + "('demo'), '" + (i ? 'parsed' : 'stored') + ":demo'));",
+        "test('status', () => assert.equal(handlers.status(), 'ok'));",
+        '',
+      ].join('\n'));
+    } else if (!i)
       write(
         plan.tests.left,
         "require('node:test')('upload',()=>require('node:assert')(require('../items.js').includes('upload')));\n",
@@ -233,12 +263,13 @@ function repository() {
       ) + '\n',
     );
     Object.assign(snap.sessions[i], {
-      firstPrompt: i ? 'Allow imports' : 'Allow uploads',
+      firstPrompt: twoFiles ? pairedPlan.goals[i ? 'right' : 'left'] : i ? 'Allow imports' : 'Allow uploads',
       title: i ? 'Import' : 'Upload',
       cwd: repo,
       transcriptPath,
     });
   }
+  if (twoFiles) project.slug = path.basename(root);
   snap.generatedAt = Date.now();
   const pinned = {
     ...pair,
@@ -484,6 +515,7 @@ test('a negative independent challenge overrides passing tests and cannot acquir
   assert.equal(row.receipts.length, 4);
   assert.equal(row.stage, 'decision');
   assert.equal(row.note, 'No assertion about ordering');
+  assert.ok(row.candidate?.branch.startsWith('trial/'));
   await assert.rejects(desk.request({ ...request, action: 'ci', remote: 'origin', id: row.id }));
   desk.close();
 });
@@ -650,3 +682,350 @@ test('stop, expiry, changed evidence, movement and restart cancel a one-time bra
   assert.equal(existsSync(path.join(f.parent, 'checkouts')), false);
   assert.deepEqual([...calls, ...next.calls], []);
 });
+
+type Repo = ReturnType<typeof repository>;
+async function arm(f: Repo, desk: IntegrationDesk) {
+  const scope = { project: pair.project, pair: f.pinned };
+  const preview = (await desk.request({ ...scope, action: 'inspect' })).preview!;
+  assert.equal(preview.facts.git, 'clean', 'same files at different insertion points');
+  return (await desk.request({
+    ...scope, action: 'start', watch: 'integrate', guard: preview.gate.guard, plan: pairedPlan,
+  })).items[0];
+}
+function advance(f: Repo, row: Attempt) {
+  const project = f.snap.projects[0];
+  const before = comparisonInputs(project);
+  registration(f.repo, 'import');
+  f.git('commit', '-qam', 'Move import registration to the shared insertion point');
+  project.branches[1].head = f.git('rev-parse', 'HEAD');
+  f.snap.generatedAt = Math.max(Date.now(), row.started + 1);
+  assert.notEqual(comparisonInputs(project), before, 'a moved feature invalidates the comparison with a fixed base');
+}
+function report(f: Repo, i: number) {
+  const project = f.snap.projects[0], branch = project.branches[i];
+  const dir = path.dirname(recordFile(project.slug, 'reports'));
+  assert.ok(dir.startsWith(path.resolve(os.tmpdir()) + path.sep));
+  appendRecord(project.slug, 'reports', {
+    id: 'fixture-' + i, thread: f.snap.sessions[i].id, branch: branch.name, head: branch.head,
+    verified: true, at: Date.now(), summary: pairedPlan.goals[i ? 'right' : 'left'],
+    checks: [{ command: pairedPlan.tests[i ? 'right' : 'left'], result: 'pass' }], open: [],
+  } satisfies RecordReport);
+}
+function reviewBoth(packet: string) {
+  const { comparison, diff, receipts } = JSON.parse(packet);
+  assert.deepEqual(comparison.files.map((file: { path: string }) => file.path), ['handlers.js', 'items.js']);
+  const citations = ['left-thread-1#1', 'right-thread-1#1'];
+  const files = ['handlers.js', 'items.js'].map((file, i) => {
+    const keys = ['left-patch-' + i + '#1', 'right-patch-' + i + '#1'];
+    citations.push(...keys);
+    return { kind: 'combine', path: file, finding: { text: 'Distinct registrations in ' + file, citations: keys } };
+  });
+  if (!diff) return JSON.stringify({ ...JSON.parse(answer()), files });
+  assert.match(diff, /stored:/);
+  assert.match(diff, /parsed:/);
+  assert.equal(receipts.length, 4);
+  return JSON.stringify({ pass: true, citations, left: 'Upload still stores.', right: 'Import still parses.', risk: 'Check CI.' });
+}
+
+async function runFixture(dir: string, file: string, signal: AbortSignal) {
+  if (process.env.NETHOS_TEST_MAC === '1') return runIsolated(dir, file, signal);
+  // Only this self-authored fixture runs cross-platform in CI.
+  return passedCount(false, execFileSync(process.execPath, ['--test-reporter=tap', file], {
+    cwd: dir, encoding: 'utf8', env: { HOME: dir }, timeout: 5000, stdio: 'pipe',
+  }));
+}
+
+test('one authorized change creates two Git conflicts, preserves both behaviors and never replays', async t => {
+  const f = repository(true);
+  t.after(f.cleanup);
+  let reviews = 0, checks = 0;
+  const desk = new IntegrationDesk(f.parent, {
+    snapshot: async () => f.snap, policy: () => policy,
+    ask: async (_provider, _system, packet) => { reviews++; return reviewBoth(packet); },
+    runner: async (dir, file, signal) => {
+      checks++;
+      return runFixture(dir, file, signal);
+    },
+  });
+  t.after(() => desk.close());
+  const row = await arm(f, desk);
+  assert.equal(row.plan.confirmed, false);
+  f.snap.generatedAt = row.started + 1;
+  await desk.tick();
+  await desk.tick();
+  assert.equal(row.stage, 'watching');
+  assert.equal(reviews, 0);
+  report(f, 0);
+  report(f, 1); // about to become obsolete
+  advance(f, row);
+  const refs = f.git('show-ref');
+  await desk.tick();
+  assert.equal(row.comparison?.conflictCount, 2);
+  assert.match(row.note, /passing completion reports on feature\/import/);
+  assert.equal(reviews, 0);
+  assert.equal(checks, 0);
+  report(f, 1);
+  await Promise.all([desk.tick(), desk.tick()]);
+  const run = await finish(desk);
+  assert.equal(run.stage, 'verified', run.note);
+  assert.ok(run.candidate);
+  assert.deepEqual(run.receipts.map(r => [r.phase, r.side, r.count, r.passed]), [
+    ['source', 'left', 3, true], ['source', 'right', 3, true],
+    ['combined', 'left', 3, true], ['combined', 'right', 3, true],
+  ]);
+  assert.deepEqual(run.receipts.map(r => r.sha), [row.pair.left.head, row.pair.right.head, run.candidate.sha, run.candidate.sha]);
+  assert.equal(f.git('-C', run.candidate.path, 'show', '-s', '--format=%P', 'HEAD'), row.pair.left.head + ' ' + row.pair.right.head);
+  assert.equal(f.git('show-ref'), refs);
+  assert.equal(f.git('status', '--porcelain'), '');
+  await desk.tick();
+  row.expires = Date.now() - 1;
+  f.git('commit', '--allow-empty', '-qm', 'advance after verification');
+  f.snap.projects[0].branches[1].head = f.git('rev-parse', 'HEAD');
+  await desk.tick();
+  assert.equal(row.stage, 'stale');
+  assert.equal(reviews, 2);
+  assert.equal(checks, 4);
+  assert.equal(readdirSync(path.join(f.parent, 'checkouts')).length, 1);
+});
+
+test('changing a selected regression cancels the one-use rule before any external call', async t => {
+  const f = repository(true);
+  t.after(f.cleanup);
+  const { desk, calls } = background(f);
+  t.after(() => desk.close());
+  const row = await arm(f, desk);
+  writeFileSync(path.join(f.repo, pairedPlan.tests.right), '// test removed\n');
+  advance(f, row);
+  await desk.tick();
+  assert.equal(row.stage, 'stale');
+  assert.deepEqual(calls, []);
+  assert.equal(existsSync(path.join(f.parent, 'checkouts')), false);
+});
+
+test('the second review must cover both sides of every conflict even when all tests passed', async t => {
+  const f = repository(true);
+  t.after(f.cleanup);
+  registration(f.repo, 'import');
+  f.git('commit', '-qam', 'same insertion points');
+  f.pinned.right.head = f.snap.projects[0].branches[1].head = f.git('rev-parse', 'HEAD');
+  const input = await inspect(f.snap, f.pinned, policy);
+  const proof = { pass: true, left: 'stored', right: 'parsed', risk: 'CI',
+    citations: ['left-patch-0#1', 'right-patch-0#1', 'left-thread-1#1', 'right-thread-1#1'] };
+  await assert.rejects(challenge(input, pairedPlan, 'diff', [], async () => JSON.stringify(proof),
+    new AbortController().signal), /omitted evidence/);
+});
+
+test('a real ordering regression vetoes a compatible-looking two-file merge even after model approval', async t => {
+  const f = repository(true);
+  t.after(f.cleanup);
+  // The importer requires the first slot. Its own branch passes, but the
+  // requested upload-first order cannot satisfy that additional constraint.
+  const file = path.join(f.repo, pairedPlan.tests.right);
+  writeFileSync(file, readFileSync(file, 'utf8') + "test('priority', () => assert.equal(items[0], 'import'));\n");
+  f.git('commit', '-qam', 'Require import priority');
+  f.pinned.right.head = f.snap.projects[0].branches[1].head = f.git('rev-parse', 'HEAD');
+  const calls: string[] = [];
+  const desk = new IntegrationDesk(f.parent, {
+    snapshot: async () => f.snap, policy: () => policy,
+    ask: async (_, __, packet) => { calls.push('review'); return reviewBoth(packet); },
+    runner: runFixture,
+  });
+  t.after(() => desk.close());
+  const row = await arm(f, desk);
+  advance(f, row);
+  report(f, 0);
+  report(f, 1);
+  await desk.tick();
+  const run = await finish(desk);
+  assert.equal(run.stage, 'decision', run.note);
+  assert.deepEqual(run.receipts.map(r => [r.phase, r.side, r.passed]), [
+    ['source', 'left', true], ['source', 'right', true],
+    ['combined', 'left', true], ['combined', 'right', false],
+  ]);
+  assert.equal(run.challenge, undefined);
+  await desk.tick();
+  assert.deepEqual(calls, ['review']);
+});
+
+test('explicit read-only monitoring persists beyond an hour and restart with no write permission', async (t) => {
+  const f = repository();
+  t.after(f.cleanup);
+  const first = background(f);
+  const guard = (await first.desk.request({ ...first.request, action: 'inspect' })).preview!.gate.guard;
+  const grant = {
+    ...first.request,
+    action: 'start' as const,
+    guard,
+    continuous: true,
+    plan: { ...plan, mode: 'observe' as const },
+  };
+  const row = (await first.desk.request({ ...grant, watch: 'follow' })).items[0];
+  assert.ok(row.expires > row.started + 3_600_000);
+  first.desk.close();
+  const { desk, request, calls, messages } = background(f);
+  t.after(() => desk.close());
+  const resumed = (await desk.request({ ...request, action: 'list' })).items[0];
+  assert.equal(resumed.stage, 'watching');
+  let scans = 0;
+  const scan = async () => {
+    scans++;
+    cleanImport(f);
+  };
+  await desk.heartbeat(scan, row.started + 60_000);
+  assert.equal(scans, 0);
+  await Promise.all([
+    desk.heartbeat(scan, row.started + 3_700_000),
+    desk.heartbeat(scan, row.started + 3_700_000),
+  ]);
+  assert.equal(scans, 1);
+  assert.equal(resumed.comparison?.git, 'clean');
+  assert.equal(messages.length, 1);
+  await desk.request({ ...request, action: 'stop', id: row.id });
+  await desk.heartbeat(scan, row.started + 7_200_000);
+  assert.equal(scans, 1);
+  assert.deepEqual(calls, []);
+  assert.equal(existsSync(path.join(f.parent, 'checkouts')), false);
+  const latest = { ...request, pair: resumed.pair };
+  const current = (await desk.request({ ...latest, action: 'inspect' })).preview!.gate.guard;
+  await assert.rejects(
+    desk.request({
+      ...grant,
+      ...latest,
+      watch: 'prepare',
+      guard: current,
+      plan: { ...grant.plan, confirmed: true },
+    }),
+    /read-only/,
+  );
+});
+
+for (const provider of ['github', 'gitlab'])
+  test(
+    provider + ' draft is opt-in, tied to the tested SHA, retryable and independently closable',
+    async (t) => {
+      const f = repository();
+      t.after(f.cleanup);
+      const gitlab = provider === 'gitlab';
+      const url = 'https://' + provider + '.com/team/project.git';
+      f.snap.projects[0].remotes = [{ name: 'origin', url }];
+      const remote = path.join(f.repo, '..', 'fixture.git');
+      f.git('init', '--bare', remote);
+      f.git('push', remote, 'main');
+      let row: Attempt;
+      let canWrite = false;
+      let creates = 0,
+        closed = false,
+        exists = false,
+        moved = false;
+      const commands: string[][] = [];
+      const desk = new IntegrationDesk(f.parent, {
+        snapshot: async () => f.snap,
+        policy: () => policy,
+        ask: async (_, __, packet) =>
+          JSON.parse(packet).receipts
+            ? JSON.stringify({
+                pass: true,
+                left: 'Upload passed',
+                right: 'Import passed',
+                risk: 'Review CI',
+                citations: ['left-patch-0#1', 'right-patch-0#1', 'left-thread-1#1', 'right-thread-1#1'],
+              })
+            : answer(),
+        runner: async () => 1,
+        draftCommand: async (cmd, args, cwd) => {
+          commands.push(args);
+          if (cmd === 'git') {
+            if (args.includes('get-url') || args.includes('--get-url')) return url;
+            assert.ok(args.includes(url));
+            assert.ok(
+              args.includes('ls-remote') ||
+                args.includes('--force-with-lease=refs/heads/' + row.candidate!.branch + ':'),
+            );
+            return f.git('-C', cwd, ...args.map((v) => (v === url ? remote : v)));
+          }
+          assert.equal(cmd, gitlab ? 'glab' : 'gh');
+          assert.deepEqual(args.slice(0, 3), ['api', '--hostname', provider + '.com']);
+          const c = row.candidate!;
+          if (args[4] === 'POST') {
+            assert.ok(args.includes(gitlab ? 'source_branch=' + c.branch : 'head=' + c.branch));
+            assert.ok(gitlab ? args.some((a) => a.startsWith('title=Draft: ')) : args.includes('draft=true'));
+            assert.equal(f.git('--git-dir=' + remote, 'rev-parse', c.branch), c.sha);
+            creates++;
+            exists = true;
+            if (!gitlab) throw Error('Response interrupted');
+          } else if (args[4] !== 'GET') {
+            assert.equal(args[4], gitlab ? 'PUT' : 'PATCH');
+            if (!canWrite) throw Error('Write access denied');
+            assert.ok(args.includes(gitlab ? 'state_event=close' : 'state=closed'));
+            closed = true;
+          }
+          const value = gitlab
+            ? {
+                iid: 3,
+                source_project_id: 4,
+                target_project_id: 4,
+                source_branch: c.branch,
+                target_branch: row.base,
+                sha: moved ? row.baseHead : c.sha,
+                state: closed ? 'closed' : 'opened',
+                draft: true,
+              }
+            : {
+                number: 3,
+                head: { repo: { full_name: 'team/project' }, ref: c.branch, sha: moved ? row.baseHead : c.sha },
+                base: { repo: { full_name: 'team/project' }, ref: row.base },
+                state: closed ? 'closed' : 'open',
+                draft: true,
+              };
+          return JSON.stringify(args[5].includes('?') ? (exists ? [value] : []) : value);
+        },
+      });
+      t.after(() => desk.close());
+      const request = { project: pair.project, pair: f.pinned };
+      const guard = (await desk.request({ ...request, action: 'inspect' })).preview!.gate.guard;
+      await desk.request({ ...request, action: 'start', guard, plan: { ...plan, confirmed: true } });
+      row = await finish(desk);
+      assert.equal(row.stage, 'verified', row.note);
+      const scope = { project: pair.project, id: row.id, remote: 'origin' };
+      await assert.rejects(desk.request({ ...scope, action: 'publish' }), /Preview/);
+      const approve = async (intent: 'publish' | 'close-draft') =>
+        (await desk.request({ ...scope, action: 'preview-draft', intent })).approval!.id;
+      const wrongHost = await approve('publish');
+      f.snap.projects[0].remotes[0].url = 'https://' + provider + '.com/team/another.git';
+      await assert.rejects(desk.request({ ...scope, action: 'publish', approval: wrongHost }), /Preview/);
+      f.snap.projects[0].remotes[0].url = url;
+      const approval = await approve('publish');
+      assert.equal(commands.length, 0);
+      if (gitlab) {
+        await desk.request({ ...scope, action: 'publish', approval });
+        assert.equal(row.publication?.state, 'draft');
+      } else {
+        await assert.rejects(desk.request({ ...scope, action: 'publish', approval }), /Response interrupted/);
+        assert.equal(row.publication?.state, 'pushed');
+      }
+      await assert.rejects(desk.request({ ...scope, action: 'publish', approval }), /Preview/);
+      await desk.request({ ...scope, action: 'refresh-draft' });
+      assert.equal(row.publication?.number, 3);
+      assert.equal(creates, 1);
+      await assert.rejects(approve('publish'));
+      await assert.rejects(desk.request({ ...scope, action: 'close-draft' }), /Preview/);
+      moved = true;
+      await assert.rejects(
+        desk.request({ ...scope, action: 'close-draft', approval: await approve('close-draft') }),
+        /changed/,
+      );
+      assert.equal(closed, false);
+      moved = false;
+      const denied = await approve('close-draft');
+      await assert.rejects(desk.request({ ...scope, action: 'close-draft', approval: denied }), /Write access denied/);
+      assert.equal(row.publication?.state, 'draft');
+      assert.equal(closed, false);
+      canWrite = true;
+      await assert.rejects(desk.request({ ...scope, action: 'close-draft', approval: denied }), /Preview/);
+      await desk.request({ ...scope, action: 'close-draft', approval: await approve('close-draft') });
+      assert.equal(closed, true);
+      assert.equal(row.publication?.state, 'closed');
+      assert.equal(f.git('--git-dir=' + remote, 'rev-parse', 'main'), row.baseHead);
+      assert.equal(f.git('--git-dir=' + remote, 'rev-parse', row.candidate!.branch), row.candidate!.sha);
+    },
+  );

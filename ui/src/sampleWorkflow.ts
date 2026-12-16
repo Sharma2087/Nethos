@@ -33,7 +33,7 @@ export function sampleWorkflow(startedAt: number): LoopView {
     rows: [
       { ...migration, state: 'needs', goal, label: 'Question for you', reason: 'The last observed question needs a decision.', observedAt: startedAt - 180_000, question: HARBOR_THREADS[0].question },
       { ...tests, state: 'watching', goal, label: 'Last observed working', reason: 'The provider owns this turn. Nethos is observing.', observedAt: startedAt - 30_000 },
-      { ...guide, state: 'finished', goal, label: 'Ready for review', reason: 'Clean checkout, checks passing and a clean merge into the base branch at 19e6bc4d.', evidenceHead: '19e6bc4d01a114d1281c79fda3455b8764520e78', observedAt: startedAt - 90_000 },
+      { ...guide, state: 'finished', goal, label: 'Ready for review', reason: 'Checks passed. A local comparison found no conflicts with the base. The branch still needs review.', evidenceHead: '19e6bc4d01a114d1281c79fda3455b8764520e78', observedAt: startedAt - 90_000 },
     ],
     window: { since: startedAt - 600_000, changedThreads: [migration.id, guide.id] },
     history: [],

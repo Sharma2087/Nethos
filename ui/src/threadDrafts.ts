@@ -11,6 +11,9 @@ export interface ThreadDraft {
   seeded?: string;
   loop?: LoopDraftGuard;
   replyKey?: string | null;
+  route?: ReturnType<typeof import('./threadMessaging').replyRoute>;
+  /** Custom text to restore when the user switches back from a suggested answer. */
+  alternate?: string;
 }
 
 const EMPTY: ThreadDraft = Object.freeze({ text: '', model: '', effort: '', revision: 0, edited: false });
@@ -30,11 +33,19 @@ export function createThreadDraftStore() {
       const set = listeners.get(id) ?? new Set<() => void>(); set.add(listener); listeners.set(id, set);
       return () => { set.delete(listener); if (!set.size) listeners.delete(id); };
     },
-    text(id: string, text: string, question?: string) {
+    text(id: string, text: string, question?: string, route?: ThreadDraft['route']) {
       const current = get(id);
-      update(id, { text, edited: true, loop: text ? current.loop : undefined, replyKey: text ? (current.replyKey === undefined ? question ?? null : current.replyKey) : undefined });
+      update(id, { text, route: text.trim() ? current.route ?? route : undefined, alternate: undefined, edited: true, loop: text ? current.loop : undefined, replyKey: text ? (current.replyKey === undefined ? question ?? null : current.replyKey) : undefined });
     },
-    bindQuestion(id:string,question?:string | null) { update(id,{replyKey:question}); },
+    choose(id: string, option: string | undefined, question?: string, route?: ThreadDraft['route']) {
+      const current = get(id);
+      if (current.loop || (current.replyKey !== undefined && current.replyKey !== (question ?? null))) return;
+      const text = option ?? current.alternate ?? current.text;
+      update(id, { text, route: text.trim() ? current.route ?? route : undefined, edited: true, replyKey: text ? question ?? null : undefined,
+        alternate: option === undefined ? undefined : current.alternate ?? current.text });
+    },
+    bindRoute(id: string, route: ThreadDraft['route']) { update(id, { route }); },
+    bindQuestion(id:string,question?:string | null) { update(id,{replyKey:question, alternate:undefined}); },
     pick(id: string, model: string, effort: string) { update(id, { model, effort }); },
     fromLoop(id: string, text: string, guard: LoopDraftGuard) {
       if (get(id).text.trim()) return false;
@@ -51,7 +62,7 @@ export function createThreadDraftStore() {
     /** A late success cannot erase edits made after that request, even identical retyped text. */
     submitted(id: string, revision: number): boolean {
       if (get(id).revision !== revision) return false;
-      update(id, { text: '', edited: true, loop:undefined, replyKey:undefined }); return true;
+      update(id, { text: '', route: undefined, edited: true, loop:undefined, replyKey:undefined, alternate:undefined }); return true;
     },
   };
 }

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { BrandMark } from '../BrandMark';
 import { useEffect, useState } from 'react';
 import { api, type AgentDoor as Door } from '../api';
 import { ToolTag } from '../bits';
@@ -44,20 +45,20 @@ export function AgentDoorCard({ notify }: { notify: (m: string) => void }) {
     <code>{text}</code><button className="btn small" aria-label={'Copy ' + label + ' command'} onClick={() => copy(text)}>Copy command</button>
   </div>;
 
-  return <section className="section-surface tone-gold agent-access" aria-labelledby="agent-access-title">
+  return <section className="agent-access" aria-labelledby="agent-access-title">
     <div className="access-heading">
-      <span className="section-symbol"><Icon name="terminal" size={22}/></span>
+      <span className="agent-mark"><BrandMark name="mcp" size={21}/></span>
       <div><h2 id="agent-access-title">Let your agents use Nethos</h2>
         <p>Give Claude Code or Codex a view of its project’s branches, overlapping work and decisions.</p></div>
-      <button className="btn tonal surface-action" aria-expanded={setup} aria-controls="agent-access-setup" onClick={()=>setSetup(!setup)}>
+      <button className="btn small surface-action" aria-expanded={setup} aria-controls="agent-access-setup" onClick={()=>setSetup(!setup)}>
         {setup?'Hide setup':'Set up an agent'}<Icon name={setup?'chevronDown':'chevronRight'} size={14}/>
       </button>
     </div>
     {!door.exists && <p className="tag warn">The nethos command is missing at {door.bin}. Build or reinstall Nethos first.</p>}
     <div id="agent-access-setup" className="access-setup" hidden={!setup}>
       <div className="access-clients" role="group" aria-label="Agent setup command">
-        <button aria-pressed={client==='claude'} onClick={()=>setClient('claude')}>Claude Code</button>
-        <button aria-pressed={client==='codex'} onClick={()=>setClient('codex')}>Codex</button>
+        <button aria-pressed={client==='claude'} onClick={()=>setClient('claude')}><BrandMark name="claude"/>Claude Code</button>
+        <button aria-pressed={client==='codex'} onClick={()=>setClient('codex')}><BrandMark name="codex"/>Codex</button>
       </div>
       <p className="small">Run this command in your terminal. The connection reads project context and records claims, notes and reports in Nethos.</p>
       {command(door[client],client==='claude'?'Claude Code':'Codex')}

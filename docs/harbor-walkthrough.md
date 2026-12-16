@@ -1,47 +1,67 @@
 # Harbor walkthrough
 
-**Can we change sign-in without stranding older clients?** Two agents are working on different files. The API team says its tests pass. The client team says the same. One decision could change both answers.
-
-## Get help with one section
-
-Open **Guide → Tutorials → Plan**. Choose **Land the API before the mobile update**. In a project you can open the same lesson from **Plan → Merge order → Info**.
-
-1. Select **Play** or **Next**. Watch the highlight move from **Set up plan** to **Save and check**.
-2. At **Check now**, the base pipeline is still running. Wait for the result before treating the next branch as ready.
-3. **Replay** repeats the example. Choose **Reference** for the written steps or press **Escape** to return. The example leaves the real branches untouched.
-
-[See step two in Harbor](../ui/public/handbook/harbor-merge-help.png)
+**Can older clients still read errors after the API update?** Codex needs a decision about the response format. Claude is checking compatibility. Cursor has the migration guide ready. Follow the one question that matters to all three.
 
 ## Practice without connecting a tool
 
-Harbor is fictional. After installing dependencies, run `npm run demo`. Choose **Home → Explore sample workspace**. On a populated Home screen, choose **Customize** to reveal the sample. You can also use **Guide → Take a walkthrough → Try sample workspace** on the last chapter.
+Choose **Try sample workspace** in the walkthrough or from **Guide**. From Home, choose **Explore sample workspace**. If you have already set up Home, open **Customize** first. From source, `npm run demo` opens a separate, temporary profile after you install dependencies.
 
-| Step | Action | What you learn |
-| --- | --- | --- |
-| Home | Choose **Open waiting question**. | A compatibility decision is holding up the API change. |
-| Coordinate | Read the sample answer. Choose **Queue sample answer**, then **Simulate check-in**. | The receipt confirms pickup. The agent has yet to demonstrate the change. |
-| Workflow | Choose **See the workflow** and select a thread. | Its work connects to a release decision. |
-| Plan | Choose **Review release scope** and switch tracker views. | The same scope can appear in different trackers. Check the ticket count. |
-| Ask | Choose **Ask about the blocker → Ask the sample**. | A scripted answer links the question to the checkout. No model runs. |
+### Find the owner
 
-**Reset sample** starts over. **Exit sample** returns to your workspace. For a short explanation, use **Guide → Ask a question → Local handbook** and ask “Where do I start without connecting any accounts?”
+1. On **Home**, select **Open waiting question**. In **Threads**, check that the recipient is Codex on `feature/api-compat`, working on `HARBOR-8`.
+2. Read the draft. Existing clients should keep their current error format. New clients opt into API v2 with a header. Choose **Queue sample answer**, then **Simulate check-in**. The sample receipt shows a successful pickup. You still need evidence that the agent acted on it.
+3. Open **Workflow** and choose **Simulate Claude’s turn ending**. Claude’s contract tests pass. Claude’s branch still needs review. The sample keeps the three conversations separate so you can see which agent reported each result.
+
+![The three Harbor threads with the Codex recipient, branch and sample draft.](../ui/public/handbook/chats.jpg)
+
+### See which story can move
+
+1. In **Plan**, open the Jira sprint. Choose **To do** and expand `HARBOR-7`. The rollout is waiting on `HARBOR-8`.
+2. Follow `HARBOR-8` under **Blocked by**. Its **In progress** status explains why it was absent from the filtered list. Read the description and expand **Comments** when available.
+3. Choose **Back to HARBOR-7**. Your filter is intact. The sprint still has one of three issues complete and three of eight story points done.
+
+![Harbor’s Jira sprint showing the dependency between HARBOR-7 and HARBOR-8.](field-guide/images/jira-sprint.png)
+
+**Why does Ask show seven of twelve?** Open **Ask → Ask the sample**. Its scripted answer covers the whole release. If you simulated a check-in, the next step is to verify the change. If you skipped it, open the Codex question to see what needs a decision. The smaller sprint is one part of that release. Check the scope before quoting either number. In **Plan**, choose **See full release** to compare the totals. Switch to Linear or repository documents to see how each source represents the same work.
+
+![Ask shows where to verify the answer and how to check release progress.](../ui/public/handbook/ask.jpg)
+
+### Try a different project
+
+- **Spruce** has two branches touching `tests/retry.test.ts`. Choose **Simulate opening the review**. Shared paths tell you where to look. A Git check on the two commits determines whether they conflict.
+- **Northstar** has a passing Cursor patch. Choose **Open sample checkout**. In a real checkout, confirm the conversation by title before reviewing the patch.
+
+**Reset sample** restarts the practice. **Exit sample** returns to your workspace. The sample uses fictional records and scripted responses. No coding session receives your answer.
+
+## Get help with one section
+
+In a project, choose the **Info** button (the circled **i**) beside the tabs. It follows the section you have open. For example, in **Plan → Sprint**, use **Tutorial** to see how a story can wait on an issue hidden by a filter.
+
+1. Choose **Play** to follow the animated example, or **Next** to pause at each step.
+2. Choose **Reference** for **What to do** and **What to check**. Press **Escape** to return to your work.
+3. To rehearse a different task, open **Guide → Tutorials → Plan** and select **Land the API before the mobile update**. Follow the first branch through the running pipeline before deciding whether the next branch can land.
+
+![The tutorial opened from the circled i beside the project tabs.](field-guide/images/guide-info.png)
 
 ## Follow the same decision in a real project
 
-The steps below use normal project controls. They require a mapped checkout and relevant threads. The images were captured in an isolated profile and illustrate more features than the five-step sample. Keep model review off for a manual rehearsal.
+The sample ends here. The remaining examples use actual project controls. Review each destination before saving a change or sharing information.
 
-1. Confirm the project and base branch. Open **Coordinate → Shared context → Set goal** and record “Old clients must still sign in.”
-2. Beside a relevant answer in **Decisions**, choose **Share with project…**. Review its scope, then choose **Share decision**. For a connected thread, **Ask a thread** queues a question. This does not start a turn.
-3. Review the reply in **Requests**. Compare the result against the goal and the actual test. Only share the verified decision. [Follow the check-ins](shared-context.md).
-4. For help from another assistant, give it the [agent guide](../ui/public/Nethos-Agent-Guide.md) and ask “How can I tell if the two changes behave correctly together?” This shares only the product instructions.
+**Working alone?** Open your repository and check the target beside its name. In **Threads**, search for the branch and select the conversation. If the request came from a subthread, use **Parent thread** for context, then return to the original request. You can stop here.
+
+**Several agents on one release?** Open **Coordinate → Review queue**. Expand the question that affects the other branches. When the answer is settled, find it in **History → Replies to questions**. For replies sent through Nethos, **Share with project…** lets you review the wording before sharing. **Shared context → Set goal** records the constraint, for example “Old clients must still sign in.” Use **Ask a thread** only when you want to queue a request for a connected agent. [Follow the check-ins](shared-context.md).
+
+**Using Jira?** Choose **Connected tools → Show for** and pick the project. For sprint tracking, open **Plan → Trackers → Add source → Jira**. Choose **Find projects in Codex** or **Use Jira API**, then confirm the project and board. A saved active-sprint scope follows the next sprint on refresh. [Check the scope and filters](jira-epic-tracking.md).
+
+Choose the next step that fits the release.
 
 [Start a workflow](#1-start-with-one-promise) · [Choose a question](#2-review-the-right-question) · [Test a claim](#3-try-to-disprove-the-finding) · [Build a view](#4-make-a-view-you-can-reopen) · [Brief a team](#5-brief-a-team)
 
 ## 1. Start with one promise
 
-**New project.** Choose **+ New** under Projects and map the checkout. Check the base branch in the project header. Accept **Open guided setup** if offered or go to **Coordinate → Project loop → Set up with me**. You can skip setup and go straight to Chats.
+**New project.** Choose **+ New** under Projects and map the checkout. Check the base branch in the project header. Accept **Open guided setup** if offered or go to **Coordinate → Project loop → Set up with me**. You can skip setup and go straight to Threads.
 
-**Already coding.** Open the mapped project. Check each conversation in **Chats** against its tool and checkout. If a preview is running, pause it before guided setup. Returning to setup lets you edit an existing workflow. Review your selected threads and the proposed reviewer before saving.
+**Already coding.** Open the mapped project. Check each conversation in **Threads** against its tool and checkout. If a preview is running, pause it before guided setup. Returning to setup lets you edit an existing workflow. Review your selected threads and the proposed reviewer before saving.
 
 ![Guided setup for Harbor. Code with review is selected, the reviewer is You, and the old client is the acceptance example.](field-guide/images/harbor-setup.png)
 
@@ -67,19 +87,19 @@ flowchart LR
     D -->|uncertain| S[Stop and inspect]
 ```
 
-Go to **Coordinate → Threads**. Read the reason beside the question. A feature link suggests related work. If you know the client needs this specific decision, open **Confirm a dependency** and select its thread. Only matching unfinished feature relationships are offered. When the underlying evidence changes, check the link again. Without a link, use **Review next** to give a specific question priority. **Unpin** restores its normal rank.
+Go to **Coordinate → Review queue**. Read the reason beside the question. A feature link suggests related work. If you know the client needs this specific decision, open **Confirm a dependency** and select its thread. Only matching unfinished feature relationships are offered. When the underlying evidence changes, check the link again. Without a link, use **Review next** to give a specific question priority. **Unpin** restores its normal rank.
 
 ![A synthetic cache question pinned for review with a separate Reply button and Unpin action.](field-guide/images/harbor-pin.png)
 
-A pin changes review order. It leaves any current review running. Open **Reply** to inspect the original conversation and destination. Check for an accepted handoff and a later answer separately. A missing receipt is a reason to inspect the thread before retrying. A reply alone cannot demonstrate that the client works.
+A pin changes review order. It leaves any current review running. Choose **Open thread** to inspect the original conversation and destination. Check for an accepted handoff and a later answer separately. A missing receipt is a reason to inspect the thread before retrying. A reply alone cannot demonstrate that the client works.
 
-For a longer review, choose **Coordinate → Workstreams → Mark reviewed**. On return, inspect changed categories such as threads or branch checks. This is a local comparison of visible evidence. The record contains digests, so open the underlying items for exact differences.
+For a longer review, open a feature in **Coordinate → Workstreams** and choose **Mark reviewed**. On return, inspect changed categories such as threads or branch checks. This is a local comparison of visible evidence. The record contains digests, so open the underlying items for exact differences.
 
 ## 3. Try to disprove the finding
 
-A reviewer says the new API rejects legacy clients. In **Project loop → Decision reviews**, look for **Try to disprove this** when the reviewer supplied a testable example. Inspect the input, prediction and result that would refute it. These are proposals until someone checks them. Ask what example would show the reviewer is mistaken. Use one known legacy request, the same fixture and the same environment.
+Suppose a reviewer says the new API rejects legacy clients. In **Project loop → Decision reviews**, look for **Try to disprove this** when the reviewer supplied a testable example. Inspect the input, prediction and result that would refute it. These are proposals until someone checks them. Ask what example would show the reviewer is mistaken. Use one known legacy request, the same fixture and the same environment.
 
-1. Open **Plan → Merge order → Set up plan**. Choose the right base and put `api-headers` before `legacy-client`. Choose **Save and check**. If the Git rehearsal finds a conflict, inspect the files in Health first.
+1. Open **Plan → Merge order → Set up plan**. Choose the right base and put `api-headers` before `legacy-client`. Choose **Save and check**. If the Git rehearsal finds a conflict, inspect the two named revisions in **Health → Branch risks**. A conflict between two feature branches can involve different files from a conflict against the base.
 2. Open **Combined checks**. Choose the **Last included step** and expand **Verify checkout**. In a clean integration checkout compare `git rev-parse HEAD^{tree}` to the full tree ID. Check the base and branches too. A changed checkout, unrecorded local edits or an unavailable test leaves the finding unresolved.
 3. Run the check yourself and enter the check name, input, baseline, combined observation and outcome. Select **Record manual result**. Keep sensitive payloads out of the record.
 
@@ -128,7 +148,7 @@ To review work instead of counts, try **Thread activity cards** and inspect **Un
 
 ![Two waiting questions. One is checked for this view and both still offer Open thread.](field-guide/images/harbor-checklist.png)
 
-For a release check, use **Branch readiness** to see which local branches lack evidence. Inspect individual branches in Work. For planning, try **Open tickets by feature**. It counts remaining tickets in Plan, excluding done and dropped work. Check the scope and any truncation note before treating a displayed total as a project total. If the source is unavailable, review **Plan → Trackers**.
+For a release check, use **Branch readiness** to see which local branches lack evidence. Inspect individual branches in **Branches**. For planning, try **Open tickets by feature**. It counts remaining tickets in Plan, excluding done and dropped work. Check the scope and any truncation note before treating a displayed total as a project total. If the source is unavailable, review **Plan → Trackers**.
 
 ![A feature widget showing the two remaining Harbor sign-in tickets out of three synthetic ledger entries.](field-guide/images/harbor-epic.png)
 

@@ -1,10 +1,32 @@
 # Track a Jira epic from scope to delivery
 
-Use one Nethos project for the product or delivery area you review together. Its Plan can include several Jira project keys from one site. A useful first check is to pick an epic you know and see whether its stories, statuses and estimates match Jira before adding more work.
+Choose the Jira project once. Nethos asks Jira which sprints are active on each refresh, so you can keep the same setup when the next sprint starts.
 
 ## Set up the scope once
 
-1. Open the project in Nethos and choose **Plan → Trackers → Jira**. For Jira Cloud, enter the site, account email and API token in the connection form. Select the token type you created. The tracker reads Plan through Jira’s API. New setups default to **Track only**. Choose **Track and create tickets** to enable creation in the tracker and see optional **Vendor MCP access** for supported actions. An Atlassian connection in a separate chat has its own credentials. [Connection and ticket setup](../ui/public/Nethos-Manual.md#where-features-come-from) · [Atlassian API tokens](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/)
+1. Open **Plan → Trackers → Add source → Jira → Find projects in Codex**. This uses the signed-in Atlassian connector in Codex for read-only access to one Jira Cloud project.
+2. Check the site and project. Nethos can suggest the only visible project or an exact match. If several teams share the project, choose your board under **Follow active sprints from**.
+3. Check the sprint and issue counts in the preview, then choose **Follow active sprints**. Plan includes standalone bugs and tasks in the sprint. A backlog story stays out even if it shares an epic with a sprint issue.
+
+**What happens at rollover?** While the sprint view is visible, Nethos usually checks Jira every five to six minutes. Choose **Refresh** to check sooner. Between sprints the selection stays empty until Jira reports matching work. A failed read shows a warning and keeps the last complete results when available.
+
+**Which issues count?** With no board selected, Plan includes active sprints across the project. Choosing a board limits the project’s issues to that board’s active sprints. Custom board filters can make Jira’s visible list differ.
+
+**Already connected through Claude?** Claude can summarize Jira activity in Inbox. Plan needs Codex or the Jira API to verify sprint membership.
+
+## Review the work
+
+In **Plan → Sprint**, select a sprint if several are active. The progress line covers the selected sprint. **To do**, **In progress** and **Done** narrow the issue list. Open **Filters** to search by key or title and refine by type, assignee or workflow status when available. These filters leave your saved project and board choices intact.
+
+For example, a story in **To do** can depend on a bug in **In progress**. Open the story, select the bug under **Blocked by**, then use **Back** to return to the story. **Blocking others** finds work holding up another issue in this sprint. **Flagged in Jira** shows Jira’s own flags. A dependency outside the view has unknown status.
+
+Select a title in the sprint or epic to read the description and up to five recent comments. **Open in Jira** takes you to the full discussion. A missing field or an incomplete read can leave details unavailable.
+
+## Use the Jira API for advanced tracking
+
+Choose this route for multiple projects on one site, a pinned sprint, release filters or ticket creation. Existing connections keep their saved scope. Use **Edit scope** to change it.
+
+1. Under **Plan → Trackers → Add source → Jira**, choose **Use Jira API**. For Jira Cloud, enter the site, account email and API token. Select the token type you created. New setups start with **Track only** and **Follow active sprints on refresh**. Clear the sprint filter to review a whole epic or release across sprints. [Connection and ticket setup](../ui/public/Nethos-Manual.md#where-features-come-from) · [Atlassian API tokens](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/)
 2. Choose **Find Jira projects** and select the projects containing the epics and their tickets. Choose **Browse epics, sprints & issues** and pick the epics or higher-level work you want to follow. Keep **Feature work types** on automatic for an ordinary epic → story/task/bug hierarchy. Under **Work without a feature**, choose whether unparented tickets should appear under **Other work**. The default count uses stories, tasks and bugs. Choose **Lowest work items** only if your team tracks delivery at the subtask level.
 3. If you review by release, select the **fix versions** for each Jira project in scope. Set the fix version on each counted story, task or bug in Jira. A version on the epic alone does not include its stories. Once you select versions, a Jira project with no selected version contributes no tickets. In a team-managed Jira project, an administrator can enable **Releases** if the field is unavailable. [Atlassian’s release setup](https://support.atlassian.com/jira-software-cloud/docs/enable-releases-and-versions/)
 4. Select the estimate field your team actually fills in. Leave automatic discovery on when the choice is unambiguous. A blank estimate remains unknown. Teams using different fields can select one per Jira project. If teams deliver independently within a project, **Team capacity field ID** lets you use a single-valued team field for their separate delivery histories.
@@ -12,12 +34,22 @@ Use one Nethos project for the product or delivery area you review together. Its
 
 ### Follow a sprint or make a short list
 
-- Choose **Follow active sprints on refresh** for a rolling scope across all selected projects. It follows Jira’s active sprint membership, which can span several boards. Pick a named sprint to stay with that sprint across refreshes. The sprint must contain the counted ticket. An epic in a sprint does not put all its children in that sprint.
+- Keep **Follow active sprints on refresh** selected for a rolling scope. When tracking one project, you can narrow the selection to a team board. To pin a named sprint, clear the checkbox and choose a sprint. Each counted issue must belong to the sprint, even if its epic is already there.
 - Choose **Only these issues** or **All except these issues** for exceptions. Project, hierarchy, sprint, release and issue filters all apply. Picking specific roots excludes unparented work. Select a parent with its descendants when you need their full scope, then check the counting level to avoid treating both a parent and its children as delivered work.
 - The browser lists up to 300 feature candidates and 1,000 issues. Sprint discovery looks for active and future sprints across up to eight selected projects and twelve boards. Board access can differ from issue access. Check the warnings and use IDs in **Advanced mapping** for missing choices. The preview reads the configured scope separately.
 - To change the list, choose **Edit scope → Preview scope → Apply to project**. **Turn off** keeps the configuration. Removing a selection or turning off tracking leaves Jira unchanged.
 
-**If you already use Atlassian MCP in a coding tool**, its current server address is `https://mcp.atlassian.com/v2/mcp`. Supported clients can sign in through Atlassian’s OAuth flow. Nethos’s **Vendor MCP access** uses token authentication, subject to your organization’s MCP settings and the token’s scopes. Plan still needs its own Jira tracker connection. [Atlassian MCP setup](https://support.atlassian.com/atlassian-ai-gateway/docs/get-started-with-the-atlassian-remote-mcp-server/) · [MCP authentication options](https://support.atlassian.com/atlassian-ai-gateway/docs/authentication-and-authorization/)
+**Ticket creation** uses **Track and create tickets** or **Create and update tickets** on the API connection. The optional **Vendor MCP access** setting for ticket actions uses token authentication, subject to your organization’s MCP settings and the token’s scopes. Following active sprints through Codex requires no separate token in Nethos. [Atlassian MCP setup](https://support.atlassian.com/atlassian-ai-gateway/docs/get-started-with-the-atlassian-remote-mcp-server/) · [MCP authentication options](https://support.atlassian.com/atlassian-ai-gateway/docs/authentication-and-authorization/)
+
+**Progress from a branch** is opt-in. With **Create and update tickets**, open a feature thread and choose **… → Jira updates**. Check the issue, preview a comment and choose whether to share future milestones. Closing the window leaves Jira alone. **Stop tracking** offers a separate checkbox for an eligible completion transition. [Update Jira from a thread](../ui/public/Nethos-Manual.md#update-jira-from-a-thread)
+
+In the sample Payments project, branch `feature/PAY-42-retry` points to PAY-42. A passing pipeline supports a progress comment. Two commits are still outside the local target, so the engineer can leave Jira in progress until the work lands.
+
+| Check the comment | Confirm completion when ready |
+| --- | --- |
+| [![Verified GitLab progress on the sample PAY-42 issue](field-guide/images/jira-progress-preview.png)](field-guide/images/jira-progress-preview.png) | [![Optional Done transition selected with two commits still outside main](field-guide/images/jira-progress-finish.png)](field-guide/images/jira-progress-finish.png) |
+
+These two dialogs use simulated Jira records. **Move PAY-42 to Done** starts unchecked.
 
 ## Fit Jira’s hierarchy to your product
 

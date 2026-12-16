@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { previewTracker } from '../src/core/work/trackers';
 import { linearTracker } from '../src/core/work/trackers/linear';
 import { DEFAULT_SETTINGS } from '../src/core/settings';
 import type { Project } from '../src/core/types';
@@ -251,5 +252,72 @@ test('read-only Linear issue picker and saved cycles respect teams, projects and
     assert.deepEqual(excluded[0].tickets.map(i=>i.id), ['ENG-2']);
     assert.ok(requests.every(r => r.query.startsWith('query ')));
     assert.throws(() => context({ periods: '7' }), /specific/);
+  });
+});
+
+test('Linear: moving and reopening an issue keeps one current ticket and withholds the forecast', async () => {
+  const id = 'e726a840-9459-48a4-96a8-831ad12f59ae';
+  const earlier = issue('ENG-94', 'completed', 'Released', { id, estimate: 3, completedAt: '2026-09-30T12:00:00Z' });
+  const later = issue('OPS-11', 'started', 'Blocked', {
+    id, team: team('OPS'), estimate: 5, updatedAt: '2026-10-02T10:00:00Z', completedAt: null,
+    inverseRelations: page([{ id: 'self', type: 'blocks', issue: { id, identifier: 'ENG-94' } }]),
+  });
+  const projects = [project('first', 'Engineering'), project('second', 'Operations', { teams: page([team('OPS')]) })];
+  for (const order of [projects, [...projects].reverse()]) {
+    await fixture(graph(order, { first: [earlier], second: [later] }), async requests => {
+      const features = await linearTracker.collect(context());
+      assert.deepEqual(features.flatMap(f => f.tickets.map(t => [f.id, t.id, t.status, t.sp, t.doneAt, t.depends])), [
+        ['linear:second', 'OPS-11', 'blocked', 5, undefined, []],
+      ]);
+      assert.ok(features.every(f => !f.scopeComplete && !f.historyComplete));
+      assert.ok(features[0].warnings?.some(w => /multiple projects/.test(w)));
+      assert.ok(requests.every(request => request.query.startsWith('query ')));
+    });
+  }
+});
+
+test('Linear: overlapping pages do not duplicate reopened work or hide unknown states in preview', async () => {
+  await fixture(({query, variables}) => {
+    if (query.startsWith('query Projects')) return { projects: page([project('p')]) };
+    return { project: { issues: !variables.after
+      ? page([issue('ENG-1', 'completed', 'Released', { estimate: 8, completedAt: '2026-09-01T00:00:00Z' })], true, 'page-2')
+      : page([issue('ENG-1', 'started', 'Unblocked', { updatedAt: '2026-10-02T00:00:00Z', estimate: 5 }), issue('ENG-2', 'custom', 'Awaiting delivery')]) } };
+  }, async () => {
+    const ctx = context();
+    const [project] = await linearTracker.collect(ctx);
+    assert.equal(project.tickets[0].status, 'active');
+    assert.equal(project.tickets[0].doneAt, undefined);
+    assert.equal(project.hasStatus, false);
+    const preview = await previewTracker('linear', ctx, undefined, ctx.config, 'fixture-linear-key');
+    assert.equal(preview.tickets, 2);
+    assert.equal(preview.complete, false);
+    assert.equal(preview.checked?.done, undefined);
+    assert.equal(preview.checked?.remaining, undefined);
+    assert.deepEqual(preview.sample[0].examples.map(x => x.state), ['Unblocked', 'Awaiting delivery']);
+    assert.ok(preview.diagnostics.some(d => /workflow state/.test(d.message)));
+  });
+});
+
+test('Linear: leaf counts require evidence that a parent has no sub-issues', async () => {
+  await fixture(graph([project('p')], { p: [issue('ENG-1', 'started', 'In development', { children: null })] }), async () => {
+    await assert.rejects(linearTracker.collect(context({count: 'leaves'})), /ENG-1 has sub-issues/);
+    const [standard] = await linearTracker.collect(context());
+    assert.equal(standard.tickets[0].container, false);
+  });
+});
+
+test('Linear: selecting the same UUID in different cases fetches and counts a single project', async () => {
+  const id = 'e726a840-9459-48a4-96a8-831ad12f59ae';
+  await fixture(graph([project(id)], { [id]: [issue('ENG-1')] }), async requests => {
+    const [scope] = await linearTracker.collect(context({ projects: [id, id.toUpperCase()].join(', ') }));
+    assert.equal(scope.scopeComplete, true);
+    assert.equal(scope.tickets.length, 1);
+    assert.equal(requests.filter(r => r.query.startsWith('query ProjectById')).length, 1);
+  });
+});
+
+test('Linear: conflicting copies with identical timestamps never produce a completed count', async () => {
+  await fixture(graph([project('p')], { p: [issue('ENG-1', 'completed', 'Done'), issue('ENG-1', 'started', 'Reopened')] }), async () => {
+    await assert.rejects(linearTracker.collect(context()), /conflicting copies of ENG-1/);
   });
 });

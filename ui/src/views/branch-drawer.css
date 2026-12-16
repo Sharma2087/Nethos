@@ -15,6 +15,8 @@ dialog.drawer.branch-review {
   animation: br-enter 140ms ease-out;
 }
 dialog.branch-review:not([open]) { display: none; }
+dialog.branch-review[data-covered], dialog.branch-review[data-covered]::backdrop { visibility:hidden; }
+.br-heading .br-close { white-space:nowrap; }
 dialog.branch-review::backdrop { background: rgb(10 12 16 / .36); }
 .branch-review button, .branch-review summary { -webkit-app-region: no-drag; }
 .br-head { padding: 20px 22px 13px; }
@@ -27,7 +29,7 @@ dialog.branch-review::backdrop { background: rgb(10 12 16 / .36); }
 .br-where > span { opacity: .6; }
 .br-context { gap: 5px 12px; margin-top: 11px; overflow-wrap: anywhere; }
 .br-context .state { font-size: inherit; }
-.br-heading .br-close { font: 24px/1 Arial,sans-serif; min-width: 30px; min-height: 30px; padding: 0; }
+.br-heading .br-close { flex: none; }
 .br-tabs { display: flex; align-items: stretch; gap: 18px; padding: 0 22px; border-bottom: 1px solid var(--line); }
 .br-tabs > button { display: inline-flex; align-items: center; gap: 6px; appearance: none; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--ink-2); border-radius: 0; padding: 8px 2px; font: inherit; }
 .br-tabs > button[aria-selected=true] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 650; }

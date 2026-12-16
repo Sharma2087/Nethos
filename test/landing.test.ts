@@ -15,6 +15,7 @@ import { emptyPolicy, observeLanding, validatePolicy } from '../src/core/landing
 import { observeGitLab } from '../src/core/landing/gitlab';
 import { localHeads } from '../src/core/landing/git';
 import { landingBrief } from '../src/core/landing/memory';
+import { requestedOrder, suggestedSteps } from '../src/core/landing/progress';
 import { LandingPlans } from '../src/core/landing/store';
 import { judgeCommit } from '../src/core/health/branches';
 
@@ -200,7 +201,7 @@ test('build failure and unknown simulation results can be retried and identical 
   const {simulate}=await import('../src/core/work/integration');
   let fail=true;
   const sha='e'.repeat(40);
-  const sb={done:async()=>{},git:async(args:string[])=>args[0]==='commit-tree' && fail ? {code:1,stdout:'',stderr:'fixture'}:{code:0,stdout:sha,stderr:''}};
+  const sb={done:async()=>{},git:async(args:string[])=>args[0]==='commit-tree' && fail ? {code:1,stdout:'',stderr:'fixture'}:{code:0,stdout:args[0]==='merge-tree' ? sha+'\0' : sha,stderr:''}};
   const step={head:'f'.repeat(40),branch:'one'};
   assert.equal((await simulate(sb,sha,[step])).get('one'),undefined);
   fail=false;
@@ -262,11 +263,11 @@ test('Combined checks keep open findings visible and separate stale results from
   assert.ok(html.indexOf('Send v1 header') < html.indexOf('Other manual results'));
   assert.match(html, /<dd>200<\/dd>.*<dd>401<\/dd>/);
   const stale = render([other], false);
-  assert.match(stale, /Full order unverified/);
+  assert.match(stale, /Recheck branches/);
   assert.match(stale, /Earlier evidence/);
   assert.doesNotMatch(stale, /Matches observed inputs|Record rerun|data-result="passed"/);
   const partial = render([recordCheck(o, {...other, through:1}, 3)]);
-  assert.match(partial, /Full order unverified/);
+  assert.match(partial, /Record a test for all 2 steps/);
   assert.match(partial, /Matches observed inputs/);
   const cleared = render([{...other, example:finding.example}, finding]);
   assert.doesNotMatch(cleared, /Needs review|Record rerun/);
@@ -379,4 +380,66 @@ test('manual evidence supersedes a prior note, branch scope and thread expiry ap
   assert.doesNotMatch(scope(),/Proceed|401/);
   await act({action:'combined',revision:3,key,draft:{...draft,observed:'200',result:'passed'}});
   assert.doesNotMatch(scope(),/Proceed|rerun the disputed/);
+});
+
+test('merge order separates blocked rehearsals from direct conflicts and checks a stack without changing refs',async t=>{
+  const f=fixture(t);
+  f.git('switch','-qc','extension','schema');
+  f.file('readme.txt','additional work');
+  f.commit('extend schema');
+  f.git('switch','-q','main');
+  const before=f.git('show-ref');
+  const plan=await observeLanding(f.project,[],{...emptyPolicy,order:['extension','schema','consumer','metrics']});
+  assert.deepEqual(plan.ordering?.proposal?.order,['schema','extension','consumer','metrics']);
+  assert.equal(plan.ordering?.proposal?.clean,false);
+  assert.equal(plan.ordering?.unchecked,0);
+  assert.equal(plan.rows[2].rehearsal.conflictCount,1);
+  assert.deepEqual(plan.ordering?.conflicts,[
+    {first:'extension',second:'consumer',files:1},
+    {first:'schema',second:'consumer',files:1},
+  ]);
+  const clean=await observeLanding(f.project,[],{...emptyPolicy,order:['extension','schema']});
+  assert.equal(clean.ordering?.proposal?.clean,true);
+  assert.match(clean.next,/schema/);
+  const unavailable=await observeLanding(f.project,[],{...emptyPolicy,order:['missing','schema']});
+  assert.equal(unavailable.ordering?.unchecked,1);
+  assert.equal(unavailable.ordering?.proposal,undefined);
+  assert.equal(f.git('show-ref'),before);
+  assert.equal(f.git('status','--porcelain'),'');
+});
+
+test('a manual MR pipeline blocks progress and a train proposal is tied to the target and both revisions',async t=>{
+  const f=fixture(t);
+  f.project.remotes=[{name:'origin',url:'https://gitlab.com/test/service.git'}];
+  const base=f.git('rev-parse','main');
+  const gates=['schema','metrics'].map((branch,i)=>({request:40+i,branch,state:'opened' as const,
+    source:'manual',mergeStatus:'mergeable',head:f.git('rev-parse',branch)}));
+  const policy={...emptyPolicy,order:['schema','metrics'],forge:'https://gitlab.com/test/service'};
+  const inspect=(targetHead=base,queue=[41,40])=>observeLanding(f.project,[],policy,undefined,async()=>({projectId:1,targetHead,gates,queue}));
+  const plan=await inspect();
+  assert.deepEqual(plan.ordering?.proposal?.order,['metrics','schema']);
+  assert.equal((await inspect('d'.repeat(40))).ordering?.proposal,undefined);
+  assert.equal((await inspect(base,[39])).ordering?.proposal,undefined);
+  const one=await observeLanding(f.project,[],{...policy,order:['schema']},undefined,async()=>({projectId:1,targetHead:base,gates,queue:[]}));
+  assert.match(one.next,/manual pipeline step/);
+  gates[1].head='d'.repeat(40);
+  assert.equal((await inspect()).ordering?.proposal,undefined);
+});
+
+test('a message can preview only a permutation of the same fresh order and cannot move completed steps',async t=>{
+  const f=fixture(t);
+  const view={observed:await observeLanding(f.project,[],f.policy), policy:{...f.policy,base:'main'},revision:3};
+  f.project.branches=[...await localHeads(f.project)].map(([name,head])=>({name,head,exists:true})) as Project['branches'];
+  const ref={key:view.observed.key,revision:3,count:3};
+  const answer='Put metrics first.\nSuggested steps 3 → 1 → 2';
+  const preview=()=>requestedOrder(answer,ref,f.project,view,Date.now());
+  assert.deepEqual(preview(),['metrics','schema','consumer']);
+  assert.deepEqual(view.policy.order,['schema','consumer','metrics']);
+  for(const value of ['1 → 1 → 2','0 → 1 → 2','2 → 1','4 → 2 → 1','2 → 3 → 1 → 4','1 → 2 → 3','2 → 1 → 3 extra'])
+    assert.equal(suggestedSteps('Suggested steps '+value,3),undefined);
+  assert.equal(suggestedSteps(answer+'\nSuggested steps 2 → 1 → 3',3),undefined);
+  ref.revision++;assert.equal(preview(),undefined);ref.revision--;
+  f.project.baseBranch='production';assert.equal(preview(),undefined);f.project.baseBranch='main';
+  view.observed.rows[0].landed=true;assert.equal(preview(),undefined);
+  view.observed.rows[0].landed=false;view.observed.at-=610000;assert.equal(preview(),undefined);
 });

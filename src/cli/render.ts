@@ -110,7 +110,7 @@ export function renderContext(c: RecordContext): string {
     out.push(`Other open work changing the same files (${c.overlaps.length}):`);
     for (const o of c.overlaps) out.push(overlapLine(o, c.branch));
   } else out.push('No other open work changes the same files.');
-  if (c.landed.count) out.push(`Merged into ${c.base} since this branch left it: ${c.landed.count}. Newest: ${c.landed.newest.map((l) => `${l.branch} (${ago(l.at)})`).join(', ')}.`);
+  if (c.landed.count) out.push(`Local branch landings on ${c.base} since this branch left it: ${c.landed.count}. Newest: ${c.landed.newest.map((l) => `${l.branch} (${ago(l.at)})`).join(', ')}.`);
   if (c.landingBrief) out.push(c.landingBrief);
   if (c.reviewedEvidence?.length) out.push('Reviewed project evidence (as of the dates shown):', ...c.reviewedEvidence.map(f => `- ${f}`));
   if (c.decisions.length) {
@@ -123,7 +123,7 @@ export function renderContext(c: RecordContext): string {
   }
   // Keep the capped project brief and addressed question intact next to the mailbox.
   const question = c.shared?.question;
-  const messages = [...(c.messages ?? []).map(messageLabel), c.shared?.brief,
+  const messages = [c.mergeOrder, ...(c.messages ?? []).map(messageLabel), c.shared?.brief,
     question && 'Project owner asks for context only · '+JSON.stringify(question.text)+
       '\nReply with note(kind="handoff", requestId="'+question.id+'", text="…") in one line up to 240 characters. Mention dependencies, evidence and uncertainties. No action requested.'
   ].filter(Boolean).join('\n\n');
@@ -135,8 +135,8 @@ export function renderContext(c: RecordContext): string {
 }
 
 /** Messages are always delivered whole, including when their labels put them beyond TOOL_MAX. */
-export function renderInbox(r: { messages: RecordContext['messages'] }): string {
-  return r.messages.length ? r.messages.map(messageLabel).join('\n\n') : 'No message is waiting for this thread.';
+export function renderInbox(r: { messages: RecordContext['messages']; mergeOrder?: string }): string {
+  return [r.mergeOrder, ...r.messages.map(messageLabel)].filter(Boolean).join('\n\n') || 'No message is waiting for this thread.';
 }
 
 export function renderThreads(r: { project?: { name: string }; threads: RecordThread[] }, title?: string): string {
@@ -155,9 +155,9 @@ export function renderBranches(r: { project?: { name: string }; base: string; br
 }
 
 export function renderLanded(r: { base: string; landed: RecordLanding[] }, days: number): string {
-  if (!r.landed.length) return `Nothing merged into ${r.base} in the last ${n(days, 'day')}.`;
+  if (!r.landed.length) return `No local branch landings recorded on ${r.base} in the last ${n(days, 'day')}.`;
   const how = { merge: 'merged', direct: 'fast-forwarded', copy: 'rebased or cherry-picked' };
-  return [`Merged into ${r.base} in the last ${n(days, 'day')}: ${r.landed.length}.`, ...r.landed.slice(0, 40).map((l) => `- ${l.branch}: ${how[l.how]} ${ago(l.at)}${l.sha ? ` (${l.sha.slice(0, 9)})` : ''}${l.subject ? ` ${l.subject}` : ''}`)].join('\n');
+  return [`Local branch landings on ${r.base} in the last ${n(days, 'day')}: ${r.landed.length}.`, ...r.landed.slice(0, 40).map((l) => `- ${l.branch}: ${how[l.how]} ${ago(l.at)}${l.sha ? ` (${l.sha.slice(0, 9)})` : ''}${l.subject ? ` ${l.subject}` : ''}`)].join('\n');
 }
 
 export function renderOverlaps(r: { branch?: string; overlaps: RecordOverlap[]; pairsChecked: number }): string {

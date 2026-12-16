@@ -52,3 +52,17 @@ test('manual health refresh supersedes background reads and checkout changes inv
   const fresh = reads.beginHealth(changedCheckout, false)!;
   assert.equal(reads.acceptsHealth(changedCheckout, fresh, 'main'), true);
 });
+
+test('changing only the target upstream invalidates the previous history response', () => {
+  const reads = new ProjectReads();
+  const initial = scan('main', 1);
+  initial.project.branches[0].upstream = 'origin/main';
+  const scope = reads.accept(initial)!;
+  const request = reads.beginHealth(scope, false)!;
+  const next = scan('main', 2);
+  next.project.branches[0].upstream = 'gitlab/main';
+  assert.equal(reads.accept(next), scope);
+  assert.equal(reads.acceptsHealth(scope, request, 'main'), false);
+  assert.equal(reads.acceptsWork(scope, { branch: 'main', head: 'main' }), true);
+  assert.ok(reads.beginHealth(scope, false));
+});

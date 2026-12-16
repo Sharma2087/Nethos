@@ -25,6 +25,7 @@ export interface Landed {
   sha?: string;
   subject?: string;
   deleted?: boolean;
+  inclusion?: { merge: string; carrier?: string; via?: string };
 }
 
 export interface BranchHead {
@@ -38,7 +39,7 @@ export interface BranchHead {
 
 interface BaseLine {
   /** First-parent commits in the window, newest first; `from` is a merge's second parent. */
-  line: { sha: string; at: number; from?: string; subject: string }[];
+  line: { sha: string; at: number; from?: string; twoParents: boolean; subject: string }[];
   /** Commit → index in `line` of the base commit that took it in. */
   landing: Map<string, number>;
 }
@@ -50,7 +51,7 @@ async function baseLine(root: string, baseSha: string, since: number): Promise<B
   const hit = lineCache.get(key);
   if (hit) return hit;
   const empty: BaseLine = { line: [], landing: new Map() };
-  const log = await git(root, ['log', '--first-parent', `--since=${Math.floor(since / 1000)}`, '--format=%H%x1f%ct%x1f%P%x1f%s%x1e', baseSha], 30_000);
+  const log = await git(root, ['--no-replace-objects','log', '--first-parent', `--since=${Math.floor(since / 1000)}`, '--format=%H%x1f%ct%x1f%P%x1f%s%x1e', baseSha], 30_000);
   if (log.code !== 0) return empty;
   const rows = log.stdout
     .split('\x1e')
@@ -58,10 +59,11 @@ async function baseLine(root: string, baseSha: string, since: number): Promise<B
     .filter(Boolean)
     .map((r) => r.split('\x1f'));
   if (!rows.length) return empty;
-  const line = rows.map(([sha, ct, parents, subject]) => ({ sha, at: Number(ct) * 1000, from: (parents ?? '').trim().split(' ')[1], subject: subject ?? '' }));
+  const line = rows.map(([sha, ct, parents, subject]) => ({ sha, at: Number(ct) * 1000, from: (parents ?? '').trim().split(' ')[1], twoParents: parents?.trim().split(' ').length === 2, subject: subject ?? '' }));
   // Every commit base gained in the window, with its parents.
   const cut = (rows[rows.length - 1][2] ?? '').trim().split(' ')[0];
-  const list = await git(root, ['rev-list', '--parents', baseSha, ...(cut ? [`^${cut}`] : [])], 30_000);
+  const list = await git(root, ['--no-replace-objects','rev-list', '--parents', baseSha, ...(cut ? [`^${cut}`] : [])], 30_000);
+  if (list.code !== 0) return empty;
   const parents = new Map<string, string[]>();
   for (const l of list.stdout.split('\n')) {
     const [sha, ...ps] = l.trim().split(' ');
@@ -172,17 +174,22 @@ export async function landedOnBase(
       const rl = await reflogCache.get(key)!;
       // Head is a base commit: work of its own only if the branch made it (else it was cut from or synced to base).
       // Head elsewhere: nothing of its own if the branch was made after its head was committed.
-      const none = onLine(b.head) ? !rl?.madeHead : !!rl && (b.lastCommitAt ?? 0) < rl.createdAt;
+      const onBase = onLine(b.head);
+      if (onBase && !rl) return;
+      const none = !!rl && !rl.madeHead && (onBase || (b.lastCommitAt !== undefined && b.lastCommitAt < rl.createdAt));
       if (none) return void noCommits.add(b.name);
       // Only what local base has counts: that is what ahead/behind and merged measure against.
-      if (!local.landing.has(b.head)) {
-        // Not in base's history in the window, yet nothing base lacks: a rebased or cherry-picked copy.
-        if ((b.lastCommitAt ?? 0) >= since) landed.push({ branch: b.name, at: b.lastCommitAt!, how: 'copy' });
-        return;
-      }
+      // A missing row can also mean an old landing or an incomplete history read.
+      const entry = local.line[local.landing.get(b.head) ?? -1];
+      if (!entry) return;
+      const via = entry.twoParents && entry.from !== b.head ? entry.from : undefined;
+      const carriers = via ? branches.filter(x => x.exists && !x.isBase && x.head === via) : [];
+      const inclusion = entry.sha === b.head ? undefined : {
+        merge:entry.sha, via, carrier:carriers.length === 1 ? carriers[0].name : undefined,
+      };
       const f = firstLanding(b.head)!;
       used.add(f.c.sha);
-      landed.push({ branch: b.name, at: f.c.at, how: f.direct ? 'direct' : 'merge', ...(f.direct ? {} : { sha: f.c.sha, subject: f.c.subject }) });
+      landed.push({ branch: b.name, at: f.c.at, inclusion, how: f.direct ? 'direct' : 'merge', ...(f.direct ? {} : { sha: f.c.sha, subject: f.c.subject }) });
     }),
   );
 

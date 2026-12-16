@@ -12,6 +12,11 @@ import { changedCommitCache } from './commit-cache';
 export const comparisonBase = (project: Project): string =>
   JSON.stringify([project.baseBranch, project.branches.find((b) => b.isBase)?.head]);
 
+// A change to either feature tip invalidates pairwise conflicts and
+// readiness even while the base stays fixed.
+export const comparisonInputs = (project: Project): string =>
+  JSON.stringify([comparisonBase(project), project.branches.map(b => [b.name, b.head, b.dirty, b.state === 'closed'])]);
+
 /** Where a path sits in a git repository, found by walking up to the nearest `.git`. */
 export interface RepoLocation {
   /** Top of the working tree (main checkout or linked worktree). */
@@ -116,6 +121,7 @@ export async function listWorktrees(root: string): Promise<Worktree[]> {
 export interface BranchRef {
   name: string;
   head: string;
+  tree?: string;
   committedAt: number;
   upstream?: string;
   track?: string;
@@ -123,8 +129,8 @@ export interface BranchRef {
 
 export async function listBranches(root: string, requireRead = false): Promise<BranchRef[]> {
   const res = await git(root, [
-    'for-each-ref',
-    '--format=%(refname:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(upstream:short)%00%(upstream:track)',
+    '--no-replace-objects','for-each-ref',
+    '--format=%(refname:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(upstream:short)%00%(upstream:track)%00%(tree)',
     'refs/heads',
   ]);
   if (res.code !== 0) {
@@ -135,8 +141,8 @@ export async function listBranches(root: string, requireRead = false): Promise<B
     .split('\n')
     .filter(Boolean)
     .map((l) => {
-      const [name, head, ts, upstream, track] = l.split('\0');
-      return { name, head, committedAt: Number(ts) * 1000, upstream: upstream || undefined, track: track || undefined };
+      const [name, head, ts, upstream, track, tree] = l.split('\0');
+      return { name, head, tree, committedAt: Number(ts) * 1000, upstream: upstream || undefined, track: track || undefined };
     });
 }
 
@@ -151,8 +157,8 @@ export async function listRemotes(root: string): Promise<{ name: string; url: st
 }
 
 /**
- * Guess the integration branch: the remote default when available locally, then the main checkout,
- * else main/master. Projects can override this in settings.
+ * Guess the integration branch: the remote default when available locally, then a conventional
+ * integration branch, then the main checkout. Projects can override this in settings.
  */
 export async function detectBaseBranch(root: string, mainBranch: string | undefined, branches: BranchRef[]): Promise<string> {
   const names = new Set(branches.map((b) => b.name));
@@ -160,51 +166,37 @@ export async function detectBaseBranch(root: string, mainBranch: string | undefi
   const res = await git(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']);
   const remoteHead = res.stdout.trim().replace(/^refs\/remotes\/origin\//, '');
   if (remoteHead && names.has(remoteHead)) return remoteHead;
-  if (mainBranch && names.has(mainBranch)) return mainBranch;
   for (const n of ['main', 'master', 'develop', 'trunk']) if (names.has(n)) return n;
+  if (mainBranch && names.has(mainBranch)) return mainBranch;
   return branches[0].name;
 }
 
-const abCache = new Map<string, { ahead: number; behind: number }>();
+interface CommitCounts { ahead: number; behind: number; matchingPatches?: number }
+const abCache = new Map<string, CommitCounts>();
 
-/**
- * How many of `head`'s own commits `base` has no copy of. Work often lands as a copy, rebased or
- * cherry-picked, which leaves the branch "ahead" in git's eyes though its changes are all in base.
- * A copy matches by patch, or, when a rebase reworked the patch, by author, author time and subject,
- * which rebase and cherry-pick both keep. Merge commits are skipped, except on a branch that is
- * nothing but merges: its conflict resolution is all it adds, and that has no copy to match.
- */
-async function uncopied(root: string, baseSha: string, headSha: string): Promise<number | undefined> {
-  const res = await git(root, ['log', '--no-merges', '--cherry-mark', '--left-right', '--format=%m%x1f%ae%x1f%at%x1f%s', `${baseSha}...${headSha}`]);
-  if (res.code !== 0) return;
-  const onBase = new Set<string>();
-  const own: string[] = [];
-  let samePatch = false;
-  for (const line of res.stdout.split('\n')) {
-    const i = line.indexOf('\x1f');
-    if (line[0] === '>') own.push(line.slice(i + 1));
-    else if (line[0] === '<') onBase.add(line.slice(i + 1));
-    // A commit whose patch the other side has; base only gets these when the branch has one too.
-    else if (line[0] === '=') samePatch = true;
-  }
-  if (!own.length && !samePatch) return;
-  return own.filter((k) => !onBase.has(k)).length;
-}
-
-/** Commits of `head` that `base` has no copy of (ahead), and commits only on `base` (behind). Cached by commit pair. */
-export async function aheadBehind(root: string, baseSha: string, headSha: string): Promise<{ ahead: number; behind: number } | undefined> {
+/** Reachability includes every parent of an integration merge. Patch matches are advisory only.
+ * Two different patches can share an author, timestamp and subject. None of those proves inclusion. */
+export async function aheadBehind(root: string, baseSha: string, headSha: string): Promise<CommitCounts | undefined> {
   if (!baseSha || !headSha) return;
   if (baseSha === headSha) return { ahead: 0, behind: 0 };
-  const key = `${baseSha}:${headSha}`;
+  const key = JSON.stringify([root,baseSha,headSha]);
   const hit = abCache.get(key);
   if (hit) return hit;
-  const res = await git(root, ['rev-list', '--left-right', '--count', `${baseSha}...${headSha}`]);
-  const m = res.stdout.trim().match(/^(\d+)\s+(\d+)$/);
-  if (!m) return;
-  const unique = Number(m[2]);
-  const v = { ahead: unique ? ((await uncopied(root, baseSha, headSha)) ?? unique) : 0, behind: Number(m[1]) };
-  abCache.set(key, v);
-  return v;
+  const range = baseSha + '...' + headSha;
+  const counts = async (...options: string[]) => {
+    const result = await git(root, ['--no-replace-objects','rev-list','--count',...options,range]);
+    return result.code === 0 ? result.stdout.trim().match(/^(\d+)\s+(\d+)$/) : undefined;
+  };
+  const raw = await counts('--left-right');
+  if (!raw) return;
+  const value: CommitCounts = { ahead:Number(raw[2]), behind:Number(raw[1]) };
+  if (value.ahead && value.behind) {
+    const patches = await counts('--right-only','--no-merges','--cherry-mark');
+    if (patches && Number(patches[2]) > 0) value.matchingPatches = Number(patches[2]);
+  }
+  if (abCache.size >= 8000) abCache.clear();
+  abCache.set(key, value);
+  return value;
 }
 
 const statusCache = new Map<string, WorktreeStatus>();
@@ -213,7 +205,7 @@ export async function worktreeStatus(p: string, maxAgeMs = 0): Promise<WorktreeS
   const hit = statusCache.get(p);
   if (hit && Date.now() - hit.checkedAt < maxAgeMs) return hit;
   const res = await git(p, ['status', '--porcelain=v2', '--branch'], 15_000);
-  if (res.code !== 0) return hit;
+  if (res.code !== 0) return maxAgeMs > 0 ? hit : undefined;
   const s: WorktreeStatus = { staged: 0, unstaged: 0, untracked: 0, conflicted: 0, checkedAt: Date.now() };
   for (const line of res.stdout.split('\n')) {
     if (line.startsWith('# branch.upstream ')) s.upstream = line.slice(18);

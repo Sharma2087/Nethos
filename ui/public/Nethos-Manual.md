@@ -1,29 +1,28 @@
 # Nethos desktop manual
 
-One Mac app that shows what Claude Code, Codex, and Cursor are doing across your git
-branches and worktrees, plans the work at the feature level, forecasts it from the agents' real
-pace, watches the base branch's health, flags drift, and answers questions about it.
+Nethos brings Claude Code, Codex and Cursor sessions together by project on your Mac. Start with the conversation that needs your attention. Follow its branch or ticket when you need evidence before deciding.
 
-Nethos scans each tool's **local** session store, maps every session to
-the git checkout it ran in, and folds all worktrees of a repository into one project. So
-`~/.claude/worktrees/x`, `~/.codex/worktrees/90a1/acme`, `~/.cursor/worktrees/acme/lf8e`
-and the main checkout all show up under **acme**. When you ask a model a question or connect
-a tracker, the selected provider receives the context or requests needed for that feature.
+## Start with one task
 
-**Phone monitoring is optional.** The standard desktop install works without a phone or VPN. See [Away access](../../docs/away-access.md) for the separate experimental companion.
+- **Resume a session.** Open your repository in the sidebar. In **Overview**, select a recent session. Check the thread title, tool and branch. Use **Threads** to search for older work.
+- **Find a decision across projects.** In **Home → Waiting on you**, open a request. If several agents need the answer, use the project’s **Coordinate → Review queue** to see which work depends on it.
+- **Try it first.** Choose **Try sample workspace** during the walkthrough or from **Guide**. You can also choose **Home → Explore sample workspace**. Look under **Customize** if it is hidden. [Practice with Harbor](../../docs/harbor-walkthrough.md) to follow one blocker through a conversation, three agents and a sprint.
 
-Threads, branches, checkouts, base health and cleanup need nothing but git and the tools
-themselves. Planning (features, tickets, forecasts) reads whatever you already track work in:
-checklists in a PLAN.md, GitHub Issues, Linear, Jira, or ticket ledgers in the repo. See
-[Where features come from](#where-features-come-from).
+Nethos reads local session records and groups related Git checkouts. A repository’s worktrees can appear under a single project. Use **Projects → + New** to group folders yourself. Check the selected base branch beside the project name before interpreting Git results.
 
-[Try the Harbor walkthrough](../../docs/harbor-walkthrough.md) to set up an optional review, rank waiting questions, challenge a finding on two branches and save an interactive view. It uses fictional data and works with model review off.
+You can follow local threads and branches without a tracker. [Plan](#where-features-come-from) also supports Jira, Linear, GitHub Issues and committed task lists. Asking a model or connecting a source can send context or requests to the selected provider.
 
-The [illustrated field guide](Nethos-Field-Guide.pdf) walks through a fictional release, from mapping a checkout to replying to a thread and explaining a forecast. The desktop app includes the same guide under **Help → Nethos Field Guide**.
+[Welcome and desktop guide](#welcome-and-desktop-guide) · [Illustrated field guide](Nethos-Field-Guide.pdf) · [Optional phone monitoring](../../docs/away-access.md)
 
 ### Start with a connection you already have
 
-In **Connected tools**, use **Show for** to choose a project. **Check again** refreshes the list after a sign-in. Select **Set up for Home**, check **Read through**, then choose **Preview read → Save source**. An available tool can still lack permission for one channel or mailbox. A saved view keeps matching summaries on this Mac. Reusing a saved view on Home does not run the read again.
+At startup, Nethos checks the available Claude and Codex tool catalogs for Jira, Linear, Outlook, Gmail and Slack. This check reads connection information only. A detected tool may still need permission for a particular project or mailbox.
+
+1. In **Connected tools → Show for**, choose the project. Check which account and provider you intend to use. After signing in elsewhere, choose **Check again**.
+2. For a [Jira sprint](#follow-your-jira-sprint) or a [Linear cycle](#advanced-filters-and-other-sources), choose **Sprint tracking** or **Cycle tracking**. If already configured, choose **Manage in Plan**.
+3. For a compatible Slack or email connection, choose **Set up for Home**. Check **Read through**, select a channel or mail rule and choose **Preview read**. Check the matches before **Save source**. Saved summaries stay on this Mac.
+
+If you see **Set up read**, use the Tools hub to review the account and access. A saved source carries over when you reopen Nethos. Use **Open in Inbox**, **Add to Home** or **Show on Home** to reuse it. Choose **New view** only when the channel or filter needs to differ.
 
 [Follow a Slack channel, filter a mailbox or check a failed read](../../docs/inbox-and-home.md#the-inbox).
 
@@ -65,39 +64,42 @@ npm test           # fixture and integration tests
 
 ## Welcome and desktop guide
 
-**What is Nethos?** Formerly CrossOver, it groups coding conversations by project and connects them with Git, decisions and checks. Start with a question that affects another person or thread. Check the evidence before sending a reply or acting on a recommendation.
+The walkthrough opens with Harbor’s three sessions. Choose **See the decision** to find out why Codex is waiting, then **Find help**. Try the circled **i** on the sample project before selecting **Open workspace**. At any point, choose **Try sample workspace** to practice or **Skip tour** to go straight to your work. Replay it with **Guide → Take a walkthrough**. [See the opening screen](../../docs/field-guide/images/first-look.png).
 
-**Which help should I use?** For directions, use **Guide → Ask a question → Local handbook**. For a live question such as “Which branch is blocking our rollout?”, check the project and use **Ask**. To collect an owner’s explanation, choose **Coordinate → Shared context → Ask a thread**. Only the last path queues a question for the original thread.
+### Use the info button
 
-On first launch, the colored threads form the guide while Nethos reads local sessions. On return, the robot works at its laptop until the workspace is ready. **Skip intro** or **Escape** skips the animation. Reduce Motion shows a still guide.
+The circled **i** explains the current section. Look beside the project tabs, or in the header on Home and Connected tools. For example, open **Plan → Sprint** and select **Info**. The tutorial shows how to find a blocker even when the issue list only shows stories in **To do**.
 
-New Home layouts put **Needs you** and **Projects** first. **Customize** reveals layout controls and the sample workspace. In a project, the **info** button at the right of the tabs explains the selected view. Choose **Guide → Browse the handbook** for examples with expandable screenshots. [See navigation](handbook/harbor-navigation.png) · [See contextual help](handbook/harbor-merge-help.png) · [See the handbook](../../docs/harbor-handbook.png)
+- **Tutorial** shows an example. **Play** moves the highlight automatically. Use **Back** and **Next** at your own pace. Selecting a step pauses playback. With a step focused, use the left and right arrow keys.
+- **Reference** separates **What to do** from **What to check**. **Escape** returns to your project. The sample controls leave your accounts, threads and branches alone.
+- **Guide → Tutorials** lets you choose another page. Under **Plan**, try **Find the blocker behind a sprint story**. For real setup, see [Follow your Jira sprint](#follow-your-jira-sprint).
 
-**To practice the current task**, open **Info → Tutorial** beside the project tabs. From anywhere in the main workspace, choose **Guide → Tutorials**. Pick a page and, if a menu appears, a task. For instance, **Plan → Track a Jira epic in active sprints** shows how the filters combine. The Linear and Markdown examples use their own controls.
+### Choose the right kind of help
 
-- Choose **Play** to follow the highlights automatically or **Next** and **Back** to step through them. Selecting a sample row pauses playback. With a row focused, use the left and right arrow keys.
-- **Replay** starts the example again. **Reference** shows written instructions. In the handbook you can enlarge the example screenshots. **Escape** closes the tutorial.
-- The controls inside the fictional Harbor example only change the lesson. They never send messages, change tracker settings or run a merge. To use the real controls, return to the workspace.
+| You need | Where to go | What happens |
+|---|---|---|
+| Instructions for a task | **Guide → Ask a question → Local handbook** | Nethos searches the guide on this Mac. Use the suggested shortcut to highlight a starting control. |
+| More examples | **Guide → Browse the handbook** | Select a task and enlarge its sample screenshot. **Help → Nethos Field Guide** opens the offline PDF. |
+| An answer about live work | **Project → Ask** | Review the provider and scope before asking about a branch or issue. |
+| An explanation from a particular agent | **Coordinate → Shared context → Ask a thread** | You can queue a question for that thread’s next check-in. |
 
-On first use, the walkthrough shows a fictional project. Jump between chapters or follow them in order through project setup, chats, shared context, a project loop, branch review, merge order, widgets, optional tools and usage. The **Read the … guide** link opens the illustrated page for that chapter. Close the handbook to return to the same step. On the final screen choose **Open workspace** or **Try sample workspace**.
+For a model-assisted guide answer, choose **GPT · Codex** or **Claude · API key**. That provider receives your question, relevant guide text and screenshot captions, the view and the current project name. You can opt in to include a selected chat’s title and reply excerpt. **Claude Code · copy brief** prepares a handoff for you to review.
 
-- **For directions**, choose **Sidebar → Guide → Ask a question**. Local handbook answers run on your Mac. A how-to gives you a starting path and numbered steps. **Show** highlights the starting control. Under **Handbook references**, select a page for instructions and an expandable sample screenshot. Home and project Ask also offer a handbook reference for recognized Nethos how-to questions.
-- **For a model answer**, choose **GPT · Codex** or **Claude · API key**. The provider receives your question, relevant guide text and screenshot captions, the view and the current project name. Including a selected chat’s title and reply excerpt is optional. **Claude Code · copy brief** prepares a handoff for you to review.
-- **To browse or replay**, choose **Guide → Browse the handbook** or **Take a walkthrough**. The Mac **Help** menu also opens the handbook and the offline field guide. If you hide the launcher, restore it under **Settings → Show guide**.
+Restore a hidden launcher under **Settings → Show guide**.
 
 | Try asking the guide | Where the answer takes you |
 |---|---|
-| Where do I start without connecting any accounts? | **Home → Explore sample workspace**. Choose **Customize** first if hidden. |
+| Where do I start without connecting any accounts? | **Guide → Try sample workspace**. |
 | How do I give this guide to an agent? | **Guide → Agent guide → Copy agent guide**. Review the text before pasting it into a chat. |
 | How do I connect Claude Code to Nethos? | **Connected tools → Advanced connections and agent permissions → Set up an agent** shows the local setup command. |
-| What should I check first today? | **Home → Needs you** leads to the waiting question. |
-| How do I share a decision? | **Coordinate → Shared context**. Review an answer in **Decisions** before sharing. |
+| What should I check first today? | **Home → Waiting on you** leads to the waiting question. |
+| How do I share a decision? | **Coordinate → History → Replies to questions**. Expand an answer and choose **Share with project…**. |
 | Why is my request still queued? | **Shared context → Requests** distinguishes a pending check-in from a missing reply. |
-| How do I copy decisions to AGENTS.md? | **Coordinate → Decisions**. Check the selection count, including items hidden by filters. |
+| How do I copy decisions to AGENTS.md? | **Coordinate → History → Replies to questions**. Review the answer before editing your repository instructions. |
 | Does a clean Git merge mean I can ship? | **Health → Branch risks → Branch overlap**. Confirm both behaviors and combined CI. |
 | What do I do after GitLab merges the first MR? | **Plan → Merge order**. Update your base, choose **Check now** and inspect the pipeline. |
 | How much Claude or Codex usage is left? | **Sidebar → Sources → provider balance** for the account’s observation and reset times. |
-| Can I watch for conflicts while I work? | **Settings → Background checks**. Choose a project and two branches, then **Check readiness → Follow new commits → Watch for 1 hour**. [See all three permissions](../../docs/intelligent-integration.md#background-checks). |
+| Can I watch for conflicts while I work? | **Settings → Background checks**. Choose a project and two branches, then **Check readiness → Follow new commits → Start watching**. [See all three permissions](../../docs/intelligent-integration.md#background-checks). |
 | Can I combine two finished features without interrupting their owners? | **Coordinate → Project loop → Intelligent integration**. Check the commits, confirm both goals and choose tests. [Try the walkthrough](../../docs/intelligent-integration.md#walkthrough). |
 | How do I compare two conflicting branches? | **Project → Health → Branch risks → Branch overlap** for the file tree, patches and thread evidence. |
 | How do I chart monthly commits on my base branch? | **Home or project Overview → Ask for a widget → Create preview** to verify branch and date scope. |
@@ -109,7 +111,7 @@ On first use, the walkthrough shows a fictional project. Jump between chapters o
 
 Choose **Guide → Agent guide** to preview the [standalone product reference](Nethos-Agent-Guide.md). **Copy agent guide** copies only public instructions to the clipboard. Paste it into the assistant you choose. It needs no project connection to explain Nethos. For example, ask “Where can I check whether both older and newer clients still work, and what result would be sufficient?”
 
-The reference describes the product. **Connected tools → Advanced connections and agent permissions → Set up an agent → Tell your agents to check in** is a different block for a connected coding agent. In **Coordinate → Decisions**, the **Copy … for AGENTS.md** button can include real project decisions. Search preserves a selection in this view. Check the count before copying. If a selected item changes, choose again. With nothing checked, up to 25 matching answers are included. Agent notes require explicit selection.
+For optional check-in instructions, open **Connected tools → Advanced connections and agent permissions → Set up an agent → Tell your agents to check in**. Review the block before copying it. Project decisions are separate. Use **Coordinate → History → Replies to questions** to check answers sent through Nethos before editing `AGENTS.md` yourself.
 
 ## The record, the command and the tool server
 
@@ -141,7 +143,7 @@ Nethos keeps a **record** of agent work across Claude Code, Codex and Cursor: wh
 
 **Tell agents when to check in.** Expand **Set up an agent → Tell your agents to check in** to preview optional instructions for `AGENTS.md` or `CLAUDE.md`. The command `nethos connect --instructions` prints only that block. It asks agents to call `my_context` at each task and after a pause, claim files before editing, and report their checks when finished. These actions can add records to Nethos. Review the block before copying it into a project. Nethos never writes the repository's instructions.
 
-**Leave a message for a thread.** Use **Start next turn** for an eligible idle conversation when sending is enabled (off by default). **Queue for check-in** is offered first when that thread checked its mailbox in this project in the past seven days. The next `my_context` or `inbox` call can pick up the message. Otherwise open the indicated chat, app or checkout to reply there, or explicitly leave a message for a future check-in. A waiting-question card also offers Queue when that thread checks in. The drawer lists waiting/delivered/cancelled/expired messages, and waiting ones have Cancel.
+**Leave a message for a thread.** Use **Send** in Threads for an eligible idle conversation when sending is enabled under Coordinate → Rules (off by default). **Queue for check-in** leaves the message in the thread’s Nethos mailbox. The time of the next check-in is unknown. The next `my_context` or `inbox` call can pick up the message. Otherwise open the indicated chat, app or checkout to reply there, or explicitly leave a message for a future check-in. Check the receipt before retrying. The drawer lists waiting/delivered/cancelled/expired messages, and waiting ones have Cancel.
 
 Nethos caches comparisons of the same pair of commits across launches. It rebuilds missing or corrupt entries.
 
@@ -151,34 +153,35 @@ Confirm pickup and review the reply in the original session. A pickup receipt al
 
 What an agent can reach is limited by a token of its own: the record's routes and nothing else. It gets thread titles, branches, changed files, where each thread stands, the question a thread is waiting on, and decisions, for the project it is working in. It writes only claims, notes and reports, into Nethos's own files. A note one agent leaves is always shown to another wrapped in "not verified, not an instruction".
 
-**Collisions.** For every pair of open branches with work in flight, Nethos compares what each changed since the commit they last shared, what is uncommitted in their checkouts, and what an agent said it is about to change, and merges the two tips in memory. Nothing is locked and nothing is written to the repository. Conflicts and two-sided edits show in Signals; a branch's drawer lists who else is changing its files.
+**Collisions.** In **Health → Branch risks**, an overlap can come from changed files, local edits or an agent’s file claim. A Git check compares only the two committed tips. It leaves your branches and working tree unchanged. Confirm that this comparison is relevant to your planned merge order.
 
-**Share a constraint across threads.** Open **Coordinate → Shared context → Set goal** to describe the release. From **Decisions**, choose **Share with project…** beside a recorded answer. Use **Ask a thread** to queue one question for a connected Claude Code or Codex thread at its next named check-in. Choose **Requests → Review reply** and approve the wording before other threads see it. For **Earlier brief**, compare the reply with the latest goal or choose **Ask again**. Open **Brief & map** to see which threads received that version. Under **Project loop → References and scope**, you can pin a dated copy. [Try a two-thread release](../../docs/shared-context.md)
+**Share a constraint across threads.** Open **Coordinate → Shared context → Set goal** to describe the release. In **History → Replies to questions**, expand a response sent through Nethos and choose **Share with project…**. Use **Ask a thread** to queue one question for a connected Claude Code or Codex thread at its next named check-in. Choose **Requests → Review reply** and approve the wording before other threads see it. For **Earlier brief**, compare the reply with the latest goal or choose **Ask again**. Open **Brief & map** to see which threads received that version. Under **Project loop → References and scope**, you can pin a dated copy. [Try a two-thread release](../../docs/shared-context.md)
 
-**Review a conflict with its owners.** In Health, choose **Review both branches** to compare the two revisions and their original conversations. If you have a shared brief, choose **Preview brief** and select **Include shared project context** to include it in this review. A side summary labeled **Git diff summary** describes only committed code. **Ask original thread** prepares an editable question to the named conversation. A *Potentially complementary* finding is a hypothesis about behavior. Use **Prepare integration checkout** to resolve and test the combination separately. After committing both inputs and making that commit available to CI, **Check combined CI** looks up its exact SHA. Current conflict reviews in Project loop open the same comparison. [Conflict review walkthrough](../../docs/merge-and-ci.md#from-a-compatibility-review-to-tested-code)
+**Review a conflict with its owners.** In **Health → Branch risks**, choose **Review** beside a pair, or expand the file list and select a path. The arrows move one file at a time. Open **Preview review inputs** to check both commits and linked conversations, then choose a reviewer and the displayed file range. You can keep browsing while it runs. If you have a shared brief, choose **Preview brief** and select **Include shared project context** to include it in this review. A side summary labeled **Git diff summary** describes only committed code. **Ask original thread** prepares an editable question to the named conversation. Read the recommendation above each file. **Evidence** shows its sources and **Suggested checks** lists tests you can run. If offered, **Set up integration test…** opens a separate step to review the proposed checkout and tests. After committing both inputs and making that commit available to CI, **Check combined CI** looks up its exact SHA. Current conflict reviews in Project loop open the same comparison. [Conflict review walkthrough](../../docs/merge-and-ci.md#from-a-compatibility-review-to-tested-code)
 
-**Test a combination without editing either branch.** Open **Intelligent integration** from **Coordinate → Project loop** or **Health → Review both branches**. It starts off. **Watch** follows the two commits on local scans for an hour. **Recommend** asks Claude Code or Codex to compare the goals and the linked evidence. **Auto-integrate** can prepare a separate local branch, combine compatible source insertions, run your selected Node and Python regression files and ask a fresh reviewer to look for a counterexample. It stops for unresolved decisions and never pushes, lands or contacts a source conversation. [See what each mode reads, runs and saves](../../docs/intelligent-integration.md).
+**Test a combination without editing either branch.** Open **Intelligent integration** from **Coordinate → Project loop** or **Health → Branch risks → Review**. It starts off. **Start watching** checks the two local branches about every three minutes while Nethos runs. It alerts you in the app when conflicts or readiness change. A read-only watch resumes on restart until stopped or the target changes. **Recommend** asks Claude Code or Codex to compare the goals and the linked evidence. **Build and test locally** can prepare a separate local branch, combine compatible source insertions, run your selected Node and Python regression files and ask a fresh reviewer to look for a counterexample. A failed or unverified attempt stays local. To publish a tested branch, choose **Preview draft request**. Confirm the remote, branch and target before publishing to GitLab or GitHub. This can start CI. Open **Plan → Merge order** to check CI or close a draft. Merging stays on the host. [See what each mode reads, runs and saves](../../docs/intelligent-integration.md).
 
 **Ready, on evidence.** A branch reads *Ready to merge* only when five checks pass: its thread finished, nothing is uncommitted, CI passes (or fails only where base does), it merges into base cleanly, and nothing in progress collides with it. Idle and clean but unproven reads *Idle, not verified* or *Idle, not ready*, with the reason. CI is only asked where you connected it. The branch drawer's **Review packet** puts what the agent says beside what is true and lists where they disagree; **Copy** gives it as Markdown.
 
 ## What you get
 
-Use the **ⓘ** at the right of a project's tabs for a short guide to the view you are in. It follows the selected section in Coordinate, Plan and Work. In Project loop, the header names the project and shows whether a preview is running. Expand the selected thread count to see the saved conversations and branches.
+Use the **ⓘ** at the right of a project's tabs for a short guide to the view you are in. It follows the selected section in Coordinate, Plan and Branches. In Project loop, the header names the project and shows whether a preview is running. Expand the selected thread count to see the saved conversations and branches.
 
-In **Project loop → Set up workflow**, choose **Decision reviewer** to let Claude Code or Codex review a waiting question or conflicting branches against your goal. The review card names the branch revisions, quotes its evidence and gives you the answer, question or check to consider next. **Pin your answer** carries your decision into the next review. [Decision review walkthrough and design](../../docs/workflow-decision-review.md)
+In **Project loop → Set up workflow manually**, choose **Decision reviewer** to let Claude Code or Codex review a waiting question or conflicting branches against your goal. The review card names the branch revisions, quotes its evidence and gives you the answer, question or check to consider next. **Pin your answer** carries your decision into the next review. [Decision review walkthrough and design](../../docs/workflow-decision-review.md)
 
-In **Health → Branch risks → Branch overlap**, each comparison names both branches. Open either one for its review or expand the file count for the paths behind the finding. A Git merge check examines the committed tips. Shared paths can also come from local edits or an agent's stated intent.
+In **Health → Branch risks → Branch overlap**, each comparison names both branches. Select a branch name to open its details. Choose the chevron or file count to expand the paths. Expanding another row closes the first. Choose **Review** to compare the commits, then **Back** to return to the list. A Git merge check examines the committed tips. Shared paths can also come from local edits or an agent's stated intent.
 
 | Tab | Shows |
 |---|---|
-| **Home** | Every project at once, and where Nethos opens. Sections you pick, move and resize (*Customize*): the numbers, what needs you, project cards, code branches across projects, a timeline of the last week, and sections fed by one source (Slack threads that mention you, Jira, Google Drive, Gmail). The sidebar folds to a rail (`⌘\`). See [docs/inbox-and-home.md](../../docs/inbox-and-home.md). |
+| **Home** | Every project at once, and where Nethos opens. Sections you pick, move and resize (*Customize*): activity, open requests, projects, code branches across projects, a timeline of the last week, and sections fed by one source (Slack threads that mention you, Jira, Google Drive, Gmail). The sidebar folds to a rail (`⌘\`). See [docs/inbox-and-home.md](../../docs/inbox-and-home.md). |
 | **Tools hub** | Select a project and review which account can read on demand, supply widgets or refresh in the background. [Setup and examples](../../docs/tools-hub.md) |
 | **Connected tools** | Find available services by project. Check which provider supplies a read. Advanced connections and agent permissions includes Tools hub and coding agent setup. |
 | **Appearance** | Choose Light, Dark or Match the system from the sidebar or Settings. Light uses a warm paper surface and terracotta actions. Dark uses charcoal panels and indigo actions. Turn on *Glass* in either theme for translucent panels over a soft colour backdrop. In Settings → Appearance, choose a sky backdrop for the sidebar and header. Sunrise, Daylight, Blue hour and Aurora work with any display mode. Follow local time changes the sky at 5 am, 9 am, 5 pm and 9 pm. Off is the default. The sidebar is docked on the left and folds to a rail of icons (`⌘\`); `⌘K` searches projects. Kept in `data/appearance.json`. |
-| **Overview** | What changed since you last looked, base-branch health, open threads and branches, what is ready to merge, tickets done this week, the Now+Next forecast, features in flight with their target health, and one lane per tool. Ask for a project-only widget under the numbers, or pin a question from Ask to Overview. |
-| **Coordinate** | Threads waiting on you, with drafted replies; what each thread is doing; which feature waits on which; a timeline of what changed; and the decision log. See [Coordinate](#coordinate). |
-| **Plan** | Velocity, a burn-up of progress over time, features by lane or by area with target health, the dependency graph, the merge order, a what-if forecaster, and the trackers features come from. See [Planning](#planning). |
-| **Work** | Open branches or open threads, with state, tools, ahead/behind and uncommitted files. Close what you no longer want tracked. **Clean up** lists checkouts that can go and uncommitted work nobody is on; see [Clean up](#clean-up). |
+| **Overview** | Review a question or resume recent work. Expand **Project details** for health, open branches, merge order and forecasts. Expand **Merge conflicts** above Project details for pairs that Git found in conflict. Thread filters leave this list intact. Choose **Ask for a widget** to save a view. |
+| **Threads** | Find one conversation, read its latest exchange and reply. Use **More actions** to hide a thread from tracking. |
+| **Coordinate** | Prioritize decisions in **Review queue**. Follow related work in **Workstreams**. Use **Project loop** to watch a group against a goal. See [Coordinate](#coordinate). |
+| **Plan** | Follow the current sprint, investigate a blocker or group tickets by feature. Estimate delivery in Forecast or rehearse a merge order. See [Planning](#planning). |
+| **Branches** | Compare changes with the target and open a branch to inspect its tests and linked threads. **Hide** stops tracking until new activity. **Hidden or unavailable** lets you restore it. See [Clean up](#clean-up) for checkouts. |
 | **Health** | Is the base branch healthy: CI pipelines, local sync, recent landings and reverts, and branch risks (drift). See [Base health](#base-health). |
 | **Inbox** | Filter saved Slack, email or issue activity by source and time. Select a source to see its freshness, edit or pin it. |
 | **Ask** | Chat with an agent about the project or one branch. *Edit notes* opens the project's memory note. |
@@ -189,74 +192,77 @@ most-changed files, and an **Ask about this branch** button. Click any feature f
 progress, what's left (tickets, expected dates and their basis, trend, open follow-ups), the
 ledger's resume pointer, dependencies, branches, ticket order and tickets.
 
-**Since you last looked.** Coming back to a project after half an hour or more, Overview opens
-with a strip of what changed while you were away: tickets done (and on which features), features
-finished, branches landed on base, threads that handed back, and threads that asked you something
-(and how many still wait). Each part opens the tab with the detail. It counts threads, not events,
-and reaches back a week at most.
+**Read recent work.** On **Overview**, select a session to open it in Threads. Use the chevron beside the title to inspect details and **Subthreads** in place. Press **Escape** to collapse them. The local preview can quote the latest agent reply, a note, the task or your own request. **You asked** marks your words.
+
+**Narrow the list.** The activity menu offers **Waiting for you**, **Running**, **Finished turns**, **Possible questions** and **All activity**. A possible question is an inference from wording. Verify it in the conversation. A finished turn tells you the agent handed back control. Check Git and tests separately.
+
+**Filters** beside the project tabs narrows sessions by tool, branch state, text or subagent. Target history and the project’s Git conflict list keep their own scope. If you see **No matching threads**, check the activity menu and **Reset filters** before concluding the project is quiet.
+
+**Quick summaries** is optional for each project. Enabling it sends short request and reply excerpts for visible threads to your configured quick model. Generated lines can be wrong. Read the original before acting. The local cache keeps a generated line and a fingerprint per thread. Only changed content or model settings require new generation. Turn summaries off to return to local previews.
+
+**Check for conflicts.** Expand **Merge conflicts** for pairs that failed a Git merge check. **All branch risks** opens Health. A conflict between two features can involve different files from a conflict between either feature and the target. Read the two branch names and commit IDs before planning a fix.
+
+**Since you last looked.** On return, Overview can show recent completions, landings and threads asking for input. Select a count to inspect the underlying work.
 
 **A thread's branches, grouped.** A Claude thread starts on its own `claude/…` branch and often
 cuts more as it goes: `feature/…`, `fix/…`, an `integrate/…-into-base` branch to land it, and its
-subagents' `worktree-agent-…` branches. In Overview's Claude lane those show as one card under the
-thread, with a count of what is not merged and what is merged into the base branch, the open
+subagents' `worktree-agent-…` branches. In Overview, expand the thread to see a count of what is not merged and what is merged into the base branch, the open
 branches as a tree (each under the branch it was cut from), and the finished ones folded away
 (*merged*, *no commits* for a branch the thread never committed to, *closed*, or *no longer in this
 repo*). The family comes from the thread's own transcript: every record names the branch it was
 written on, and git's output names each branch made (`Switched to a new branch`, `Preparing
 worktree (new branch …)`). Transcripts are read once and then only what was added, kept in
-`data/cache/claude-trails.json`; the first read of a large one happens in the background. The
-lanes hold only work still going: a card shows while one of its branches is not merged, and a
-thread whose branches have all landed moves to the recap.
+`data/cache/claude-trails.json`; the first read of a large one happens in the background. A thread stays visible while one of its branches has open work. The recap shows landed branches.
 
-**Merged this week.** Under the lanes, a table of what landed on the base branch in the last 7
-days, by the thread it came from: each branch, how it landed (*merge commit*, *fast-forward*, or
-*rebased copy* when its commits reached base as cherry-picked or rebased copies) and when. With
-**Done** picked, the same table replaces the lanes and covers the whole window, closed branches
-included. Landing times come from base's own history: each commit on its first-parent line, and
-what each merge brought in, so a branch is dated by the base commit that took it in. The remote's
-copy of base (`gitlab/main_stable`, `origin/main`) counts too, so a branch merged by a merge request
-there and then synced is dated by the merge request; syncs between the two are not landings.
-Merges of branches deleted since are listed by their merge commit's subject (`Merge branch 'x'`,
-`land feature/x`, `… (claude/x) into base`). A branch with nothing of its own (made from base and
-never committed to, or only fast-forwarded to base) is *no commits*, not merged: git's reflog says
-so when it has one, and a branch whose head is a base commit it didn't make counts as one.
+### What reached the target?
 
-**Side chats.** A Claude desktop side chat ("Side chat", "btw: …") is its own transcript that
-starts with a copy of its parent's; it is filed under its parent and hidden with the subagents,
-so it doesn't stand in for the thread or claim its branches.
+Open **View history** on Overview or Health. Check the ref, revision, observation window and any gap between local and saved remote history.
 
-**Choose a base branch** in the project header or in **Settings → This project → Base branch**.
-Select any existing local branch, such as `team/integration`, to measure ahead/behind counts,
-merged work and drift against it. Linked worktrees share the choice. In a project that covers
-several repositories, the menu applies to the primary repository shown in the header.
-**Automatic** follows the main checkout's branch when available, then tries the remote default
-and common local branch names. If a saved branch disappears, the menu shows the fallback and
-remembers the choice in case the branch returns. Changing this preference leaves Git's checkout
-and remote default in place.
+- **Saved GitLab history** counts records in Git that identify a merge request for this project and target in the past ten days. A squash or custom message can omit that evidence. Use the host for current approvals, open requests and the latest remote state.
+- A **merge commit** count uses first-parent history. It can include branch synchronizations and miss fast-forwards and squashes.
+- **Branch activity by thread** covers seven days and follows the visible tool and text filters. For example, a Codex-only view can show zero matching branch records while project history shows several merge requests. **Overview → Filters → Done** opens the longer branch history. **Reset to recent sessions** returns to the default list.
 
-**A thread, anywhere.** Click a thread's title wherever it shows (Overview's lanes and family
-cards, *Merged this week*, Work → Threads, Coordinate, a branch's drawer) for its drawer: the phase
-(working, asked you, finished, stopped), tool, the model and effort it is set to, turns, branch and
-folder, its last message in full with its option buttons, your last message, the recent exchange
-and any side chats. *Open this chat* requests a conversation by its recorded native ID. Some clients can open only an
-app or checkout. The button names that destination so you know when to select the chat yourself.
-In a reply box, ⌘↵ runs the primary delivery action. Work → Threads lists every thread with where it
-stands and what it last said.
+### Choose a comparison branch
 
-Filters on Overview and Work: tool chips (⌥-click to isolate one), **Open / Working / To merge /
-Stalled / Done**, text search, and a toggle for subagents, reviewers, side chats and scripted runs (hidden
-by default so 1,700 Codex subagent threads don't drown out the 20 conversations you started).
+Click the branch beside the project name. Search local branches or pick one from the list. **This project** saves your choice across restarts and linked worktrees. **This session** changes the comparison in all Nethos windows until you quit. Choose **Use project setting** to end it sooner. You can also change the saved branch in **Settings → This project → Base branch**.
 
-**Ask across projects, and widgets you ask for.** Home has a box that answers one question across
-every project in a few seconds, from a digest of all of them, and *Pin to Home* keeps an answer as
+Nethos uses the selected branch for ahead and behind counts, merged work, drift and Health. In a project with multiple repositories the choice applies to the primary repository. Your Git checkout and remote default stay unchanged.
+
+**Automatic** tries the default branch recorded for `origin` if it exists locally, then `main`, `master`, `develop`, `trunk`, the main checkout and finally another local branch. If there is no local `main`, Nethos introduces the choice once. Dismiss the suggestion if you only need chats. The branch menu stays available. If a chosen branch disappears, the header shows the effective fallback. The picker explains the missing branch.
+
+**Find a lane.** Expand the arrow beside a thread to see the conversations it started and their branches. Search for a branch to reveal its parent. Claude lanes have separate drafts. Earlier transcripts stay under their current conversation when Claude records a link. A read-only subagent log has no reply box.
+
+### Answer a question
+
+If a composer is available, selecting a suggested answer fills the draft. Use **Something else** for your own answer. Check the recipient and primary action before pressing ⌘↵.
+
+| Action | What to expect |
+|---|---|
+| **Send** | Requests the next turn in an eligible conversation. Look for the reply in the transcript. |
+| **Queue in Codex** | Submits a follow-up to the Codex queue when available. |
+| **Queue for check-in** | Stores a message in Nethos for the named thread. Delivery depends on a future check-in. |
+| Open the original tool | Handle an approval or an active prompt there. When only the app or checkout opens, confirm the thread by title. |
+
+A queued message leaves an existing provider prompt open. A pickup receipt confirms the handoff. Verify the agent’s answer separately before retrying.
+
+**Open a thread.** Use **Open thread** on Overview or Coordinate, or choose a conversation in Threads. For a long request with one clear question, the reader brings that sentence forward. Expand **Full context** before deciding. This local preview uses the agent’s own words. No model call is required. Recent messages appear in order. Choose the earlier messages link for more history. Open **Context** to inspect related threads, the branch, folder, model and reported usage. Hide the thread list for a wider conversation. Open **More actions** to ask about the thread or get a second opinion.
+
+### Decide what merges first
+
+In a thread with a verified branch, expand the conflict count to compare its committed tip with unmerged local branches active in the last 48 hours. An incomplete check leaves some comparisons open. For a broader review, open **Health → Branch risks**.
+
+When available, **Merge first… → Mark first** gives the selected branch priority for the named target. Nethos holds the other branches’ merge readiness and informs connected agents when they check in. They can continue working. The setting cannot lock Git or stop an external merge. Use **Clear priority** if the order changes.
+
+### Ask across projects and make widgets
+
+Select **Ask across projects** in the Home toolbar to ask a question about your projects. *Pin to Home* keeps an answer as
 a brief that rewrites itself.
 
-**Design a widget.** Open **Ask for a widget** on Home or a project’s Overview. Type your own request
-or select an example to edit, then choose **Create preview**. For example, ask “Show remaining estimated points by epic
-for open tickets.” Open **Designer** to choose a Claude Code or Codex model for this widget. The initial selection comes from Settings.
-Nethos validates the requested fields, filters and chart type, then calculates the preview from
-the selected projects. The preview explains the calculation and flags missing evidence or
-incompatible estimate scales.
+**Try a dashboard.** Open **Ask for a widget** on Home or a project’s Overview. In **Release blockers**, select **Blocked** to see owners. In **Agent workload**, choose **Waiting** to find branches with open questions. Both start with sample data. Choose **Preview with my data** or **Preview with project data**, check **Source data**, then save. Use **Chart & HTML** to change the grouping or add an expandable breakdown.
+
+**Design your own.** Ask “Show remaining estimated points by epic for open tickets.” Check the model under **Designer**. For visual guidance, open **Design references** and add up to three screenshots or a short style guide. **Create preview** sends those references to the chosen designer. Crop private details first. Nethos checks the requested fields, filters and estimates against the selected sources.
+
+**Work offline.** Choose **Open CSV or JSON** to preview a local snapshot. Save it in your profile and use **Edit → Import new data** to update it. Snapshots stay out of model chat and shared templates.
 
 - Try **“A pie chart of blocked versus running agents.”** Waiting means a main thread needs your input. The percentages use just waiting and running threads. The caption gives the number outside that comparison. **Data table** shows the counts. You can also find this pie in **Browse templates**.
 - Ask for a donut, a scatterplot, a heatmap, a treemap of tickets by project and feature, panels by team or a trend with a target. For example, “Make it a donut, color waiting violet and use 75% opacity.” Review the proposed grouping and details before saving. Landings have dated events. Status comparisons use the current observation.
@@ -283,7 +289,7 @@ To build a graph with its own interface, try **Ask for a widget → Browse templ
 
 ### Chat with an expanded widget
 
-On **Home** or a project’s **Overview**, open a saved card with **Expand widget → Chat**. You can close the panel to give the view more room. Opening the panel makes no model request.
+On **Home** or a project’s **Overview**, open a saved card with **Expand widget → Chat**. You can close the panel to give the view more room. Opening the panel makes no model request. For an interactive canvas, **Audit this chart** drafts a first question about totals and missing coverage. Check the outgoing rows before sending. Selecting a bar on the chart does not restrict the rows included in chat.
 
 ![Harbor branch chart alongside an answer citing mobile and api](handbook/harbor-widget-chat.png)
 
@@ -316,7 +322,7 @@ is one, with its worktrees and clones. **+ New** names a project of your own and
 it: every Claude, Codex and Cursor thread whose folder is inside one belongs to it, whatever each
 tool calls its project. The picker lists the folders the tools work in, busiest first, with each
 tool's thread count and the name Codex gives the folder; *Add another folder* takes any path.
-**Map folders** on a repository makes it a project of yours, prefilled; **Edit project** renames,
+Under **Project actions** (…), **Map folders** creates a project from a repository. **Edit project** renames,
 remaps or removes one. *N threads in no project · Map them* opens the same picker.
 
 - A folder is in one project only; picking it in another moves it.
@@ -328,31 +334,22 @@ remaps or removes one. *N threads in no project · Map them* opens the same pick
 
 ## Open work only
 
-Every branch gets one state. Only open states show by default; **Done** is one click away.
+Open **Branches** to compare local work with the selected target. The default list focuses on active work. Choose **In** followed by the target name for branches whose committed tips are already in that target. **Hidden or unavailable** lists branches hidden here and local branches the scan could not find.
 
-| State | Means |
+| Evidence | How to read it |
 |---|---|
-| Working | A session is open on it now. |
-| In progress | Unmerged commits or uncommitted files, and activity in the last few days. |
-| Ready to merge | Has commits, clean, idle 2h+ (`work.readyIdleHours`). |
-| Stalled | Unmerged and idle 5+ days (`work.stalledDays`). |
-| Merged *(hidden)* | Nothing left to merge into the base branch, or the branch is gone. |
-| Closed *(hidden)* | You closed it in Nethos. |
+| **All commits in** or **Merged into** | Git can reach the branch tip through the local target’s history. This includes commits brought in through another integration branch. Check for later reverts, local edits and ongoing work. |
+| **Files match** or **patches match** | The content matches despite different commit IDs. This can follow a squash, rebase or cherry-pick. Compare the changes before merging again. |
+| **No separate commits** | The tip is already on the target line. The branch may never have had work of its own. |
+| **Comparison unavailable** | Check the local branch and target. Choose **Rescan** before drawing a conclusion. |
 
-"Unmerged" means commits the base branch has no copy of. Work often lands rebased or cherry-picked, which
-leaves the original branch ahead in git's eyes; a commit counts as landed when base has the same patch,
-or a commit with the same author, author time and subject (rebase and cherry-pick keep all three).
-Merge commits don't count, except on a branch that is nothing but a merge: its conflict resolution
-may be the one thing base lacks. The `+N` beside a branch counts the same way.
+**Idle candidates** still need evidence. Open the branch to check its working tree, tests and conflicts. The default thresholds are two idle hours for candidates and five inactive days for stalled branches.
 
-**Closing** a thread or branch (row action, branch drawer, or *Close all stalled*) only stops
-Nethos tracking it. Nothing changes in Claude Code, Codex, Cursor or git. New activity
-brings it back on its own: a newer message in the thread, or a new commit on the branch.
-Reopen from **Done**.
+**Hide** on a branch pauses tracking until new activity. Use **Hidden or unavailable → Restore** to bring it back sooner. Stopping a thread has its own [tracking controls](#project-threads). Both choices leave the checkout intact.
 
 ## Clean up
 
-Agents leave checkouts behind: a busy repository collects hundreds. **Work → Clean up** checks every
+Agents leave checkouts behind: a busy repository collects hundreds. **Branches → Clean up** checks every
 checkout of the project (not only the ones on screen) and sorts out three kinds. Nethos never
 removes anything; each row has the command to copy and run yourself.
 
@@ -368,11 +365,17 @@ scratch checkout. A checkout made today from an old commit therefore counts as n
 git in every checkout, so the first look takes a few seconds per hundred; it is reused for two
 minutes, and *Recheck* runs it again.
 
-## Project chats
+<a id="project-chats"></a>
 
-Open a project and choose **Chats** to read or reply to its Claude Code, Codex and Cursor sessions. Chats awaiting a question or approval appear first. Search by title, branch, feature, tool or recorded client (for example, `codex terminal`). Search also includes related chats and automated runs. The selected conversation and its draft stay attached to that thread as you move between Chats and Coordinate in the same window.
+## Project threads
 
-Chats can display the same charts, cards, diagrams and tables described under [Asking](#asking) when the recorded reply includes their source.
+Open **Threads** to see work grouped by conversation. Start under **Needs you**. Expand a parent to inspect its children. From a child, **Parent thread** returns to the broader discussion. A recorded link identifies the parent. Claude side chats appear beneath their parent when that link is available. Similar titles alone cannot establish the relationship.
+
+**Find a quiet thread.** Search by title, tool, branch or recorded client. Search covers the current scan and kept threads. In a main thread, choose **More actions → Keep in** followed by the project name. Use **Use automatic tracking** to let it age out again.
+
+**Set work aside.** Choose **More actions → Stop tracking**. The thread stays in its original tool and queued messages may still arrive. Choose **Undo** or open **Stopped tracking → Restore** to bring it back. You can also [review older threads](#coordinate) in Coordinate.
+
+Threads can display the same charts, cards, diagrams and tables described under [Asking](#asking) when the recorded reply includes their source.
 
 Choose **View image** to preview a linked PNG, JPEG, GIF or WebP inside the project (up to 6 MB). Web images open on request. A diagram’s source stays available, including when a diagram uses unsupported syntax or a transcript is incomplete. Use **Open in Claude** or **Open in Codex** for provider-specific interactive output and native approvals.
 
@@ -392,62 +395,45 @@ reads where it stands from the end of its transcript and what the tool reports:
 | Stopped | A turn was interrupted part way. |
 | Quiet | Nothing in the lookback window (3 days by default). Not listed. |
 
-**Waiting on you** lists each asked or approval thread as a card: the question, its options as
-buttons, and an answer box. *Draft a reply* has the configured agent write the answer from your
+**Review queue** lists questions and approvals. Expand a row for dependencies, priority and available actions. **Open thread** shows the conversation and its reply controls. *Draft a reply* has the configured agent write the answer from your
 rules, the feature's design docs (read from base), earlier decisions and what the other threads
 are doing. The draft comes back with a confidence, its sources, and **Your call** when those
 don't settle it (scope calls, anything destructive, conflicting decisions). Open the thread to see its available reply actions. Approvals are
 answered in the tool itself.
 
-**Decisions.** When a thread's next message shows you answered, the question and answer are
-logged with the thread, branch, commit and feature, and whether the answer was typed in the
-tool, drafted here, or sent from here. Answers you gave in the tools in the last few days are
-picked up on first look. The log feeds the drafter and the Ask tab's digest, so "why did we
-decide X" is answered from it.
+**History** shows recorded activity. Select **Replies to questions** to review answers sent through Nethos. Open the source conversation before choosing **Share with project…**. Check the proposed wording and audience in Shared context.
 
-**Project loop** is optional. Open Chats for a single conversation or Coordinate → Threads for the project queue. When several sessions share a deliverable, choose **Coordinate → Project loop → Set up workflow**. Enter a goal and a review check. Under **Show threads**, choose a feature from Plan or a branch and checkout, inspect the matches and select them together or individually. **Save without starting** keeps a draft workflow on this Mac. **Start preview** observes your selected sessions for the time you choose.
+**Project loop** is optional. Open Threads for a single conversation or Coordinate → Review queue for the project queue. When several sessions share a deliverable, choose **Coordinate → Project loop → Set up workflow manually**. Enter a goal and a review check. Under **Show threads**, choose a feature from Plan or a branch and checkout, inspect the matches and select them together or individually. **Save without starting** keeps a draft workflow on this Mac. **Start preview** observes your selected sessions for the time you choose.
 
 For an overnight workflow, open **Coordinate → Project loop → Start preview** in the Mac app. Choose an end time and select **Keep this Mac awake during preview**. The header shows **Keeping Mac awake** once the desktop holds the system's idle-sleep assertion. The display can sleep. Keep Nethos running and the laptop lid raised. Each project can opt in separately. Pausing or reaching the last participating preview’s deadline releases the assertion. Quitting also releases it. Reopening restores eligible previews and waking the Mac refreshes project observations. Claude Code, Codex and Cursor still run their own sessions and handle their own approvals.
 
 During a preview, **Map** shows the goal, references and participants. **List** shows every enrolled session with current questions and approvals first. Both views open the same thread and review evidence. If a thread moves, choose **Review scope change**, compare the saved and observed locations, then **Use observed scope** and save. Review any affected scope-specific goals and answer rules. Approvals stay with the native coding tool.
 
 **Who waits on whom** is the dependency graph cut down to features with threads and what they
-depend on. The **timeline** records queued and picked-up messages, questions, answers, threads finishing or stopping, a
+depend on. **Decisions → Timeline** records queued and picked-up messages, questions, answers, threads finishing or stopping, a
 feature's last blocker finishing ("Checkout API is done, so PAY can go ahead"),
 features completing and branches merging.
 
-**Rules** holds your guidance for the drafter (*Always / Never / Defaults*), and switches for
-drafting automatically when a thread asks (capped per hour) and for sending.
+**Rules** guides reply drafts for this project. Enter a condition under **When** and a response under **Then**. Choose **Add to draft**, review all the guidance and choose **Save rules**. The switches below apply across projects. Saving a rule alone never enables sending.
 
-**Sending** is off by default. With it on, a reply to a Claude or Codex thread that no app has
-open runs the thread's next turn in the background (`claude -p --resume`, `codex exec resume`):
-the reply lands in the same thread and the thread carries on unattended. Codex runs with your
-Codex sandbox and approval settings; Claude refuses any tool its settings don't already allow,
-since no one is there to approve it. An open thread is never sent to, since the open window
-would not see the reply; nor is Cursor, which takes no messages from outside.
+**Sending** is off by default. Enabling it applies across projects and can allow background turns with the tool’s permissions. Review the [delivery action](#answer-a-question) in each thread. An approval in the original tool still needs your decision there.
 
-The thread drawer shows the exact recipient, the last recorded reply and the message history.
-Use *Start next turn* for eligible idle sessions, *Queue for check-in* to leave a message for
-the thread's next check-in, or open the named destination and write directly in its conversation. A check-in receipt
-means Nethos handed back the message. The next reply appears as the transcript is observed.
-*Review old threads* in Coordinate lets you choose an age within the scanned period and see
+**Coordinate → Review old threads** lets you choose an age within the scanned period and see
 which old threads have landed, which still have work, and which need a decision. Hiding an
 eligible thread from tracking is reversible in the app and keeps the original session and branch.
 
-In **Inbox**, choose **Choose channels**, **Gmail or Outlook** or **Jira or Linear**. For another view, open **Manage sources → Add source**. Check **Read through**. For Slack through Codex, use **Find channels** with or without `#` or paste a channel ID. For Gmail through Codex, try a subject, recipient alias or body phrase. **Preview read** shows coverage and examples. **Save source** keeps the view.
+In an empty **Inbox**, select **Choose channels**, **Gmail or Outlook** or **Jira or Linear**. If a project already has a source, open **Manage sources** first. Choose **Add source** for another project view. **Back to Inbox** returns to your conversation. A shared inbox can be connected and have zero matches. Check **Project matching rules** for names, ticket keys and keywords. Check **Read through**. For Slack through Codex, use **Find channels** with or without `#` or paste a channel ID. For Gmail through Codex, try a subject, recipient alias or body phrase. **Preview read** shows coverage and examples. **Save source** keeps the view.
 
-The first Slack view becomes **Primary**. **Channel** reuses it for a new view. Select another Slack source and choose **Make primary** to switch. Select a message to open the reader. Use **Back** on a small screen. **Track** keeps it in **Tracking** while the message is in the saved results. Gmail and Slack detail reads depend on the verified tools. **Read conversation** can include other mail in the same thread. Open the original when only an excerpt is available.
+The first Slack view becomes **Primary**. **Channel** reuses it for a new view. Use **Manage sources → Source details → Make primary** to switch. Select a message to open the reader. Use **Back** on a small screen. **Track** keeps it in **Tracking** while the message is in the saved results. Gmail and Slack detail reads depend on the verified tools. **Read conversation** can include other mail in the same thread. Open the original when only an excerpt is available.
 
 **Summarize** sends up to 20 visible excerpts to the displayed provider. **Draft reply** uses the selected excerpt. Include the displayed text or the shared brief only when appropriate. **Auto drafts off** opens the email and draft preferences. Automatic suggestions use quota on opening a message. Review and **Copy draft** before leaving the Inbox. Nethos has no send action here.
 
-Select a saved source to **Refresh**, **Edit** or **Pin to Overview**. **Unpin** keeps the source. **Done** hides an item until newer activity is seen. **Mute** hides future updates too. Under **Done and muted**, use **Restore**. Shared sources use **Project matching rules**. **Home → Customize → Explore sample workspace** walks through a handoff, Plan
+Select a source to refresh it. Under **Manage sources**, choose **Edit** to change it or **Source details → Pin to Overview** to keep it visible. **Unpin** keeps the source. **Done** hides an item until newer activity is seen. **Mute** hides future updates too. Under **Done and muted**, use **Restore**. Shared sources use **Project matching rules**. **Home → Customize → Explore sample workspace** walks through a handoff, Plan
 mappings and Ask with fictional projects and simulated replies.
 
 ## Planning
 
-Nethos plans at the feature level. Features and their tickets come from **trackers**,
-which all produce the same three levels, so planning, velocity, forecasts and merge order work
-the same whatever the work is tracked in.
+Start with the source your team already maintains. Follow a Jira sprint, a Linear cycle or a committed checklist. Plan uses the selected work to group related branches and estimate delivery when the history supports it.
 
 ### Where features come from
 
@@ -456,7 +442,7 @@ the same whatever the work is tracked in.
 | **Task lists in the repo** | none; one click | the file's folder | a plan file (`PLAN.md`, `docs/specs/search.md`), or each `##` section | a checkbox | the commit that ticked it |
 | **GitHub Issues** | repo (or its remote); a token only if private | the repository | a milestone, a label with a prefix, or an issue with sub-issues | an issue | the day it closed |
 | **Linear** | API key | initiative memberships, team, or none | a project | an issue at the configured counting level | its completed date |
-| **Jira** | site, project keys, token | parent initiative, Jira project, custom field, or none | an epic or configured work type; Other work per project | a story/task/bug, or lowest work item | its resolution/category-change date |
+| **Jira** | Codex for active sprints or Jira API for advanced tracking | Jira project, with more grouping options via API | epic or Other work, with custom types via API | story, task or bug, with lowest work items available via API | its resolution/category-change date |
 | **Docs in the repo** | none (on by default) | the folder under `docs/` | a ledger file (`BILLING_V1_JIRA_BREAKDOWN.md`) | a table row or `###` heading | the ledger's commit column, else the last commit naming it |
 
 Turn trackers on and set them up under **Plan → Trackers**; more than one can be on at once.
@@ -467,16 +453,38 @@ it last read each connected source and offers an immediate refresh.
 
 ### Track just the work you need
 
-Open **Plan → Trackers** and choose **Add source** or **Edit scope**. For Jira and Linear, choose **Track work for forecasts** to configure the direct connection. **Set up an Inbox view** follows recent activity separately. New Jira and Linear
-connections start in **Track only**. Choose **Track and create tickets** if you want the
-tracker to offer creation and your account can write. Existing enabled connections keep
-their previous setting.
+Open **Plan → Trackers** and choose **Add source**. Use **Edit scope** to change a saved selection.
 
-- **Jira** · Choose **Find Jira projects**, tick the projects, then **Browse epics, sprints & issues**.
-  Pick an epic or a higher-level item. **Follow active sprints on refresh** includes work in
-  any active sprint in those projects. Pick a named sprint instead to keep the same sprint after rollover.
-  For nested work, check **Feature work types** and **Group features by** in **Advanced mapping**.
-- **Linear** · Choose **Find projects and teams**, select projects or teams, then **Browse cycles & issues**.
+#### Follow your Jira sprint
+
+1. Choose **Jira → Find projects in Codex** to use the Atlassian connector signed in through Codex. This gives Plan read-only access to one Jira Cloud project without entering a token in Nethos.
+2. Check the site and project. Nethos can suggest the only visible project or a unique match for the local project’s name. Select a team board under **Follow active sprints from** if needed.
+3. Review the sprint and issue count. Choose **Follow active sprints** once. Plan follows the next sprint automatically.
+
+In **Plan → Sprint**, choose **To do**, **In progress** or **Done**. Choose **Filters** to search or narrow the list by dependency, flag, issue type, assignee or custom workflow status when available. The progress line keeps the totals for the selected sprint. Active sprint work goes into **Now** unless you set a lane yourself. Jira’s **To Do** status stays intact.
+
+Open an issue to read its description and up to five recent comments when Jira provides them. Follow a blocker and choose **Back** to return to your filtered list. Look for linked branches that mention the issue key. Check **Filters → Dependencies & flags → Blocking others** to see which work can unblock another issue in the sprint. In an epic, select a ticket title for the same description and comments.
+
+While the sprint view is visible, Nethos usually checks Jira every five to six minutes. Choose **Refresh** to check sooner. Between sprints, the view stays empty. Backlog issues and repository documents stay out of sprint totals. If Jira cannot verify the scope, check the warning and last complete read.
+
+If several sprints are active, use the sprint selector to inspect one. Filtering by status, assignee or dependency keeps that sprint’s totals intact. The default scope covers the project’s active sprints across boards. Selecting a board counts the project’s issues in that board’s active sprints. Jira’s custom board filters can show a different list. **Inbox** follows recent activity separately. Claude can summarize Jira activity there.
+
+#### Update Jira from a thread
+
+1. In **Plan → Trackers**, edit the direct Jira API connection. Under **Ticket actions** choose **Create and update tickets**. Preview the scope and apply it. The Codex sprint connection stays read-only. Local ticket documents stay local.
+2. Open a tracked conversation on a feature branch. Choose **… → Jira updates**. For `feature/PAY-42-retry`, check that PAY-42, the site and the issue title match your work. If there’s no unique key, choose an issue in the current scope. Open the key to check it in Jira.
+3. Choose **Post comment** for the exact preview. For future updates, turn on **Automatic comments** for this thread. Enabling it skips milestones already visible. It posts once per new milestone type for that branch and issue while Nethos is running. Additional commits and pipeline reruns stay quiet. Turn it off here at any time.
+
+For example, Nethos can report a GitLab merge request and its passing pipeline when a recent merge-order check matches the branch tip. A recorded merge-order review is distinct from a teammate’s approval. A local commit alone establishes neither test results nor a remote push. Comments contain the verified events and short commit IDs. Thread text and code stay out of the comment.
+
+**Finish the issue.** Choose **Stop tracking**. Leave the box clear to stop locally and pause automatic comments. To finish in Jira too, check **Move PAY-42 to Done** and confirm the named action. This does not merge code. Nethos verifies the new Jira status before stopping tracking. Restoring tracking does not undo a Jira transition. If you chose a key by hand, you can also start from **Jira updates → Finish in Jira**.
+
+A changed branch or account requires a fresh check. Finish active work and review uncommitted changes first. If the workflow has several possible destinations or requires a form, finish in Jira. If Nethos cannot confirm a write, check the issue in Jira before doing anything else. After checking, choose **I checked Jira · Skip this update** to allow future milestones. This leaves the disputed update unconfirmed and prevents a repeat.
+
+#### Advanced filters and other sources
+
+- **Jira** · Choose **Use Jira API** for multiple projects, pinned sprints, release filters, custom grouping or ticket creation. Enter project keys or choose **Find Jira projects**. New setups have **Follow active sprints on refresh** selected. Saved filters stay as configured. Use **Browse epics, sprints & issues** to narrow the scope. Leave the epic filter empty to include standalone bugs and tasks.
+- **Linear** · Choose **Track in Plan → Find projects and teams**, select projects or teams, then **Browse cycles & issues**.
   Follow current cycles or pick a cycle that has visible project issues. Issues without a Linear project
   are outside this tracker. An empty current cycle can legitimately return zero.
 - **Docs in the repo** · Choose **Browse Markdown files** and pick a committed plan on the base branch.
@@ -484,6 +492,8 @@ their previous setting.
   followed by `Story points: 3` and `Status: In progress` on separate lines. Add a Markdown link to your design file
   using a relative path such as `specs/route.md`. Explicit file choices take priority over automatic discovery.
   Commit changes to the tracked base before refreshing.
+
+New Jira and Linear API connections start in **Track only**. Choose **Track and create tickets** to enable creation if your account can write.
 
 In longer lists, search by name or ID, then use **View selected** to review the full selection.
 Use **Only these issues** to keep a shortlist or **All except these issues** to hide exceptions.
@@ -529,8 +539,8 @@ picked up too, and design docs in the same folder (`*DESIGN*`, `*SPEC*`, `*PLAN*
 from the feature. Each ledger is read from base and from every open branch; the most advanced
 status wins and shows "on <branch>" until it lands.
 
-**Jira** (off until you set it up). Give it the site address, the project keys, and for Jira
-Cloud your account email; then paste an API token (Atlassian account → Security → API tokens),
+**Jira API setup.** Enter the site address, project keys and, for Jira Cloud, your account email.
+Then paste an API token (Atlassian account → Security → API tokens),
 which is kept in the Keychain. Choose *API token with scopes* to verify the site and use
 Atlassian's API gateway. Classic tokens use the direct site. Jira Data Center takes a personal
 access token and no email. *Preview scope* signs in and checks each project.
@@ -541,14 +551,13 @@ project. Use fix versions to scope each mapped Jira project to its releases. Fea
 grouping are configurable: native hierarchy, legacy Epic Link/Parent Link, parent initiative,
 project, or a custom grouping field. Other work includes unparented
 standard items by default. Advanced mapping controls counting level, estimate fields per project,
-and an optional capacity field for separate teams. Results are kept for 5 minutes; *Read again*
-fetches now. An optional JQL fragment narrows features and Other work. Incomplete traversal,
+and an optional capacity field for separate teams. An optional JQL fragment narrows features and Other work. Incomplete traversal,
 pagination or history remains visible and withholds dates. `JIRA_API_TOKEN` in the environment also works.
 
 For a setup walkthrough with a tested release, before-and-after estimates and screenshots of the
 Plan and epic views, see [Track a Jira epic from scope to delivery](../../docs/jira-epic-tracking.md).
 
-**Create and trace tickets.** With **Track and create tickets** enabled, open *Create ticket*
+**Create and trace tickets.** With **Track and create tickets** or Jira’s **Create and update tickets** enabled, open *Create ticket*
 in Plan or a feature drawer to review the
 destination project, type or team, optional parent, and Jira fix version or Linear project
 milestone. The drawer keeps the tracker link, read-back status and verification time under
@@ -556,7 +565,7 @@ milestone. The drawer keeps the tracker link, read-back status and verification 
 or cycle at the source, or add the new key to your shortlist and refresh.
 A request with unknown acceptance stays in activity for review. The feature
 timeline shows tracker start/completion and observed git landings separately from its target date.
-Use the Tracker API for Plan reads and ticket actions. After the scope is set up, *Vendor MCP
+After you set up an API connection for ticket actions, *Vendor MCP
 access* connects to the official Jira Cloud or Linear server for supported ticket creation and
 status checks. You can reuse a suitable scoped Jira Cloud token or Linear API key. Nethos
 uses the Tracker API to verify all submitted fields on the resulting issue.
@@ -568,27 +577,27 @@ Branches attach to features by the ledger's branch line, ticket or epic keys in 
 *Add to feature…* fixes the rest by hand. A Jira feature is in flight when one of its issues is
 In Progress or In Review; a docs feature when its tickets were committed to recently.
 
-**Feature dependencies.** Open **Plan → Dependency graph** for Now and Next, or **Coordinate → Threads → Feature dependencies** for features around current threads. Select a card to see its direct prerequisites on the left and the features that require it on the right. Select a neighbor to follow the chain. **All features** or Escape returns to your place on the overview. **Ticket dependencies** expands the open tickets inside a feature. The +, − and Fit controls resize the overview.
+**Feature dependencies.** Open **Plan → Dependency graph** for Now and Next, or **Coordinate → Review queue → Feature dependencies** for features around current threads. Select a card to see its direct prerequisites on the left and the features that require it on the right. Select a neighbor to follow the chain. **All features** or Escape returns to your place on the overview. **Ticket dependencies** expands the open tickets inside a feature. The +, − and Fit controls resize the overview.
 
 An arrow runs from a prerequisite to the work that depends on it. Select the feature to read the ticket keys, tracker link, plan entry or stacked branches behind that arrow. The stage is its position among the visible links. Features or tickets that depend on one another through a chain appear together in a **Circular dependency** group. The link count opens the underlying relationships and their evidence. **After loop** identifies downstream work whose order depends on that group. A missing blocker is named in the focused view. Work in the first column can still have dependencies outside the graph.
 
 Jira uses directed issue links. If story PAY-12 is blocked by API-4 in another epic, Nethos draws an arrow from the API epic to the payments epic while the work is open. Teams with custom link names can set **Custom blocker link types** under the Jira tracker's advanced settings. An entry such as `10040=inward` identifies which side points to the prerequisite. Linear uses its blocking issue relations and groups the issues by their Linear projects. Epic membership, initiatives, and related issues alone do not establish an order. [Jira link directions](https://support.atlassian.com/jira-cloud-administration/docs/configure-issue-linking/) · [Linear issue relations](https://linear.app/docs/issue-property)
 
-**Local branches and suggested order.** Expand this section in **Plan → Merge order** for a proposed branch sequence. Dependencies come first: stacked
+**Local candidates.** Expand this section in **Plan → Merge order** for a proposed branch sequence. Dependencies come first: stacked
 branches, feature dependencies, and tickets that need a ticket only another branch has done. Then
 what merges cleanly into base, your feature order, fewest real conflicts with the other ready
 branches, and longest waiting. Conflicts are found by merging in memory with `git merge-tree`
 (git 2.38+), against base and between ready branches that share files. The objects it writes go
-to a scratch folder, so the repository is never changed. Below the list, an **integration build**
+to a scratch folder, so the repository is never changed. Below the list, **Local trial commands**
 merges base plus each ready branch in that order and gives you the commands to build it in a new
 checkout. Each row also shows the pipeline on the branch's tip commit, with failures split into
 *same as base* and *new on this branch*. See [docs/merge-and-ci.md](../../docs/merge-and-ci.md).
 
-**Landing plan.** Open **Plan → Merge order** or **Coordinate → Workstreams → Review merge order**. Choose **Set up plan** or **Edit plan**. Add local branches, or select **GitLab access → Find open MRs** and add the matching branches. Put prerequisites first, then choose **Save and check**. The numbered plan shows the next decision. Use the info button beside the project tabs for a short walkthrough. The active base must match the saved plan. A change pauses the plan until you restore the original base or confirm the new one in **Edit plan**.
+**Landing plan.** Open **Plan → Merge order** or **Coordinate → Workstreams → Review merge order**. The editor opens on first use. Return with **Set up plan** or **Edit plan**. Add local branches, or select **Compare using → Find open MRs** and add the matching branches. Put prerequisites first, then choose **Save and check**. The numbered plan shows the next decision. Use the info button beside the project tabs for a short walkthrough. The active base must match the saved plan. A change pauses the plan until you restore the original base or confirm the new one in **Edit plan**.
 
 **Ask about this plan** opens an editable question with an inspectable snapshot. Review the selected model before sending. If the snapshot has expired, return to Merge order and choose **Check now**. Draft questions and plan edits stay in the current window while you change tabs. [See the Ask example](handbook/harbor-plan-ask.png).
 
-Expand **Evidence** to compare revisions and pipeline results. **Wait for base CI after each merge** holds the next step for a successful push pipeline on the exact merged commit. Turn it off for projects without these pipelines. GitLab access is read-only. Nethos can check every five minutes while running and share a step at the agent’s next check-in. Both options are off by default. [Release walkthrough and limits](../../docs/merge-and-ci.md#track-a-release-across-agents-and-branches)
+Expand **Details** to compare revisions and pipeline results. **Review** opens a conflicting pair. **Preview this order** lets you check a suggested change before saving. **Wait for base CI after each merge** holds the next step for a successful push pipeline on the exact merged commit. Turn it off for projects without these pipelines. GitLab access is read-only. Nethos can check every five minutes while running and share a step at the agent’s next check-in. Both options are off by default. [Release walkthrough and limits](../../docs/merge-and-ci.md#track-a-release-across-agents-and-branches)
 
 **Target dates and health.** Set a target date on a feature in its drawer; it is kept in your plan
 file, not the ledger. Nethos replays the feature's own recent days 2,000 times and gives the share
@@ -637,17 +646,28 @@ and the forecast.
 
 ## Base health
 
-Confirm **Compare against** in the project header. Local Git history and branch risks work without a pipeline. For CI, check the displayed host and namespace under **Health → Pipelines → Connect directly for pipeline checks**. An SSH port belongs to the SSH transport. Verify the web address separately. If access fails, check the project path, host, account and read permission before retrying. A connected repository can have no pipeline on this branch. A chat connector does not grant direct CI access.
+Confirm the branch beside the project name. In **Health**, expand a repository to see its full address and sources. **Connected tools → Repositories → Manage in Health** opens the same row. Check the host and full path, especially for self-managed GitLab. A port in an SSH URL belongs to SSH.
+
+- **Claude** uses an existing MCP connection. Choose **Sign in** if needed. Each explicit check uses one Claude turn and shares the repository path and branch with Claude.
+- **Codex** uses a compatible read-only pipeline tool. A connector can support issues without supporting pipelines.
+- **Direct** uses the provider API. For private access choose **Add token** and **Verify and save**. The token is stored in Keychain for the host. GitLab needs read_api and GitHub needs Actions read access.
+- **Use local Git only** turns off remote checks for this repository in Health. You can change the source later.
+
+Expand **Permissions** under a repository to see what the last check verified. Your account, MCP server, plugin or token can allow metadata reads while restricting pipelines, Actions or job details. Health uses read access only. A failed check stays with the selected source. Check access there before retrying.
+
+Publishing requires Git push access and permission to create a draft with the GitLab or GitHub CLI. That CLI can use a different account. You confirm publishing or closing a draft separately. Nethos never merges the draft.
+
+**Check again** refreshes selected sources. Results from Claude and Codex stay in memory for up to 15 minutes for this branch and revision. Open the run link to inspect a failure. Expand a row for recent runs and a link to requests targeting your branch. The landing plan and combined CI checks use separate direct access.
 
 | Check | From |
 |---|---|
-| Pipelines | GitLab (`/api/v4/projects/…/pipelines`) and GitHub Actions, for the base branch on each remote. Private repositories need a read-only token (GitLab `read_api`; GitHub fine-grained *Actions: read*), pasted into the card once and kept in the macOS Keychain. `GITLAB_TOKEN` / `GITHUB_TOKEN` also work for gitlab.com and github.com (never for other hosts). |
-| Branches waiting to merge | The pipeline on each ready or in-progress branch's tip commit. Failures base also has are marked *same as base*. On GitLab, failing tests are compared when the pipeline publishes test reports; otherwise failing jobs are. |
+| Repository rows | GitLab pipelines or GitHub Actions for the selected branch. Only a run matching the local commit contributes to its result. |
+| Open branch checks | Direct API checks for branches waiting to merge. Failures also seen on base are identified when job or test details are available. |
 | Local copy | Ahead/behind each remote, last fetch, the main checkout's branch and uncommitted files. |
-| Landings | Merges into base in 7 days, direct commits in 7 days, reverts in 14 days. |
+| View history | Target history over ten days, a seven-day summary and local non-merge commits, plus revert messages from the past 14 days when available. |
 | Branch risks | The drift rules below, limited to open branches. |
 
-A failing check takes priority over a running check. **No CI verdict** means Nethos lacks a conclusive check. Verify the branch and commit before relying on a result.
+A failing check takes priority over a running check. A missing CI result leaves the local history available. It does not establish that a check passed. Verify the branch and commit before relying on a result.
 
 ## Asking
 
@@ -665,7 +685,7 @@ The shared reply viewer displays Markdown, Mermaid, SVG, inline-data Vega-Lite c
 
 ## A thread's context and tools
 
-Open any thread and its drawer shows, under the title, how full its context window is, what it runs in and how many MCP servers it has; **Context and tools** has the detail. All of it is read from the tool's own files when the drawer opens. No model is asked and no agent is started.
+In a thread, expand **Context and tools** for context window usage, the runner and MCP servers. All of it is read from the tool's own files when the drawer opens. No model is asked and no agent is started.
 
 | | Claude Code | Codex | Cursor |
 |---|---|---|---|
@@ -801,7 +821,7 @@ abandoned work stays visible.
 
 Project Ask can recall older decisions by ticket or branch within its existing context budget. A connected agent can get up to three dated facts you accepted at its next project check-in. Open **Update project notes** for a model-written status draft. If you have edited the saved note, you can read it and decide whether to replace it. [Project memory guide and validation](../../docs/project-memory-review.md)
 
-To attach dated evidence to a workflow, open **Coordinate → Project loop → Set up workflow** (or **Edit workflow**), expand **References and scope**, select the observation, and choose **Save without starting**. Select the new node in the map to inspect the source and date. A pinned observation stays as it was when selected.
+To attach dated evidence to a workflow, open **Coordinate → Project loop → Set up workflow manually** (or **Edit workflow**), expand **References and scope**, select the observation, and choose **Save without starting**. Select the new node in the map to inspect the source and date. A pinned observation stays as it was when selected.
 
 **Kept lean.** Each kind of memory has a rule (`src/core/hygiene.ts`), applied once a day while the
 app runs, or from Settings → Memory, which shows each kind's size and rule:

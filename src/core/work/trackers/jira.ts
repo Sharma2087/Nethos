@@ -2,11 +2,15 @@
 // SPDX-License-Identifier: MIT
 
 import { cleanFocus, focusFields, readFocus } from './focus';
-import type { TicketStatus } from '../ledger';
+import { ISSUE_KEY, time, blockers, sprintMetadata, statusOf } from './jira-evidence';
+import { connectedJiraConfig, connectedJiraOptions, collectConnectedJira } from './jira-connected';
+import { jiraHost } from '../../follow/jira';
+import { COMMENT_LIMIT, DETAIL_FIELDS, connectedIssueDetail, issueDetail } from './jira-detail';
 import { createHash } from 'node:crypto';
 import type { Tracker, TrackerConfig, TrackerContext, TrackerFeature, TrackerTicket } from './types';
 import { cleanTicketCreateInput, TrackerCreateNotSentError, TrackerCreateUnconfirmedError, type TrackerCreateOptions, type TrackerCreateSelection, type TrackerEstimateField, type TrackerSetupOptions, type TrackerTicketCreateInput, type TrackerTicketReceipt } from './action-types';
 import { jiraUsesScopedToken, trackerCredentialIdentity } from './access';
+import { activeBoardSprints, jiraBoardId, jiraBoards, type JiraBoardRead } from './jira-board';
 
 /**
  * Jira: each epic is a feature, the issues under it are its tickets, and the
@@ -15,7 +19,7 @@ import { jiraUsesScopedToken, trackerCredentialIdentity } from './access';
  *
  * Jira Cloud signs calls with your email and an API token; Jira Data Center
  * with a personal access token and no email. Collectors only GET/search;
- * the separate explicit create action performs one mutation and a read-back.
+ * create and progress updates each perform one mutation and a read-back.
  */
 
 interface Issue {
@@ -36,7 +40,6 @@ class JiraError extends Error {
 
 const isCloud = (c: TrackerConfig) => !!String(c.email ?? '').trim();
 const api = (c: TrackerConfig) => (isCloud(c) ? '/rest/api/3' : '/rest/api/2');
-const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
 const CLOUD_ID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 interface JiraRoute { base: string; cloudId?: string }
 const routes = new WeakMap<TrackerContext, { key: string; promise: Promise<JiraRoute> }>();
@@ -77,7 +80,7 @@ async function beginJiraOperation(ctx: TrackerContext): Promise<JiraRoute> {
   return jiraRoute(ctx);
 }
 
-async function call<T>(ctx: TrackerContext, method: 'GET' | 'POST', apiPath: string, body?: unknown): Promise<T> {
+async function call<T>(ctx: TrackerContext, method: 'GET' | 'POST', apiPath: string, body?: unknown, expectedStatus?: 201 | 204): Promise<T> {
   if (!ctx.secret) throw new Error('Needs an API token.');
   const site = String(ctx.config.site);
   const email = String(ctx.config.email ?? '').trim();
@@ -106,43 +109,85 @@ async function call<T>(ctx: TrackerContext, method: 'GET' | 'POST', apiPath: str
     }
     throw new JiraError(res.status, msg);
   }
+  if (expectedStatus !== undefined && res.status !== expectedStatus) throw new Error('Unexpected response from Jira.');
+  if (expectedStatus === 204) return undefined as T;
   return (await res.json()) as T;
 }
 
-interface SearchResult { issues: Issue[]; complete: boolean }
+// Keep all explicit Jira updates on the same authenticated transport as Jira reads.
+export { beginJiraOperation, call as jiraCall, api as jiraApi, projectKeys as jiraProjects };
+
+export function jiraTextBody(config: TrackerConfig, text: string) {
+  if (!isCloud(config)) return text;
+  return { type: 'doc', version: 1, content: text.split(/\r?\n/).map(line => ({
+    type:'paragraph', content: line ? [{ type:'text', text:line }] : [],
+  })) };
+}
+
+interface SearchResult { issues: Issue[]; complete: boolean; overlap: boolean }
 
 /** A bounded read is useful, but a truncated search must never look like complete scope. */
 async function search(ctx: TrackerContext, jql: string, fields: string[], cap: number): Promise<SearchResult> {
-  const out: Issue[] = [];
+  let read = 0;
   let complete = true;
+  // Pagination can shift as users edit issues. Keep the newest snapshot,
+  // but a repeated key means another issue may have fallen between pages.
+  const unique = new Map<string, Issue>();
+  let overlap = false;
+  function append(issues: Issue[]) {
+    const before = unique.size;
+    for (const issue of issues) {
+      if (!issue || !ISSUE_KEY.test(issue.key) || !issue.fields) throw new Error('Jira returned an issue without a valid key or fields. Refresh the project.');
+      const previous = unique.get(issue.key);
+      if (previous) {
+        overlap = true;
+        const a = time(previous.fields.updated);
+        const b = time(issue.fields.updated);
+        if ((!a || !b || a === b) && statusOf(previous.fields) !== statusOf(issue.fields)) {
+          throw new Error('Jira returned conflicting statuses for ' + issue.key + '. Refresh the project to verify its status.');
+        }
+        if (!b || (a && a >= b)) continue;
+      }
+      unique.set(issue.key, issue);
+    }
+    return unique.size > before;
+  }
   if (isCloud(ctx.config)) {
     let next: string | undefined;
     const seen = new Set<string>();
     for (;;) {
-      const r = await call<{ issues: Issue[]; nextPageToken?: string; isLast?: boolean }>(ctx, 'POST', '/rest/api/3/search/jql', { jql, fields, maxResults: Math.min(100, cap - out.length), nextPageToken: next });
+      const r = await call<{ issues: Issue[]; nextPageToken?: string; isLast?: boolean }>(ctx, 'POST', '/rest/api/3/search/jql', { jql, fields, maxResults: Math.min(100, cap - read), nextPageToken: next });
       if (!Array.isArray(r.issues)) throw new Error('Jira returned no issue list.');
-      out.push(...r.issues);
+      const progressed = append(r.issues);
+      read += r.issues.length;
       if (r.isLast === true || (!r.nextPageToken && r.isLast !== false)) break;
-      if (!r.nextPageToken || seen.has(r.nextPageToken) || !r.issues.length || out.length >= cap) { complete = false; break; }
+      if (!r.nextPageToken || seen.has(r.nextPageToken) || !progressed || read >= cap) { complete = false; break; }
       next = r.nextPageToken;
       seen.add(next);
     }
   } else {
-    let startAt = 0;
+    let total: number | undefined;
     for (;;) {
-      const r = await call<{ issues: Issue[]; total: number }>(ctx, 'POST', '/rest/api/2/search', { jql, fields, startAt, maxResults: Math.min(100, cap - out.length) });
-      if (!Array.isArray(r.issues) || !Number.isFinite(r.total)) throw new Error('Jira returned an incomplete search response.');
-      out.push(...r.issues);
-      startAt += r.issues.length;
-      if (startAt >= r.total) break;
-      if (!r.issues.length || out.length >= cap) { complete = false; break; }
+      const r = await call<{ issues: Issue[]; total: number; startAt?: number }>(ctx, 'POST', '/rest/api/2/search', { jql, fields, startAt: read, maxResults: Math.min(100, cap - read) });
+      if (!Array.isArray(r.issues) || !Number.isSafeInteger(r.total) || r.total < 0) throw new Error('Jira returned an incomplete search response.');
+      if ((total !== undefined && total !== r.total) || (r.startAt !== undefined && r.startAt !== read)) complete = false;
+      total = r.total;
+      const progressed = append(r.issues);
+      read += r.issues.length;
+      if (read >= total) { if (read > total) complete = false; break; }
+      if (!progressed || read >= cap) { complete = false; break; }
     }
   }
-  return { issues: out.slice(0, cap), complete: complete && out.length <= cap };
+  return { issues: [...unique.values()].slice(0, cap), complete: complete && read <= cap && !overlap, overlap };
 }
 
-interface JiraField { id: string; name: string; untranslatedName?: string; schema?: { type?: string } }
-interface FieldIds { points: string[]; estimates: TrackerEstimateField[]; names: Map<string, string>; epicLink?: string; parentLink?: string }
+interface JiraField { id: string; name: string; untranslatedName?: string; schema?: { type?: string; custom?: string } }
+interface FieldIds { points: string[]; estimates: TrackerEstimateField[]; names: Map<string, string>; epicLink?: string; parentLink?: string; sprint?: string; flagged?: string }
+function uniqueField(fields: JiraField[], name: string) {
+  const matches = fields.filter(f => f.name.trim() === name || f.untranslatedName === name);
+  return matches.length === 1 ? matches[0].id : undefined;
+}
+
 const fieldCache = new Map<string, Promise<FieldIds>>();
 async function fieldIds(ctx: TrackerContext, refresh = false): Promise<FieldIds> {
   const route = await jiraRoute(ctx);
@@ -161,6 +206,9 @@ async function fieldIds(ctx: TrackerContext, refresh = false): Promise<FieldIds>
     const estimates: TrackerEstimateField[] = [...new Set([...points, ...numeric])].map((id) => ({ id, label: names.get(id)!, unit: points.has(id) ? 'points' : undefined }));
     return {
       points: [...points], estimates, names,
+      sprint: visible.find(f => f.schema?.custom === 'com.pyxis.greenhopper.jira:gh-sprint')?.id ??
+        uniqueField(visible, 'Sprint'),
+      flagged: uniqueField(visible, 'Flagged'),
       epicLink: visible.find((field) => /^epic link$/i.test(field.name))?.id,
       parentLink: visible.find((field) => /^parent link$/i.test(field.name))?.id,
     };
@@ -243,15 +291,6 @@ function groupValues(raw: unknown): { id: string; label: string }[] {
   });
 }
 
-function statusOf(f: Record<string, any>): TicketStatus {
-  const cat: string = f.status?.statusCategory?.key ?? '';
-  const name: string = f.status?.name ?? '';
-  if (cat === 'done') return /won'?t|duplicate|cannot|declined|cancel|obsolete|reject|invalid/i.test(`${f.resolution?.name ?? ''} ${name}`) ? 'dropped' : 'done';
-  if (/block|on hold|waiting/i.test(name)) return 'blocked';
-  if (cat === 'indeterminate') return /review|qa|test|verif/i.test(name) ? 'review' : 'active';
-  return 'todo';
-}
-
 /** Keys this issue waits on: "is blocked by X" and "depends on X". */
 function dependencySides(raw: unknown): Map<string, string> {
   const sides = new Map<string, string>();
@@ -263,20 +302,6 @@ function dependencySides(raw: unknown): Map<string, string> {
   return sides;
 }
 
-function blockers(links: any[] | undefined, sides: Map<string, string>): string[] {
-  const out = new Set<string>();
-  for (const link of links ?? []) {
-    const configured = sides.get(String(link.type?.id));
-    for (const side of ['inward', 'outward']) {
-      const key = link[side + 'Issue']?.key;
-      const label = String(link.type?.[side] ?? '').trim();
-      if (key && ISSUE_KEY.test(key) && (configured ? configured === side : /^(?:(?:is )?blocked by|depends on)$/i.test(label))) out.add(key);
-    }
-  }
-  return [...out];
-}
-
-const time = (s?: string) => (s ? Date.parse(s) || undefined : undefined);
 const projectKeys = (c: TrackerConfig) =>
   String(c.projects ?? '')
     .split(/[\s,]+/)
@@ -310,8 +335,15 @@ async function jiraVersions(ctx: TrackerContext, project: string, includeArchive
   if (!Array.isArray(versions) || versions.length > 1000) throw new Error('Jira version metadata is incomplete or too large.');
   return versions.filter((v) => (includeArchived || !v.archived) && /^\d+$/.test(String(v.id)));
 }
+const boardReader = (ctx: TrackerContext): JiraBoardRead => (name, inputs) => {
+  const { boardId, ...params } = inputs;
+  const path = name === 'listJiraBoards' ? 'board' : 'board/' + boardId + '/sprint';
+  const query = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
+  return call(ctx, 'GET', '/rest/agile/1.0/' + path + '?' + query);
+};
+
 /** Discovery uses read APIs only. Board access is optional even for a sprint filter. */
-async function jiraFocusOptions(ctx: TrackerContext, partial: (code: string, message: string) => void) {
+async function jiraFocusOptions(ctx: TrackerContext, partial: (code: string, message: string) => void, choices?: TrackerSetupOptions['boards']) {
   const keys = projectKeys(ctx.config);
   const features = new Map<string, { id: string; label: string; parent?: string }>();
   const issues = new Map<string, { id: string; label: string; parent?: string }>();
@@ -334,14 +366,13 @@ async function jiraFocusOptions(ctx: TrackerContext, partial: (code: string, mes
     }
   }
 
-  const boards = new Set<number>();
+  const boards = new Set<string>();
   const unavailable = () => partial('SPRINT_OPTIONS_UNAVAILABLE', 'Some boards could not list sprints. Follow active sprints or enter known sprint IDs. Preview checks membership separately.');
-  type Board = { id: number; name: string; type?: string };
   type Sprint = { id: number; name: string; state?: string };
-  const list = async <T extends Board | Sprint>(path: string, limit: number) => {
-    const items = new Map<number, T>();
+  const list = async (path: string, limit: number) => {
+    const items = new Map<number, Sprint>();
     for (let start = 0; start < limit;) {
-      const page = await call<{ values: T[]; isLast?: boolean; total?: number }>(ctx, 'GET', `/rest/agile/1.0/${path}&startAt=${start}&maxResults=${Math.min(limit - start, 50)}`);
+      const page = await call<{ values: Sprint[]; isLast?: boolean; total?: number }>(ctx, 'GET', `/rest/agile/1.0/${path}&startAt=${start}&maxResults=${Math.min(limit - start, 50)}`);
       const prior = items.size;
       for (const row of page.values) if (Number.isSafeInteger(row.id) && row.id > 0) items.set(row.id, row);
       start += page.values.length;
@@ -352,14 +383,14 @@ async function jiraFocusOptions(ctx: TrackerContext, partial: (code: string, mes
   };
   for (const key of keys.slice(0, 8)) {
     try {
-      for (const board of await list<Board>(`board?projectKeyOrId=${key}`, 20)) {
-        if (boards.has(board.id) || board.type === 'kanban') continue;
+      for (const board of choices ?? await jiraBoards(boardReader(ctx), key)) {
+        if (boards.has(board.id)) continue;
         if (boards.size === 12) { partial('BOARD_LIMIT', 'Only the first 12 visible boards were checked.'); break; }
         boards.add(board.id);
         try {
-          for (const sprint of await list<Sprint>(`board/${board.id}/sprint?state=active,future`, 100)) {
+          for (const sprint of await list(`board/${board.id}/sprint?state=active,future`, 100)) {
             const id = String(sprint.id);
-            periods.set(id, { id, label: `${sprint.name} · ${sprint.state ?? 'Sprint'} · ${board.name} #${id}` });
+            periods.set(id, { id, label: `${sprint.name} · ${sprint.state ?? 'Sprint'} · ${board.label} #${id}` });
           }
         } catch { unavailable(); }
       }
@@ -412,13 +443,36 @@ async function jiraSetupOptions(ctx: TrackerContext, browse = false): Promise<Tr
   try { estimateFields = (await fieldIds(ctx, true)).estimates; }
   catch { diagnostics.push({ code: 'ESTIMATE_FIELDS_UNAVAILABLE', message: 'Jira did not expose its estimate fields. Preview the scope or enter a known field ID in Advanced mapping.' }); }
   let focus: TrackerSetupOptions['focus'];
+  let boards: TrackerSetupOptions['boards'];
+  const keys = projectKeys(ctx.config);
+  if ((browse || ctx.config.periods === 'current') && keys.length === 1) {
+    try { boards = await jiraBoards(boardReader(ctx), keys[0]); }
+    catch {
+      boards = [];
+      const reason = 'Could not list boards. Project-wide active sprints are still available.';
+      if (browse) partial('SPRINT_OPTIONS_UNAVAILABLE', reason);
+      else diagnostics.push({ code: 'BOARD_OPTIONS_UNAVAILABLE', message: reason });
+    }
+  }
   if (browse) {
-    try { focus = await jiraFocusOptions(ctx, partial); }
+    try { focus = await jiraFocusOptions(ctx, partial, boards); }
     catch (error) { partial('FOCUS_UNAVAILABLE', `Could not list Jira work. ${error instanceof Error ? error.message : String(error)}`); }
   }
   diagnostics.push({ code: 'VISIBLE_SCOPE_ONLY', message: 'These are projects and versions visible to this token. Discovery does not prove access to hidden work.' });
-  return { projects: [...found.values()], teams: [], versionsByProject, estimateFields, complete, diagnostics, ...(focus ? { focus } : {}), ...(route.cloudId ? { cloudId: route.cloudId } : {}) };
+  return { projects: [...found.values()], teams: [], versionsByProject, estimateFields, complete, diagnostics, ...(boards && { boards }), ...(focus ? { focus } : {}), ...(route.cloudId ? { cloudId: route.cloudId } : {}) };
 }
+export async function readJiraDetail(ctx: TrackerContext, ticket: TrackerTicket) {
+  if (!ctx.config.enabled || !ISSUE_KEY.test(ticket.id) || !projectKeys(ctx.config).includes(ticket.id.split('-')[0]))
+    throw new Error('This issue is outside the selected Jira projects.');
+  if (ctx.config.jiraSource === 'codex')
+    return jiraHost(ctx.project.root, undefined, client => connectedIssueDetail(client, ctx.config, ticket));
+  const path = api(ctx.config) + '/issue/' + ticket.id;
+  const issue = await beginJiraOperation(ctx)
+    .then(() => call(ctx, 'GET', path + '?fields=' + DETAIL_FIELDS.join(',')))
+    .catch(() => { throw new Error('Could not read this issue. Check Jira access or refresh the sprint.'); });
+  return issueDetail(ticket, issue, () => call(ctx, 'GET', path + '/comment?orderBy=-created&maxResults=' + COMMENT_LIMIT));
+}
+
 async function jiraIssue(ctx: TrackerContext, reference: string, transport = false): Promise<Issue> {
   if (!ISSUE_KEY.test(reference)) throw new Error('Use a Jira ticket key such as AE-123.');
   if (!projectKeys(ctx.config).includes(reference.replace(/-\d+$/, ''))) throw new Error('That ticket is outside the configured Jira projects.');
@@ -476,7 +530,7 @@ async function jiraCreateTicket(ctx: TrackerContext, raw: TrackerTicketCreateInp
   const type = choices[0];
   const metadata = await createMetadata(ctx, project, type.id) as Record<string, CreateField>;
   const fields: Record<string, unknown> = { project: { key: project }, issuetype: { id: type.id }, summary: input.title };
-  if (input.description) fields.description = isCloud(ctx.config) ? { type: 'doc', version: 1, content: input.description.split(/\r?\n/).map((text) => ({ type: 'paragraph', content: text ? [{ type: 'text', text }] : [] })) } : input.description;
+  if (input.description) fields.description = jiraTextBody(ctx.config, input.description);
   if (input.parent) {
     const parent = await jiraIssue(ctx, input.parent);
     if (parent.fields.project?.key !== project) throw new Error('This create form requires the parent to be in the selected Jira project.');
@@ -484,7 +538,7 @@ async function jiraCreateTicket(ctx: TrackerContext, raw: TrackerTicketCreateInp
     const epicParent = parentLevel === 1 || /^epic$/i.test(parent.fields.issuetype?.name ?? '');
     // An epic can be in scope before its first ticket matches a sprint or shortlist.
     // Keep project, feature and JQL constraints. The ticket's version is checked above.
-    const parentScope = { ...ctx.config, releaseVersions: '', ...(epicParent ? { periods: '', issueKeys: '' } : {}) };
+    const parentScope = { ...ctx.config, releaseVersions: '', ...(epicParent ? { periods: '', jiraBoard: '', issueKeys: '' } : {}) };
     await assertJiraReadScope({ ...ctx, config: parentScope }, parent);
     if (type.subtask) {
       if (parentLevel !== 0 && !/^(?:story|task|bug)$/i.test(parent.fields.issuetype?.name ?? '')) throw new Error('A subtask needs a standard work item as its parent.');
@@ -538,6 +592,7 @@ export const jiraTracker: Tracker = {
   ttlMs: 5 * 60_000,
   fields: [
     ...focusFields(true),
+    { key: 'jiraBoard', label: 'Jira board', advanced: true },
     { key: 'site', label: 'Jira address', placeholder: 'https://your-team.atlassian.net' },
     { key: 'email', label: 'Account email', placeholder: 'you@example.com', help: 'Jira Cloud. Leave empty for Jira Data Center with a personal access token.' },
     { key: 'scopedToken', label: 'Cloud API token type', options: [{ value: 'false', label: 'Classic API token (direct site)' }, { value: 'true', label: 'API token with scopes (Atlassian gateway)' }], help: 'Match the token you created. Scoped tokens use Atlassian’s gateway.' },
@@ -569,6 +624,8 @@ export const jiraTracker: Tracker = {
   },
 
   validate(config) {
+    if (config.jiraSource === 'codex') return connectedJiraConfig(config);
+    if (config.jiraSource && config.jiraSource !== 'api') throw new Error('Choose a supported Jira connection.');
     const raw = String(config.site ?? '').trim();
     let site = '';
     if (raw) {
@@ -614,10 +671,16 @@ export const jiraTracker: Tracker = {
     estimateFields(config.estimateFields);
     dependencySides(config.dependencySides);
     releaseVersions(config.releaseVersions, projects);
-    return { ...config, ...cleanFocus(config, true), site, email, scopedToken, projects: [...new Set(projects)].join(', '), groupBy, countMode, groupField, pointsField, parentField, capacityField, includeUnparented, featureTypes: featureTypes.join(', '), estimateFields: String(config.estimateFields ?? '').trim(), releaseVersions: String(config.releaseVersions ?? '').trim(), jql: cleanJql(config.jql) };
+    const focus = cleanFocus(config, true);
+    const jiraBoard = jiraBoardId(config.jiraBoard, projects, focus.periods);
+    return { ...config, ...focus, jiraBoard, site, email, scopedToken, projects: [...new Set(projects)].join(', '), groupBy, countMode, groupField, pointsField, parentField, capacityField, includeUnparented, featureTypes: featureTypes.join(', '), estimateFields: String(config.estimateFields ?? '').trim(), releaseVersions: String(config.releaseVersions ?? '').trim(), jql: cleanJql(config.jql) };
   },
 
   async test(ctx) {
+    if (ctx.config.jiraSource === 'codex') {
+      await collectConnectedJira(ctx);
+      return 'Read active sprint work through Codex.';
+    }
     if (!ctx.secret) throw new Error('Save an API token first.');
     await beginJiraOperation(ctx);
     const me = await call<{ displayName?: string; emailAddress?: string; name?: string }>(ctx, 'GET', `${api(ctx.config)}/myself`);
@@ -635,11 +698,12 @@ export const jiraTracker: Tracker = {
   },
 
   createOptions: jiraCreateOptions,
-  setupOptions: jiraSetupOptions,
+  setupOptions: (ctx, browse) => ctx.config.jiraSource === 'codex' ? connectedJiraOptions(ctx) : jiraSetupOptions(ctx, browse),
   createTicket: jiraCreateTicket,
   async readTicket(ctx, reference) { await beginJiraOperation(ctx); const issue = await jiraIssue(ctx, reference, true); await assertJiraReadScope(ctx, issue); return jiraReceipt(ctx, issue); },
 
   async collect(ctx) {
+    if (ctx.config.jiraSource === 'codex') return collectConnectedJira(ctx);
     const keys = projectKeys(ctx.config);
     if (!ctx.config.site || !keys.length) throw new Error('Add the Jira address and at least one project key.');
     if (!ctx.secret) throw new Error('Needs an API token.');
@@ -657,6 +721,16 @@ export const jiraTracker: Tracker = {
     }
     if (releases.size && keys.some((project) => !releases.has(project))) warn(`Release scope excludes configured projects without a version mapping: ${keys.filter((project) => !releases.has(project)).join(', ')}.`);
     const focus = readFocus(ctx.config, true);
+    const board = jiraBoardId(ctx.config.jiraBoard, keys, ctx.config.periods);
+    if (ctx.previewBoards && focus.current && keys.length === 1) {
+      try { ctx.previewBoards(await jiraBoards(boardReader(ctx),keys[0])); }
+      catch { /* Optional. Sprint membership is checked separately. */ }
+    }
+    const activeIds = board ? await activeBoardSprints(boardReader(ctx), board) : undefined;
+    if (activeIds && !activeIds.length) {
+      warn('No visible active sprint on the selected board. Nethos will check again on refresh.');
+      return [];
+    }
     const includeUnparented = !focus.features.length && ctx.config.includeUnparented !== 'no';
     let discovered: WorkType[] = [];
     let typesComplete = true;
@@ -667,7 +741,12 @@ export const jiraTracker: Tracker = {
     if (!types.length) types.push('Epic');
     // Explicitly picked higher-level containers may own epics, even on custom hierarchies.
     if (focus.features.length) for (const t of discovered) if ((t.hierarchyLevel ?? 0) > 1 && !types.includes(t.id)) types.push(t.id);
-    const typeFor = (i: Issue) => discovered.find((t) => t.id === String(i.fields.issuetype?.id) || t.name.toLowerCase() === String(i.fields.issuetype?.name ?? '').toLowerCase());
+    const typeFor = (i: Issue) => {
+      const exact = discovered.find(t => t.id === String(i.fields.issuetype?.id));
+      if (exact) return exact;
+      const names = discovered.filter(t => t.name.toLowerCase() === String(i.fields.issuetype?.name ?? '').toLowerCase());
+      return names.length === 1 ? names[0] : undefined;
+    };
     const levelOf = (i: Issue): number | undefined => {
       const type = i.fields.issuetype ?? {};
       const level = type.hierarchyLevel ?? typeFor(i)?.hierarchyLevel;
@@ -683,20 +762,37 @@ export const jiraTracker: Tracker = {
     const configuredPoints = String(ctx.config.pointsField ?? '').trim();
     const groupField = String(ctx.config.groupField ?? '').trim();
     const capacityField = String(ctx.config.capacityField ?? '').trim();
-    const fields = [...new Set(['summary', 'status', 'resolution', 'project', 'issuetype', 'parent', 'subtasks', 'issuelinks', 'fixVersions', 'resolutiondate', 'statuscategorychangedate', 'updated', 'assignee', ...ids.points, ...perProjectFields.values(), ...(configuredPoints ? [configuredPoints] : []), ...(ids.epicLink ? [ids.epicLink] : []), ...(parentLink ? [parentLink] : []), ...(groupField ? [groupField] : []), ...(capacityField ? [capacityField] : [])])];
+    const fields = [...new Set(['summary', 'status', 'resolution', 'project', 'issuetype', 'parent', 'subtasks', 'issuelinks', 'fixVersions', 'resolutiondate', 'statuscategorychangedate', 'updated', 'assignee',
+      ...(focus.periods.length && ids.sprint ? [ids.sprint] : []),
+      ...(focus.periods.length && ids.flagged ? [ids.flagged] : []),
+      ...ids.points, ...perProjectFields.values(), ...(configuredPoints ? [configuredPoints] : []), ...(ids.epicLink ? [ids.epicLink] : []), ...(parentLink ? [parentLink] : []), ...(groupField ? [groupField] : []), ...(capacityField ? [capacityField] : [])])];
     const extra = cleanJql(ctx.config.jql);
     const chosen = focus.features.length ? ` AND key in (${focus.features.join(',')})` : '';
     const roots = await search(ctx, `project in (${keys.join(',')}) AND issuetype in (${types.map(quote).join(',')})${chosen}${extra ? ` AND (${extra})` : ''} ORDER BY updated DESC`, fields, 300);
     let complete = roots.complete && (!includeUnparented || typesComplete);
-    if (!roots.complete) warn('The feature search reached its limit. Scope is incomplete; forecasts are withheld.');
+    const checkSearch = (result: SearchResult, label: string) => {
+      if (result.complete) return;
+      complete = false;
+      warn(result.overlap
+        ? label + ' reached its limit or returned repeated issues. Refresh Jira to verify the full scope.'
+        : label + ' reached its limit or stopped early. Refresh Jira or narrow the selection.');
+    };
+    checkSearch(roots, 'The feature search');
     const issueProject = (issue: Issue) => String(issue.fields.project?.key ?? issue.key.split('-')[0]);
     const inScope = (issue: Issue) => ISSUE_KEY.test(issue.key) && keys.includes(issueProject(issue));
-    const rootIssues = [...new Map(roots.issues.filter(i => inScope(i) && (!focus.features.length || focus.features.includes(i.key))).map((i) => [i.key, i])).values()];
+    const rootIssues = roots.issues.filter(i => inScope(i) && (!focus.features.length || focus.features.includes(i.key)));
     const missing = focus.features.filter(key => !rootIssues.some(i => i.key === key));
     if (missing.length) throw new Error(`These Jira features are unavailable in the selected projects, work types or JQL: ${missing.join(', ')}. Review your selection.`);
     const nodes = new Map(rootIssues.map((i) => [i.key, i]));
     const rootOf = new Map(rootIssues.map((i) => [i.key, i.key]));
-    const byId = new Map(rootIssues.filter((i) => i.id).map((i) => [String(i.id), i.key]));
+    const byId = new Map<string, string>();
+    const recordIdentity = (issue: Issue) => {
+      if (!issue.id) return;
+      const previous = byId.get(String(issue.id));
+      if (previous && previous !== issue.key) throw new Error('A Jira issue changed keys during this read. Refresh Jira to verify its project and status.');
+      byId.set(String(issue.id), issue.key);
+    };
+    rootIssues.forEach(recordIdentity);
     const parents = new Map<string, string>();
     const relationValues = (i: Issue) => {
       const native = i.fields.parent;
@@ -709,7 +805,18 @@ export const jiraTracker: Tracker = {
     const other = new Map<string, Issue[]>();
     const leaves = ctx.config.countMode === 'leaves';
     let frontier = rootIssues.map((i) => i.key);
-    if (includeUnparented) {
+    const addStandalone = (issue: Issue) => {
+      const project = issueProject(issue);
+      recordIdentity(issue);
+      nodes.set(issue.key, issue);
+      rootOf.set(issue.key, 'other:' + project);
+      const group = other.get(project);
+      if (group) group.push(issue);
+      else other.set(project, [issue]);
+    };
+    // Full sprint rows can supply standalone tickets directly. Leaf counting
+    // still needs parents outside the sprint, and JQL must be checked by Jira.
+    if (includeUnparented && (!focus.periods.length || leaves || extra)) {
       const standardTypes = discovered.filter((t) => t.hierarchyLevel === 0 || (t.hierarchyLevel === undefined && !t.subtask && /^(?:story|task|bug)$/i.test(t.name)));
       if (!standardTypes.length) { complete = false; warn('Jira did not expose verified standard work types. Other work uses conventional Story, Task and Bug types; its full scope cannot be verified.'); }
       const unknownTypes = discovered.filter((t) => t.hierarchyLevel === undefined && !t.subtask && !/^(?:epic|story|task|bug)$/i.test(t.name) && !types.some((v) => v === t.id || v.toLowerCase() === t.name.toLowerCase()));
@@ -718,14 +825,11 @@ export const jiraTracker: Tracker = {
       // Cloud's parent JQL does not support IS EMPTY. Read a bounded, project/type-guarded
       // standard population and check all native/legacy parent fields locally instead.
       const unparented = await search(ctx, `issuetype in (${standardNames.map(quote).join(',')}) AND project in (${keys.join(',')})${extra ? ` AND (${extra})` : ''} ORDER BY updated DESC`, fields, 5000);
-      if (!unparented.complete) { complete = false; warn('The standard-work search reached its limit. Other work may be incomplete; forecasts are withheld.'); }
+      checkSearch(unparented, 'The standard-work search');
       if (extra) warn('The JQL selection is applied to feature roots and directly to unparented standard tickets. Other work outside that filter is excluded.');
       for (const i of unparented.issues) {
-        const project = issueProject(i);
         if (!inScope(i) || nodes.has(i.key) || levelOf(i) !== 0 || hasParent(i)) continue;
-        nodes.set(i.key, i); if (i.id) byId.set(String(i.id), i.key);
-        rootOf.set(i.key, `other:${project}`);
-        other.set(project, [...(other.get(project) ?? []), i]);
+        addStandalone(i);
         if (leaves) frontier.push(i.key);
       }
     }
@@ -751,9 +855,9 @@ export const jiraTracker: Tracker = {
           if (!(e instanceof JiraError && e.status === 400 && usedRelation === 'parent' && ids.epicLink && chunk.every((key) => levelOf(nodes.get(key)!) === 1))) throw e;
           usedRelation = '"Epic Link"'; found = await search(ctx, query(), fields, 5000);
         }
-        if (!found.complete) { complete = false; warn('A descendant search reached its limit. Scope is incomplete; forecasts are withheld.'); }
+        checkSearch(found, 'A descendant search');
         const selected = found.issues.filter(inScope);
-        for (const i of selected) if (i.id) byId.set(String(i.id), i.key);
+        selected.forEach(recordIdentity);
         for (const i of selected) {
           if (nodes.has(i.key)) continue;
           const field = usedRelation === 'parent' ? 'parent' : usedRelation === '"Epic Link"' ? ids.epicLink : parentLink;
@@ -769,21 +873,103 @@ export const jiraTracker: Tracker = {
       frontier = next;
       if (depth === 5 && frontier.length) { complete = false; warn('Jira hierarchy exceeds six levels. Scope is incomplete; forecasts are withheld.'); }
     }
+    let inSprint: Set<string> | undefined;
+    if (focus.periods.length) {
+      const membership = focus.current ? 'openSprints()' : `(${focus.periods.join(',')})`;
+      const boardClause = activeIds ? ' AND sprint in (' + activeIds.join(',') + ')' : '';
+      const result = await search(ctx, `project in (${keys.join(',')}) AND sprint in ${membership}${boardClause} ORDER BY key ASC`, fields, 5000);
+      if (activeIds && activeIds.join(',') !== (await activeBoardSprints(boardReader(ctx), board)).join(',')) {
+        throw new Error('The active sprints changed during this read. Refresh Jira to check the new sprint.');
+      }
+      if (!result.complete) { complete = false; warn('Jira sprint membership is incomplete. Narrow your selection before forecasting.'); }
+      const members = result.issues.filter(inScope);
+      if (!members.length) warn(focus.current ? 'No visible issues in active sprints. Check the board or choose a specific sprint.' : 'No visible issues in the selected sprints.');
+      members.forEach(recordIdentity);
+      inSprint = new Set<string>();
+      const unresolved: string[] = [];
+      const changed: string[] = [];
+      const excludedParents = new Set<string>();
+      // Process standard work before any subtasks. A sprint may contain an
+      // issue that the earlier epic traversal missed, or a newer revision.
+      for (const issue of members.sort((a, b) => (levelOf(b) ?? 0) - (levelOf(a) ?? 0))) {
+        // A multi-valued field can satisfy both JQL predicates across different
+        // sprint entries if the index lags behind a rollover. Never infer a
+        // confirmed board match from conflicting structured field evidence.
+        const history = ids.sprint && issue.fields[ids.sprint];
+        const structured = Array.isArray(history) && history.every(s => s && typeof s === 'object' && s.state && s.id);
+        if (activeIds && (history === null || structured) && !sprintMetadata(history, focus)?.some(s => activeIds.includes(s.id))) {
+          changed.push(issue.key);
+          continue;
+        }
+        const level = levelOf(issue);
+        const previous = nodes.get(issue.key);
+        const parent = parentRefs(issue)[0];
+        if (parent && excludedParents.has(parent)) continue;
+        if (level === undefined) {
+          // A restricted sprint response can confirm membership by key only.
+          // Keep any scoped hierarchy row visible and flag its unverified fields.
+          if (previous) inSprint.add(issue.key);
+          if (previous || (!focus.features.length && !extra && focus.accepts(issue.key))) unresolved.push(issue.key);
+          continue;
+        }
+        if (level > 0 || (level < 0 && !leaves)) continue;
+        if (leaves && !previous && level === 0 && !Array.isArray(issue.fields.subtasks)) {
+          unresolved.push(issue.key);
+          continue;
+        }
+        if (previous) {
+          const before = time(previous.fields.updated);
+          const now = time(issue.fields.updated);
+          const priorParent = parents.get(issue.key) ?? parentRefs(previous)[0];
+          if (levelOf(previous) !== level || priorParent !== parent || issueProject(previous) !== issueProject(issue)
+              || (previous.id && issue.id && previous.id !== issue.id)) {
+            // Exclude the moved issue and any subtasks from the old feature.
+            excludedParents.add(issue.key);
+            changed.push(issue.key);
+            continue;
+          }
+          if (before && (!now || now < before)) {
+            changed.push(issue.key);
+          } else {
+            if ((!before || !now || now === before) && statusOf(previous.fields) !== statusOf(issue.fields)) changed.push(issue.key);
+            nodes.set(issue.key, issue);
+          }
+        } else if (level === 0 && !hasParent(issue)) {
+          if (!includeUnparented || extra) { excludedParents.add(issue.key); continue; }
+          addStandalone(issue);
+        } else {
+          const owner = parent ? nodes.get(parent) : undefined;
+          const root = parent ? rootOf.get(parent) : undefined;
+          if (!parent || !owner || !root || (level === 0 ? (levelOf(owner) ?? 0) < 1 : levelOf(owner) !== 0)) {
+            // A feature or JQL selection intentionally excludes other trees.
+            if (!focus.features.length && !extra && !explicit.length && (level === 0 || includeUnparented) && focus.accepts(issue.key)) unresolved.push(issue.key);
+            continue;
+          }
+          nodes.set(issue.key, issue);
+          rootOf.set(issue.key, root);
+          parents.set(issue.key, parent);
+          changed.push(issue.key);
+        }
+        inSprint.add(issue.key);
+      }
+      for (const [issues, reason] of [[unresolved, 'Could not verify sprint issue types or parents'], [changed, 'Jira returned different sprint and hierarchy results']] as const) {
+        if (!issues.length) continue;
+        complete = false;
+        warn(reason + ' for ' + issues.slice(0, 5).join(', ') + (issues.length > 5 ? ' and ' + (issues.length - 5) + ' more' : '') + '. Refresh Jira before forecasting.');
+      }
+    }
     const childrenByParent = new Map<string, string[]>();
     for (const i of nodes.values()) {
       const parent = parents.get(i.key) ?? parentRefs(i)[0];
       if (typeof parent === 'string') childrenByParent.set(parent, [...(childrenByParent.get(parent) ?? []), i.key]);
     }
-    const countedNode = (i: Issue) => { const level = levelOf(i); return level !== undefined && level <= 0 && (leaves ? !childrenByParent.get(i.key)?.length : level === 0); };
+    const countedNode = (i: Issue) => {
+      const level = levelOf(i);
+      if (!leaves) return level === 0;
+      // A sprint ticket can still have children outside the visible scope.
+      return level !== undefined && level <= 0 && !childrenByParent.get(i.key)?.length && !(inSprint && i.fields.subtasks?.length);
+    };
     const narrowed = !!(releases.size || focus.periods.length || focus.issues.length);
-    let inSprint: Set<string> | undefined;
-    if (focus.periods.length) {
-      const membership = focus.current ? 'openSprints()' : `(${focus.periods.join(',')})`;
-      const result = await search(ctx, `project in (${keys.join(',')}) AND sprint in ${membership} ORDER BY key ASC`, ['project'], 5000);
-      if (!result.complete) { complete = false; warn('Jira sprint membership is incomplete. Narrow your selection before forecasting.'); }
-      inSprint = new Set(result.issues.filter(inScope).map(i => i.key));
-      if (!inSprint.size) warn(focus.current ? 'No visible issues in active sprints. Check the board or choose a specific sprint.' : 'No visible issues in the selected sprints.');
-    }
     const releaseWork = new Set([...nodes.values()].filter((i) => countedNode(i) && (!inSprint || inSprint.has(i.key)) && focus.accepts(i.key) && (!releases.size || i.fields.fixVersions?.some((v: { id: string }) => releases.get(issueProject(i))?.has(String(v.id))))).map((i) => i.key));
     const outside = focus.mode === 'exclude' ? [] : focus.issues.filter(key => !releaseWork.has(key));
     if (outside.length) warn(`Not counted under the current project, hierarchy, sprint, release and counting rules: ${outside.join(', ')}.`);
@@ -805,7 +991,10 @@ export const jiraTracker: Tracker = {
       if (issues) issues.push(issue);
       else issuesByRoot.set(root, [issue]);
     }
-    const featureRoots = [...rootIssues, ...[...other].map(([project, issues]): Issue => ({ key: `other:${project}`, fields: { summary: `Other work in ${issues[0].fields.project?.name ?? project}`, project: issues[0].fields.project ?? { key: project, name: project }, issuetype: { hierarchyLevel: 1 }, status: { statusCategory: { key: 'new' } } } }))].filter((root) => releaseScope.has(root.key) || issuesByRoot.has(root.key));
+    // Keep just the roots that own counted sprint work. An ancestor may
+    // be present only as context for a separately selected child epic.
+    const sprintRoots = inSprint && new Set([...releaseWork].map(key => rootOf.get(key)));
+    const featureRoots = [...rootIssues.map(root => nodes.get(root.key)!), ...[...other].map(([project, issues]): Issue => ({ key: `other:${project}`, fields: { summary: `Other work in ${issues[0].fields.project?.name ?? project}`, project: issues[0].fields.project ?? { key: project, name: project }, issuetype: { hierarchyLevel: 1 }, status: { statusCategory: { key: 'new' } } } }))].filter((root) => sprintRoots ? sprintRoots.has(root.key) : releaseScope.has(root.key) || issuesByRoot.has(root.key));
     if (!complete && !featureRoots.length) throw new Error(`Jira scope is incomplete. ${[...warnings].join(' ')}`);
     const itemsFor = (root: Issue) => issuesByRoot.get(root.key) ?? (levelOf(root) === 0 ? [root] : []);
     const fieldsByProject = new Map<string, Set<string>>();
@@ -853,7 +1042,11 @@ export const jiraTracker: Tracker = {
       const capacity = capacityFor(i);
       const category = f.status?.statusCategory?.key;
       const jiraStatusCategory = category === 'new' || category === 'indeterminate' || category === 'done' ? category : undefined;
-      return { id: i.key, jiraStatusCategory, canonicalId: `jira:${site}:${i.key}`, title: String(f.summary ?? i.key), sp, estimateUnit: points ? `Jira ${project} / ${points}${capacity.suffix}` : undefined, estimateField, capacityGroup: capacity.id, parentId: parents.get(i.key) ?? parentRefs(i)[0], container, depends: blockers(f.issuelinks, sides).filter((k) => k !== i.key), status, rawStatus: f.status?.name ?? '', url: `${site}/browse/${i.key}`, doneAt: status === 'done' ? time(f.resolutiondate) ?? time(f.statuscategorychangedate) : undefined, startedAt: status === 'active' || status === 'review' ? time(f.statuscategorychangedate) : undefined, updatedAt: time(f.updated), assignee: f.assignee?.displayName, type: f.issuetype?.name };
+      const jiraSprints = ids.sprint && sprintMetadata(f[ids.sprint], focus)?.filter(s => !activeIds || activeIds.includes(s.id));
+      const jiraFlagged = focus.periods.length && ids.flagged && Array.isArray(f[ids.flagged])
+        && f[ids.flagged].some((v: { value?: unknown }) => v?.value === 'Impediment');
+      const jiraIssueId = typeof i.id === 'string' && /^[1-9]\d{0,18}$/.test(i.id) ? i.id : undefined;
+      return { id: i.key, ...(jiraIssueId && { jiraIssueId }), jiraStatusCategory, ...(jiraSprints && { jiraSprints }), ...(jiraFlagged && { jiraFlagged: true }), canonicalId: `jira:${site}:${i.key}`, title: String(f.summary ?? i.key), sp, estimateUnit: points ? `Jira ${project} / ${points}${capacity.suffix}` : undefined, estimateField, capacityGroup: capacity.id, parentId: parents.get(i.key) ?? parentRefs(i)[0], container, depends: blockers(f.issuelinks, sides).filter((k) => k !== i.key), status, rawStatus: typeof f.status?.name === 'string' ? f.status.name.trim() : '', url: `${site}/browse/${i.key}`, doneAt: status === 'done' ? time(f.resolutiondate) ?? time(f.statuscategorychangedate) : undefined, startedAt: status === 'active' || status === 'review' ? time(f.statuscategorychangedate) : undefined, updatedAt: time(f.updated), assignee: f.assignee?.displayName, type: f.issuetype?.name };
     };
     return featureRoots.map((e): TrackerFeature => {
       const isOther = e.key.startsWith('other:');
@@ -867,14 +1060,23 @@ export const jiraTracker: Tracker = {
       const items = itemsFor(e);
       const tickets = items.map(ticket);
       const linksIncomplete = (!isOther && !Array.isArray(e.fields.issuelinks)) || items.some(item => !Array.isArray(item.fields.issuelinks));
+      const hasStatus = tickets.every(t => t.container || !!t.jiraStatusCategory);
       const missingDates = tickets.some((t) => !t.container && t.status === 'done' && !t.doneAt);
       const missingCapacity = tickets.some((t) => !t.container && unknownCapacity.has(t.id));
       const outsideRelease = narrowed ? [...new Set([...blockers(e.fields.issuelinks, sides), ...tickets.filter((t) => !t.container).flatMap((t) => t.depends ?? [])])].filter((key) => !releaseWork.has(key) && (!nodes.has(key) || !['done', 'dropped'].includes(statusOf(nodes.get(key)!.fields)))) : [];
       const cancelledScope = statusOf(e.fields) === 'dropped' && tickets.some((t) => !t.container && t.status !== 'done' && t.status !== 'dropped');
       const nestedSelection = rootIssues.some((child) => child.key !== e.key && parentRefs(child).includes(e.key));
       const estimateNotices = [...new Set(items.map((item) => estimateWarnings.get(issueProject(item))).filter((warning): warning is string => !!warning))];
-      const featureWarnings = [...warnings, ...estimateNotices, ...(linksIncomplete ? ['Jira omitted issue links for part of this scope. Check field visibility before relying on dependency order.'] : []), ...(missingDates ? ['Completed Jira work is missing completion dates; forecast history is incomplete.'] : []), ...(outsideRelease.length ? [`Jira prerequisites outside the selected ${releases.size ? 'release ' : ''}scope are unfinished or unreadable (${outsideRelease.join(', ')}). Their delay is unknown; forecast dates are withheld.`] : []), ...(cancelledScope ? ['This feature is cancelled while child work remains open. Review its scope before forecasting.'] : []), ...(nestedSelection ? ['Selected feature work types overlap hierarchy levels. Descendants are allocated to the closest selected feature; this parent scope is incomplete.'] : [])];
-      return { id: isOther ? `jira:${site}:${e.key}` : `jira:${e.key}`, key: isOther ? `${project.key}-OTHER` : e.key, title: String(e.fields.summary ?? e.key), area: groups.map((g) => g.label).join(' / ') || undefined, areaId: groups.map((g) => g.id).sort().join('|') || undefined, groups, url: isOther ? `${site}/issues/?jql=${encodeURIComponent(`project = ${project.key}`)}` : `${site}/browse/${e.key}`, tickets, hasStatus: true, open: isOther ? tickets.some((t) => t.status !== 'done' && t.status !== 'dropped') : e.fields.status?.statusCategory?.key !== 'done', liveStatus: true, ...(linksIncomplete ? { dependencyLinksIncomplete: true } : {}), scopeComplete: complete && !cancelledScope && !nestedSelection, historyComplete: complete && !missingDates && !missingCapacity && !outsideRelease.length && !cancelledScope && !nestedSelection, warnings: featureWarnings, dependsOn: blockers(e.fields.issuelinks, sides).map((k) => `jira:${k}`), updatedAt: isOther ? Math.max(...tickets.map((t) => t.updatedAt ?? 0)) || undefined : time(e.fields.updated) };
+      const featureWarnings = [
+        ...warnings, ...estimateNotices,
+        ...(!hasStatus ? ['Jira omitted a workflow category. Open and completed totals are unavailable. Check the status field in Jira and refresh.'] : []),
+        ...(linksIncomplete ? ['Jira omitted issue links for part of this scope. Check field visibility before relying on dependency order.'] : []),
+        ...(missingDates ? ['Completed Jira work is missing completion dates; forecast history is incomplete.'] : []),
+        ...(outsideRelease.length ? [`Jira prerequisites outside the selected ${releases.size ? 'release ' : ''}scope are unfinished or unreadable (${outsideRelease.join(', ')}). Their delay is unknown; forecast dates are withheld.`] : []),
+        ...(cancelledScope ? ['This feature is cancelled while child work remains open. Review its scope before forecasting.'] : []),
+        ...(nestedSelection ? ['Selected feature work types overlap hierarchy levels. Descendants are allocated to the closest selected feature; this parent scope is incomplete.'] : []),
+      ];
+      return { id: isOther ? `jira:${site}:${e.key}` : `jira:${e.key}`, key: isOther ? `${project.key}-OTHER` : e.key, title: String(e.fields.summary ?? e.key), area: groups.map((g) => g.label).join(' / ') || undefined, areaId: groups.map((g) => g.id).sort().join('|') || undefined, groups, url: isOther ? `${site}/issues/?jql=${encodeURIComponent(`project = ${project.key}`)}` : `${site}/browse/${e.key}`, tickets, hasStatus, open: isOther ? tickets.some((t) => t.status !== 'done' && t.status !== 'dropped') : e.fields.status?.statusCategory?.key !== 'done', liveStatus: true, ...(linksIncomplete ? { dependencyLinksIncomplete: true } : {}), scopeComplete: complete && hasStatus && !cancelledScope && !nestedSelection, historyComplete: complete && hasStatus && !missingDates && !missingCapacity && !outsideRelease.length && !cancelledScope && !nestedSelection, warnings: featureWarnings, dependsOn: blockers(e.fields.issuelinks, sides).map((k) => `jira:${k}`), updatedAt: isOther ? Math.max(...tickets.map((t) => t.updatedAt ?? 0)) || undefined : time(e.fields.updated) };
     });
   },
 };

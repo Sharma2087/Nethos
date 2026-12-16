@@ -42,7 +42,7 @@ const files = (d: NonNullable<CleanupItem['dirty']>) =>
  * Checkouts to tidy away and checkouts holding work nobody is on. Nethos runs nothing here: each
  * row carries the git command to copy, and git itself refuses to remove a checkout that changed since.
  */
-export function CleanupList({ project, notify, loaded }: { project: string; notify: (m: string) => void; loaded: (n: number) => void }) {
+export function CleanupList({ project, notify, loaded, branch }: { project: string; notify: (m: string) => void; loaded?: (n: number) => void; branch?: string }) {
   const [view, setView] = useState<CleanupView>();
   const [err, setErr] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -52,15 +52,15 @@ export function CleanupList({ project, notify, loaded }: { project: string; noti
     setBusy(true);
     setErr(undefined);
     try {
-      const v = await api.cleanup(project, force);
-      setView(v);
-      loaded(v.remove.length + v.forgotten.length + v.missing.length);
+      const v = await api.cleanup(project, force || !!branch, branch);
+      setView(branch ? {...v,remove:v.remove.filter(item=>item.branch===branch),missing:[],forgotten:[],prune:undefined} : v);
+      loaded?.(v.remove.length + v.forgotten.length + v.missing.length);
     } catch (e) {
       setErr(String((e as Error).message));
     } finally {
       setBusy(false);
     }
-  }, [project, loaded]);
+  }, [project, loaded, branch]);
   useEffect(() => {
     setView(undefined);
     load();
@@ -86,7 +86,7 @@ export function CleanupList({ project, notify, loaded }: { project: string; noti
   if (!view)
     return (
       <div className="empty">
-        <Spinner /> Checking every checkout of this project. The first check can take half a minute.
+        <Spinner /> {branch ? 'Checking this checkout…' : 'Checking all project checkouts…'}
       </div>
     );
   const { forgotten, missing } = view;
@@ -96,11 +96,22 @@ export function CleanupList({ project, notify, loaded }: { project: string; noti
   const remove = owner && owners.has(owner) ? view.remove.filter((i) => i.owner === owner) : view.remove;
   const when = ago(view.checkedAt);
 
+  if (branch) return <div className="cleanup">
+    <div className="cl-note">
+      {nothing ? 'No clean checkout verified as idle for a day.' : 'Clean and idle for at least a day. Removing the checkout keeps the branch.'}
+      <button type="button" className="btn small ghost" disabled={busy} onClick={()=>load(true)}>{busy ? 'Checking…' : 'Recheck'}</button>
+    </div>
+    {remove.map(item=><div className="cl-note" key={item.path}>
+      <code title={item.path} style={{overflowWrap:'anywhere'}}>{tildify(item.path)}</code>
+      <button type="button" className="btn small" disabled={busy} title={item.command}
+        onClick={()=>copy(item.command!, 'the command')}>Copy command</button>
+    </div>)}
+  </div>;
   return (
     <div className="cleanup">
       <div className="cl-note">
         <span>
-          Nethos never removes anything. Copy a command and run it yourself; git refuses to remove a checkout with changes, and the branch always stays.
+          Review the path before running a command. Removing a checkout keeps the branch.
         </span>
         <span className="spacer" />
         <span className="muted num">
@@ -111,16 +122,16 @@ export function CleanupList({ project, notify, loaded }: { project: string; noti
         </button>
       </div>
 
-      {nothing && <div className="empty">Nothing to clean up. Every checkout is in use, has work on it that base lacks, or changed today.</div>}
+      {nothing && <div className="empty">No checkouts eligible for cleanup.</div>}
 
       {view.remove.length > 0 && (
         <section className="cl-section">
           <div className="cl-head">
             <div>
               <div className="cl-title">
-                Safe to remove <span className="n">{view.remove.length}</span>
+                Review for cleanup <span className="n">{view.remove.length}</span>
               </div>
-              <div className="muted cl-sub">Clean, everything on it is already on base, and nothing moved in it for a day.</div>
+              <div className="muted cl-sub">All commits are in the local target. These checkouts are clean and idle for at least a day.</div>
             </div>
             <span className="spacer" />
             {owners.size > 1 && (
@@ -135,9 +146,9 @@ export function CleanupList({ project, notify, loaded }: { project: string; noti
                 ))}
               </div>
             )}
-            <button className="btn small" onClick={() => copy(remove.map((i) => i.command).join('\n'), `${remove.length} commands`)}>
+            {remove.length > 1 && <button className="btn small" disabled={busy} onClick={() => copy(remove.map((i) => i.command).join('\n'), `${remove.length} commands`)}>
               Copy all {remove.length}
-            </button>
+            </button>}
           </div>
           <div className="cl-rows">
             {remove.map((i) => (
@@ -148,7 +159,7 @@ export function CleanupList({ project, notify, loaded }: { project: string; noti
                 <span className="muted num cl-ago" title={new Date(i.touchedAt).toLocaleString()}>
                   {ago(i.touchedAt)}
                 </span>
-                <button className="btn small ghost" title={i.command} onClick={() => copy(i.command!, 'the command')}>
+                <button className="btn small ghost" disabled={busy} title={i.command} onClick={() => copy(i.command!, 'the command')}>
                   Copy
                 </button>
               </div>

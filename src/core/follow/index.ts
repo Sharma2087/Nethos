@@ -14,6 +14,7 @@ import { claudeBinary } from '../agent/cli';
 import { sharedBrief } from '../shared-context';
 import { ReadingRoom, lookupItem, suggestionProvider } from './reader';
 import type { InboxRequest, ItemRef } from './types';
+import { jiraChoices, jiraHost, jiraAction, parseChange } from './jira';
 import { connectedDetail, limitParts, readCatalog, lookupChannels, lookupWorkspaces, checkConnected, cleanScope } from './connected';
 import type { ReadPreview } from './types';
 import { directConversation, checkSlack, testSlack } from './slack';
@@ -57,8 +58,15 @@ function read(p: Project): FollowFile {
 
 function write(p: Project, f: FollowFile): void {
   mkdirSync(path.dirname(file(p)), { recursive: true });
-  // Done marks older than a month have nothing left to hide.
-  for (const [id, at] of Object.entries(f.done)) if (at < Date.now() - 30 * DAY) delete f.done[id];
+  // A sprint can contain work last updated months ago. Its timestamp is the
+  // issue version the user dismissed, not the date they marked it done.
+  const retained = new Set(f.items.map(item => item.id));
+  const cutoff = Date.now() - 30 * DAY;
+  const expired = Object.keys(f.done).filter(id => f.done[id] < cutoff && !retained.has(id));
+  if (expired.length && p.id !== EVERYWHERE) {
+    for (const item of read(EVERYWHERE_PROJECT).items) retained.add(item.id);
+  }
+  for (const id of expired) if (!retained.has(id)) delete f.done[id];
   // Whole or not at all: a crash mid-write leaves the previous file.
   const tmp = `${file(p)}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(f, null, 2), { mode: 0o600 });
@@ -157,6 +165,48 @@ export class Follower extends EventEmitter {
 
   async catalog(id: string, refresh: boolean) {
     return readCatalog((await this.project(id)).root,refresh);
+  }
+
+  async jiraOptions(id:string, site:unknown, key:unknown) {
+    const scope=cleanScope({service:'jira',site,key});
+    if (scope.service!=='jira') throw new Error('Choose a Jira project.');
+    return jiraHost((await this.project(id)).root,undefined,
+      client=>jiraChoices(scope,client.call,client.supports('atlassian.executeRead','inputs')));
+  }
+
+  async issue(id:string, ref:ItemRef, request?:unknown) {
+    const p=await this.project(id);
+    const find=()=> {
+      const file=read(p);
+      const item=file.items.find(i=>i.id===ref.id && i.at===ref.at && i.jira && visible(file,i));
+      const source=item && file.sources.find(s=>s.id===item.sourceId && s.kind==='codex');
+      const status=source && file.status[source.id];
+      if (!item || !source?.binding || status?.error || status?.refreshNeeded) throw new Error('Refresh this Jira view first.');
+      return {item,source};
+    };
+    const saved=find();
+    const {source,item}=saved;
+    const {scope:stored,fingerprints}=source.binding!;
+    const scope=cleanScope(stored);
+    if (scope.service!=='jira') throw new Error('Choose a Jira issue.');
+    const key=p.id+':'+source.id;
+    if (this.running.has(key)) throw new Error('This source is busy. Try again after the update.');
+    const change=request===undefined ? undefined : parseChange(request);
+    if (change) this.running.add(key);
+    try {
+      const result=await jiraHost(p.root,fingerprints,client=>jiraAction(client,scope,item,change,
+        ()=>JSON.stringify(find())===JSON.stringify(saved)));
+      if (!change) return result;
+    } finally {
+      if (change) this.running.delete(key);
+    }
+    await this.check(p,source.id);
+    const after=read(p);
+    const updated=after.items.find(i=>i.id===item.id);
+    if (after.status[source.id]?.error || (updated && (change.action==='assign' ?
+        updated.jira?.unassigned : updated.jira?.points!==change.points)))
+      throw new Error('Jira confirmed the update. Refresh this view after Jira finishes indexing.');
+    return this.view(id);
   }
 
   async workspaces(id:string) {
@@ -259,7 +309,8 @@ export class Follower extends EventEmitter {
     if (ttl <= 0) throw new Error('The read took too long. Preview this source again.');
     setTimeout(() => this.previews.delete(key), ttl).unref();
     this.previews.set(key,{project:projectId,root:p.root,before:JSON.stringify(previous),source,items,at,coverage:result.coverage});
-    return { key, sourceId:source.id, examples:items.slice(0,3), count:items.length, summary:[source.label, result.identity, source.lookbackDays+' days'].filter(Boolean).join(' · '), coverage:result.coverage };
+    const jira=source.binding?.scope.service==='jira' ? source.binding.scope : undefined;
+    return { key, ...(jira?.sprints && {sprints:jira.sprints}), sourceId:source.id, examples:jira ? items : items.slice(0,3), count:items.length, summary:[source.label, result.identity, jira?.allDates ? 'All dates' : source.lookbackDays+' days'].filter(Boolean).join(' · '), coverage:result.coverage };
   }
 
   async apply(projectId: string, key: string) {

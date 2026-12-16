@@ -8,13 +8,14 @@ import { hasRepositoryDates, ticketIdentity } from './population';
 
 export interface FeatureEvent {
   id: string;
+  kind: 'completion' | 'start' | 'landing' | 'patch';
   at: number;
   label: string;
   detail: string;
   url?: string;
 }
 
-type TimelineFeature = Pick<FeatureView, 'id' | 'key' | 'tracker' | 'branches' | 'tickets'>;
+type TimelineFeature = Pick<FeatureView, 'id' | 'key' | 'tracker' | 'branches' | 'includedBranches' | 'tickets'>;
 
 export function featureTimeline(feature: TimelineFeature, features: TimelineFeature[], landings: Landed[], now = Date.now()): FeatureEvent[] {
   const events = new Map<string, FeatureEvent>();
@@ -40,6 +41,7 @@ export function featureTimeline(feature: TimelineFeature, features: TimelineFeat
     const repository = hasRepositoryDates(feature.tracker, ticket);
     events.set(identity, {
       id: identity,
+      kind: completed ? 'completion' : 'start',
       at: (completed ? ticket.doneAt : ticket.startedAt)!,
       label: completed
         ? repository ? 'Completion recorded in repository' : 'Completed in tracker'
@@ -50,16 +52,30 @@ export function featureTimeline(feature: TimelineFeature, features: TimelineFeat
   }
   for (const landing of landings) {
     if (!valid(landing.at)) continue;
-    const explicit = feature.branches.includes(landing.branch);
+    const explicit = feature.branches.includes(landing.branch) || feature.includedBranches?.includes(landing.branch);
     const linked = [...branchTicketIds(landing.branch), ...ticketIds(landing.subject ?? '')].some((key) => keys.has(key.toUpperCase()));
     if (!explicit && !linked) continue;
     const id = `git:${landing.sha || landing.branch + ':' + landing.at}`;
     events.set(id, {
       id,
+      kind: landing.how === 'copy' ? 'patch' : 'landing',
       at: landing.at,
       label: landing.how === 'copy' ? 'Patch on base · original commit date' : 'Landed on base',
       detail: `${landing.branch || landing.subject || 'Commit'}${landing.sha ? ` · ${landing.sha.slice(0, 8)}` : ''}`,
     });
   }
   return [...events.values()].sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
+}
+
+/** Count the full, deduplicated timeline. A copied patch only dates the original commit. */
+export function recentFeatureActivity(events: readonly FeatureEvent[], now = Date.now()) {
+  const since = now - 7 * 86_400_000;
+  let completed = 0;
+  let landed = 0;
+  for (const event of events) {
+    if (event.at < since || event.at > now) continue;
+    if (event.kind === 'completion') completed++;
+    if (event.kind === 'landing') landed++;
+  }
+  return { completed, landed };
 }

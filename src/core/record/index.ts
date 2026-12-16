@@ -9,17 +9,19 @@ import crypto from 'node:crypto';
 import type { Engine } from '../engine';
 import type { Coordinator } from '../coord';
 import type { Phase, ThreadView } from '../coord/types';
-import { readDecisions } from '../coord/store';
+import { sentDecisions } from '../coord/store';
 import type { Branch, Project, Session, Snapshot } from '../types';
-import { commitsBetween, comparisonBase, diffStat } from '../git';
+import { commitsBetween, comparisonInputs, diffStat } from '../git';
 import { CI_PROVIDERS, readCiToken, type CiTarget } from '../health/ci';
 import { branchCi, type BranchCi } from '../health/branches';
+import { healthRoutes } from '../health/routes';
 import { knownHealth } from '../health';
 import { isOpen, isReady } from '../lifecycle';
 import { conflicts, mergeTreeWorks, sandbox } from '../work/integration';
 import { DAY, MINUTE, clipEnds, git, pool } from '../util';
 import { activeClaims, claimExpiry, computeOverlaps, gather, overlapsFor, pairKey, touching, type BranchWork } from './overlap';
 import { ciCheck, collisionCheck, committedCheck, judgeReady, mergeCheck, threadCheck } from './ready';
+import { heldFor, mergeNotice } from '../merge-priority';
 import { mismatches } from './packet';
 import { agentsMdSection, cleanNote, cleanReport, fromDecision, fromNote, latestReport, mayAddNote, plain, searchDecisions } from './notes';
 import { rankNeeds } from './needs';
@@ -127,8 +129,9 @@ export class WorkRecord {
         try {
           const c = await this.compute(p, sessions);
           const ready = p.branches.filter((b) => b.state === 'ready').map((b) => b.name);
-          const evidence = ready.length ? await this.evidence(p, sessions, ready, c) : new Map<string, RecordReadiness>();
-          if (!this.baseIsCurrent(p)) continue;
+          // Cache Git evidence independently of the mutable merge order. Engine.judge overlays the current hold.
+          const evidence = ready.length ? await this.evidence(p, sessions, ready, c, false, false) : new Map<string, RecordReadiness>();
+          if (!this.inputsAreCurrent(p) || c.base !== comparisonInputs(p)) continue;
           this.engine.applyRecord(p.id, { overlaps: c.published, evidence: new Map([...evidence].map(([name, r]) => [name, { head: r.head, verdict: r.verdict, summary: r.summary }])) });
         } catch (e) {
           console.error(`[nethos] record: ${p.name}`, e);
@@ -208,7 +211,7 @@ export class WorkRecord {
 
   async decisions(ref: string, q: { q?: string; branch?: string; limit?: number } = {}): Promise<RecordEnvelope & { decisions: RecordDecision[] }> {
     const { project } = await this.scope(ref);
-    return { ...envelope(project), decisions: searchDecisions(readDecisions(project), this.notes(project), { ...q, kinds: ['decision', 'risk'] }) };
+    return { ...envelope(project), decisions: searchDecisions(sentDecisions(project), this.notes(project), { ...q, kinds: ['decision', 'risk'] }) };
   }
 
   async note(input: { cwd: string; thread?: string; kind?: unknown; text?: unknown; requestId?: unknown }): Promise<RecordEnvelope & { ok: boolean; message: string }> {
@@ -259,7 +262,7 @@ export class WorkRecord {
   async agentsMd(ref: string, ids: string[]): Promise<RecordEnvelope & { text: string; count: number }> {
     const { project } = await this.scope(ref);
     const want = new Set(ids.slice(0, 200));
-    const all = [...readDecisions(project).map(fromDecision), ...this.notes(project).map(fromNote)];
+    const all = [...sentDecisions(project).map(fromDecision), ...this.notes(project).map(fromNote)];
     const picked = want.size ? all.filter((d) => want.has(d.id)) : all.filter((d) => d.source === 'you').sort((a, b) => b.at - a.at).slice(0, 25);
     return { ...envelope(project), text: agentsMdSection(picked), count: picked.length };
   }
@@ -270,31 +273,39 @@ export class WorkRecord {
     return readRecord<RecordClaim>(project.slug, 'claims');
   }
 
-  private baseIsCurrent(project: Project): boolean {
+  private inputsAreCurrent(project: Project): boolean {
     const current = this.engine.snapshot?.projects.find((p) => p.id === project.id);
-    return !!current && comparisonBase(current) === comparisonBase(project);
+    return !!current && comparisonInputs(current) === comparisonInputs(project);
   }
 
   private cachedComparison(project: Project): Computed | undefined {
     const hit = this.computed.get(project.id);
-    return hit?.base === comparisonBase(project) ? hit : undefined;
+    return hit?.base === comparisonInputs(project) ? hit : undefined;
   }
 
-  /** Compare work against this base. Changes within one comparison are coalesced for a minute. */
+  /** Compare work against this base. Coalesce scans for a minute only while the same tips remain current. */
   private compute(project: Project, sessions: Map<string, Session>, extra: string[] = [], force = false): Promise<Computed> {
     const now = Date.now();
-    const base = comparisonBase(project);
+    const base = comparisonInputs(project);
     const hit = this.cachedComparison(project);
     const want = [...new Set([...project.branches.filter((b) => b.state === 'ready').map((b) => b.name), ...extra])].sort();
     const claims = this.claims(project);
     const key = JSON.stringify([
       project.branches.map((b) => [b.name, b.head, b.state, b.dirty]),
       project.worktrees.map((w) => w.status?.checkedAt ?? 0),
+      project.sessionIds.flatMap(id => {
+        const s = sessions.get(id);
+        return s?.kind === 'main' && !s.closed && (s.live || now - s.updatedAt < DAY)
+          ? [[s.id,s.branch,s.reportedBranch,s.live,s.status?.status]] : [];
+      }),
       claims.length,
       want,
     ]);
     const covered = hit && extra.every((n) => hit.works.some((w) => w.branch === n) || !project.branches.some((b) => b.name === n && b.exists));
-    if (hit && covered && !force && (hit.key === key || (!extra.length && now - hit.at < MINUTE))) return Promise.resolve(hit);
+    // An incomplete Git response is retryable. The commit-pair cache still
+    // handles the successful comparisons when a scan needs another attempt.
+    const incomplete = hit?.all.some(o => o.merge === 'unknown' && o.severity === 'same-files' && o.a.head && o.b.head);
+    if (hit && covered && !force && !incomplete && (hit.key === key || (!extra.length && now - hit.at < MINUTE))) return Promise.resolve(hit);
     const running = this.computing.get(project.id);
     if (running?.base === base && !extra.length && !force) return running.run;
     const run = (async (): Promise<Computed> => {
@@ -314,7 +325,7 @@ export class WorkRecord {
       const published = all.filter((o) => o.a.threads.length > 0 && o.b.threads.length > 0);
       return { base, at: now, tookMs: Date.now() - now, key, works, all, published, uncheckedPeers };
     })().then((c) => {
-      if (this.baseIsCurrent(project) && this.computing.get(project.id)?.run === run) {
+      if (base === comparisonInputs(project) && this.inputsAreCurrent(project) && this.computing.get(project.id)?.run === run) {
         this.track(project, c.published, now);
         this.computed.set(project.id, c);
       }
@@ -431,7 +442,7 @@ export class WorkRecord {
    * check that already reads it. A private repository with no token gets no request at all.
    */
   private async ciAllowed(project: Project, targets: CiTarget[]): Promise<boolean> {
-    if (knownHealth(project)?.ci.some((c) => c.connected && !c.error)) return true;
+    if (knownHealth(project)?.ci.some((c) => c.access?.via==='direct' && c.connected && !c.error)) return true;
     for (const t of targets) {
       let hit = this.tokens.get(t.host);
       if (!hit || Date.now() - hit.at > 10 * MINUTE) {
@@ -445,9 +456,11 @@ export class WorkRecord {
 
   private async ci(project: Project, names: string[]): Promise<Map<string, { rows?: BranchCi[]; skipped?: string }>> {
     const out = new Map<string, { rows?: BranchCi[]; skipped?: string }>();
-    const targets = this.targets(project);
+    const configured = this.targets(project);
+    const targets = configured.filter(t=>healthRoutes.route(project,t).via==='direct');
     if (!targets.length) {
-      for (const n of names) out.set(n, { skipped: 'no CI for this repository' });
+      const skipped = configured.length ? 'open branch checks require direct read access' : 'no CI for this repository';
+      for (const n of names) out.set(n, { skipped });
       return out;
     }
     const heads = new Map(project.branches.map((b) => [b.name, b.head]));
@@ -481,7 +494,7 @@ export class WorkRecord {
     return { session, phase: (await this.coord.phaseNow(session).catch(() => undefined))?.phase, view };
   }
 
-  private async evidence(project: Project, sessions: Map<string, Session>, names: string[], c: Computed, includePaths = false): Promise<Map<string, RecordReadiness>> {
+  private async evidence(project: Project, sessions: Map<string, Session>, names: string[], c: Computed, includePaths = false, includeOrder = true): Promise<Map<string, RecordReadiness>> {
     const out = new Map<string, RecordReadiness>();
     const branches = names.map((n) => project.branches.find((b) => b.name === n)).filter((b): b is Branch => !!b && !b.isBase);
     if (!branches.length) return out;
@@ -489,15 +502,17 @@ export class WorkRecord {
     const baseSha = project.branches.find((b) => b.isBase)?.head ?? '';
     const ci = await this.ci(project, branches.map((b) => b.name));
     const canMerge = await mergeTreeWorks();
-    const sb = canMerge && baseSha && project.commonDir ? await sandbox(project.root, project.commonDir) : undefined;
+    const sb = canMerge && baseSha && project.commonDir ? await sandbox(project.commonDir, baseSha) : undefined;
     try {
       await pool(branches, 4, async (b) => {
         const { session, phase } = await this.latest(project, sessions, views, b);
         const merged = sb && b.head ? await conflicts(sb, baseSha, b.head) : undefined;
         const row = ci.get(b.name);
+        const hold = includeOrder && heldFor(project, b.name);
         out.set(
           b.name,
           judgeReady(b.name, b.head, [
+            ...(hold ? [{ id:'order' as const, state:'fail' as const, reason:hold }] : []),
             threadCheck(session?.status?.strength === 'stale' || session?.status?.status === 'unknown' ? undefined : phase, !!session, b.sessionIds.some(id => { const s = sessions.get(id); return s?.kind === 'main' && !!s.live; })),
             committedCheck(b.dirty),
             ciCheck(row?.rows, row?.skipped),
@@ -581,7 +596,7 @@ export class WorkRecord {
     }
     const thread = session ? toThread(session, view) : undefined;
     const last = withMessage && session ? (await this.coord.phaseNow(session).catch(() => undefined))?.turn?.reply : undefined;
-    const decisions = searchDecisions(readDecisions(project), this.notes(project), { branch: b.name, limit: 10, kinds: ['decision', 'risk', 'handoff'] });
+    const decisions = searchDecisions(sentDecisions(project), this.notes(project), { branch: b.name, limit: 10, kinds: ['decision', 'risk', 'handoff'] });
     const open = [...(thread?.ask ? [`The thread is waiting on you: ${thread.ask}`] : []), ...(report?.open ?? [])];
     const overlaps = overlapsFor(c.all, b.name);
     return {
@@ -696,11 +711,12 @@ export class WorkRecord {
   }
 
   /** The same delivery as context, without computing a briefing or touching collision caches. */
-  async inbox(input: { cwd: string; thread?: string }): Promise<RecordEnvelope & { thread?: string; messages: RecordContext['messages'] }> {
+  async inbox(input: { cwd: string; thread?: string }): Promise<RecordEnvelope & { thread?: string; mergeOrder?: string; messages: RecordContext['messages'] }> {
     const { project, sessions } = await this.scope(input.cwd);
     const who = this.caller(project, sessions, input.thread);
     const waiting = this.waitingMessages(project, who, input);
-    const answer = { ...envelope(project), thread: who.session?.id, messages: waiting.map(({ id, at, text }) => ({ id, at, text })) };
+    const mergeOrder = mergeNotice(project, who.session?.branch ?? this.branchAt(project, input.cwd));
+    const answer = { ...envelope(project), ...(mergeOrder && {mergeOrder}), thread: who.session?.id, messages: waiting.map(({ id, at, text }) => ({ id, at, text })) };
     this.deliveredMessages(project, waiting, who.thread ? 'thread' : 'checkout');
     return answer;
   }
@@ -735,7 +751,7 @@ export class WorkRecord {
     const since = (b && (await this.forkedAt(project, b))) ?? Date.now() - 7 * DAY;
     const landed = (project.landed ?? []).filter((l) => l.at > since && l.branch !== branch);
     const feature = [...views.values()].find((v) => v.branch === branch && v.feature)?.feature;
-    const all = readDecisions(project);
+    const all = sentDecisions(project);
     const notes = this.notes(project);
     // Decisions about this branch first, then about the feature it belongs to.
     const mine = searchDecisions(all, notes, { branch, limit: 5, kinds: ['decision', 'risk'] });
@@ -753,6 +769,7 @@ export class WorkRecord {
       try { shared = checkInShared(latest,current,who.thread); } catch { /* Ordinary check-ins remain available. */ }
     }
     const answer: RecordContext = {
+      mergeOrder: mergeNotice(current ?? project, branch),
       ...(shared ? {shared} : {}),
       ...(reviewed.length ? {reviewedEvidence:reviewed} : {}),
       landingBrief:landingBrief(project,undefined,Date.now(),branch??''),

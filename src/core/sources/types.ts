@@ -6,9 +6,17 @@ import type { Settings } from '../settings';
 import type { ThreadContext } from './threadContext';
 
 export interface SourceContext {
+  /** Exact native thread IDs the user chose to keep past the normal date cutoff. */
+  retained?: ReadonlySet<string>;
   /** Only sessions updated at or after this time (ms). */
   since: number;
   settings: Settings;
+}
+
+export function retainedClause(column: 'id' | 'composerId', ids?: ReadonlySet<string>) {
+  if (!ids?.size) return '';
+  const values = Array.from(ids).filter(id => /^[a-z0-9_-]{1,128}$/i.test(id));
+  return values.length ? ' or ' + column + ' in (' + values.map(id => "'" + id + "'").join(',') + ')' : '';
 }
 
 /** A repository a tool knows by name (e.g. a Codex project), used to label projects. */

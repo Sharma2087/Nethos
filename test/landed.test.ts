@@ -63,7 +63,7 @@ test('what landed on base, how, and which branches never had a commit', async ()
   assert.equal(by.get('feat')?.how, 'merge');
   assert.equal(by.get('feat')?.subject, "Merge branch 'feat'");
   assert.equal(by.get('ff')?.how, 'direct', 'a fast-forward lands its own commits on base');
-  assert.equal(by.get('pick')?.how, 'copy', 'a cherry-picked copy has nothing base lacks but is not in its history');
+  assert.ok(!by.has('pick'), 'a cherry-pick must not create an inferred landing in the history');
   assert.equal(by.get('gone')?.deleted, true, 'a deleted branch is named by its merge commit');
   assert.ok(!by.has('empty') && !by.has('synced') && !by.has('main'));
 });

@@ -4,6 +4,7 @@
 import { scanObservation } from '../status-scan';
 import { threadDestinations, requestDestination } from './destinations';
 import { createHash } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import type { RecordMessage } from '../record/schema';
@@ -17,9 +18,9 @@ import { isOpen } from '../lifecycle';
 import { DAY, HOUR, HOME, clip, clipEnds } from '../util';
 import type { CoordEvent, CoordSettings, CoordView, Decision, InboxItem, Phase, ThreadDetail, ThreadMessage, ThreadView, ThreadReviewView } from './types';
 import { asksYou, parseExcerpt, phaseOf, questionText } from './phase';
-import { appendDecision, coordFiles, readDecisions, readGuidance, readState, writeGuidance, writeState, type CoordState } from './store';
+import { appendDecision, coordFiles, readDecisions, sentDecisions, readGuidance, readState, writeGuidance, writeState, type CoordState } from './store';
 import { draftReply } from './draft';
-import { deliveryChoices, mailboxActivity, canSend, sendReply, type ReplyChoice } from './deliver';
+import { deliveryChoices, mailboxActivity, canSend, sendReply, codexQueueTarget, codexQueueBinary, enqueueCodex, type ReplyChoice } from './deliver';
 import { checkChoice, effortFor, modelCatalog } from '../models';
 import { threadReview, type ReviewEvidence } from './review';
 
@@ -34,7 +35,16 @@ export function timelineText(line: string): string {
   return text.replace(/(?:^|(?<=[\s:`“]))(?:\.\/[\w./-]+|cd|git|npm|pnpm|yarn|npx|bash|sh|python3?|node|cargo|go|make|ls|rg|curl|sudo|docker|kubectl|echo|export|source|env)\s+[^\n`”]*/g,
     command => command.length > 80 ? command.slice(0, 79) + '…' : command);
 }
-const timelineEvent = (e: CoordEvent): CoordEvent => ({ ...e, text: timelineText(e.text) });
+const timelineEvent = (e: CoordEvent): CoordEvent => {
+  const text = e.kind === 'answered' ? e.text.replace(/^You answered /, 'Reply seen in ')
+    : e.kind === 'approval-handled' ? e.text.replace(/^You handled an approval in /, 'Approval prompt closed in ') : e.text;
+  return { ...e, text: timelineText(text) };
+};
+
+function currentThread(s: Session | undefined, t: ThreadView, project: string) {
+  return !!s && !s.closed && s.projectId === project && s.tool === t.tool && s.updatedAt === t.updatedAt &&
+    s.branch === t.branch && (s.worktreePath ?? s.cwd) === t.cwd;
+}
 
 const OPEN_ITEM = (i: InboxItem) => i.status === 'open' || i.status === 'handed';
 const same = (a?: string, b?: string) => !!a && !!b && a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
@@ -153,7 +163,8 @@ export class Coordinator extends EventEmitter {
     return snap.sessions.filter((s) => {
       if (!ids.has(s.id) || s.kind !== 'main' || s.closed) return false;
       // Cursor leaves its "pending action" flag on chats abandoned weeks ago; only a live thread's counts.
-      const holding = s.status?.status === 'working' || s.status?.status === 'needs-you' || !!s.busy || (!!s.waiting && !!s.live);
+      const holding = s.status?.status === 'working' || s.status?.status === 'needs-you' ||
+        s.status?.status === 'self-waiting' || !!s.busy || (!!s.waiting && !!s.live);
       const b = branches.get(s.id);
       if (b && !b.isBase && !isOpen(b) && !holding) return false;
       return holding || now - s.updatedAt < lookback;
@@ -189,7 +200,7 @@ export class Coordinator extends EventEmitter {
     const sessions = new Map(snap.sessions.map((s) => [s.id, s]));
     const activity = mailboxActivity(readCalls(), project.id);
     const history = this.record ? await this.record.projectMessages(project.id) : [];
-    return Promise.all((this.threads.get(project.id) ?? []).map(async (t) => {
+    return Promise.all((this.threads.get(project.id) ?? []).filter(t => currentThread(sessions.get(t.id), t, project.id)).map(async (t) => {
       const s = sessions.get(t.id);
       if (!s) return t;
       const deliver = await this.delivery(s, true, activity, history);
@@ -201,7 +212,7 @@ export class Coordinator extends EventEmitter {
     const branch = branchForThread(p, s.id);
     appendDecision(p, {
       v: 1,
-      source: 'you',
+      source: d.via === 'nethos' ? 'you' : undefined,
       id: `${s.id}@${d.at}`,
       threadId: s.id,
       tool: s.tool,
@@ -269,27 +280,29 @@ export class Coordinator extends EventEmitter {
         if (it.threadId !== s.id || !OPEN_ITEM(it) || it.id === itemId) continue;
         // Cursor stamps messages to the minute, so a reply to a question can read as up to a minute early.
         // Approvals are clicked, not typed: only a message after one opened answers it.
-        const answered = t?.lastAsk && t.lastAskAt && t.lastAskAt > it.at - (it.kind === 'asked' ? 60_000 : 0);
+        const answered = t?.lastAsk && t.lastAskAt && (it.requestedAt ? t.lastAskAt >= it.requestedAt :
+          t.lastAskAt > it.at - (it.kind === 'asked' ? 60_000 : 0));
         // Attribute a reply to a Nethos draft only when the transcript contains the matching answer.
         const fromDraft = (it.status === 'handed' && same(it.answer, t?.lastAsk)) || (!!it.draft && same(it.draft.answer, t?.lastAsk));
         it.closedAt = now;
         if (it.kind === 'approval') {
           it.status = 'moved-on';
           const tool = s.tool === 'claude' ? 'Claude Code' : s.tool === 'codex' ? 'Codex' : 'Cursor';
-          this.event(state, { at: now, kind: 'approval-handled', text: `You handled an approval in ${tool}: “${clip(s.title,70)}”`, threadId: s.id, tool: s.tool, branch: s.branch });
+          this.event(state, { at: now, kind: 'approval-handled', text: `Approval prompt closed in ${tool}: “${clip(s.title,70)}”`, threadId: s.id, tool: s.tool, branch: s.branch });
           if (answered) entry.logged = t!.lastAskAt;
         } else if (answered) {
-          it.status = 'answered';
+          const dispatched = it.requestedAt && same(it.answer, t?.lastAsk);
+          it.status = dispatched ? 'sent' : 'answered';
           it.answer = t!.lastAsk;
-          this.logDecision(p, s, { at: t!.lastAskAt!, question: it.question, answer: t!.lastAsk!, via: fromDraft ? 'draft' : 'tool', basis: fromDraft ? it.draft?.basis : undefined }, feature);
+          this.logDecision(p, s, { at: t!.lastAskAt!, question: it.question, answer: t!.lastAsk!, via: dispatched ? 'nethos' : fromDraft ? 'draft' : 'tool', basis: fromDraft ? it.draft?.basis : undefined }, feature);
           entry.logged = t!.lastAskAt;
-          this.event(state, { at: now, kind: 'answered', text: `You answered “${clip(s.title, 70)}”: ${clip(t!.lastAsk, 140)}`, threadId: s.id, tool: s.tool, branch: s.branch });
+          this.event(state, { at: now, kind: 'answered', text: `Reply seen in “${clip(s.title, 70)}”: ${clip(t!.lastAsk, 140)}`, threadId: s.id, tool: s.tool, branch: s.branch });
         } else {
           it.status = 'moved-on';
         }
       }
 
-      // An answer you gave in the tool to a question Nethos didn't catch open.
+      // An observed reply can be retained in history without inferring its author.
       if (t?.prior && t.lastAsk && t.lastAskAt && entry.logged !== t.lastAskAt && now - t.lastAskAt < lookback && (t.prior.question || asksYou(t.prior.reply))) {
         const sent = state.items.some((it) => it.threadId === s.id && it.status === 'sent' && same(it.answer, t.lastAsk));
         if (!sent) {
@@ -299,12 +312,13 @@ export class Coordinator extends EventEmitter {
         entry.logged = t.lastAskAt;
       }
 
-      // Open an item when the thread waits on you.
+      // A live approval can come from the tool before a transcript exists.
+      // phaseOf ignores abandoned approval flags on inactive sessions.
       let item: InboxItem | undefined;
-      if ((phase === 'asked' || phase === 'approval') && t) {
+      if (phase === 'approval' || (phase === 'asked' && t)) {
         item = state.items.find((it) => it.id === itemId);
         if (!item) {
-          const q = t.pending?.question ?? t.question;
+          const q = t?.pending?.question ?? t?.question;
           item = {
             id: itemId,
             threadId: s.id,
@@ -313,7 +327,9 @@ export class Coordinator extends EventEmitter {
             branch: s.branch,
             kind: phase,
             // For an approval, what it waits on: "a permission prompt", "a plan to accept".
-            question: phase === 'approval' ? (s.waiting ?? (t.pending?.plan ? 'a plan to accept' : 'your approval')) : questionText(t),
+            question: phase === 'approval'
+              ? (s.live ? s.waiting : undefined) ?? (t?.pending?.plan ? 'a plan to accept' : 'your approval')
+              : questionText(t!),
             options: q?.options ?? [],
             at: anchor,
             status: 'open',
@@ -367,9 +383,9 @@ export class Coordinator extends EventEmitter {
     }
 
     this.applyPriorities(p,state,views);
-    // Items for threads no longer watched (closed here, branch merged) close too.
+    // A tracking change or a missing source is not evidence that the agent moved on.
+    // Keep the original exchange for a future observation, outside the active inbox.
     const seen = new Set(sessions.map((s) => s.id));
-    for (const it of state.items) if (OPEN_ITEM(it) && !seen.has(it.threadId)) Object.assign(it, { status: 'moved-on', closedAt: now });
     state.items = state.items.filter((it) => OPEN_ITEM(it) || now - (it.closedAt ?? it.at) < KEEP_CLOSED);
     for (const id of Object.keys(state.threads)) if (!seen.has(id)) delete state.threads[id];
 
@@ -437,7 +453,8 @@ export class Coordinator extends EventEmitter {
     const state = this.stateOf(p);
     const item = itemId ? state.items.find((i) => i.id === itemId) : undefined;
     if (itemId && !item) throw new Error('That item is gone; the thread moved on.');
-    const session = item ? snap.sessions.find((s) => s.id === item.threadId) : undefined;
+    const session = item ? snap.sessions.find((s) => s.id === item.threadId && s.projectId === p.id && !s.closed) : undefined;
+    if (item && !session) throw new Error('That thread is no longer tracked.');
     return { snap, p, state, item, session };
   }
 
@@ -462,7 +479,7 @@ export class Coordinator extends EventEmitter {
       const work = await this.engine.work(p.id).catch(() => undefined);
       const threads = this.threads.get(p.id) ?? [];
       item.draft = await draftReply(
-        { engine: this.engine, project: p, session, turn, thread: threads.find((t) => t.id === session.id), others: threads, work, decisions: readDecisions(p) },
+        { engine: this.engine, project: p, session, turn, thread: threads.find((t) => t.id === session.id), others: threads, work, decisions: sentDecisions(p) },
         AbortSignal.timeout(6 * 60_000),
       );
     } catch (e) {
@@ -485,7 +502,7 @@ export class Coordinator extends EventEmitter {
     const item = this.stateOf(project).items.find(i => i.id === view.item && i.threadId === thread && i.kind === 'asked');
     if (!item || (item.status !== 'open' && item.status !== 'handed')) return;
     const content = JSON.stringify([project.id, session.nativeId, view.cwd, view.branch, view.updatedAt, item.id, item.status,
-      view.question?.text ?? view.reply ?? item.question, view.question?.options ?? item.options]);
+      view.question?.text ?? view.reply ?? item.question, view.question?.options ?? item.options, view.question?.descriptions]);
     return createHash('sha256').update(content).digest('hex');
   }
 
@@ -567,6 +584,7 @@ export class Coordinator extends EventEmitter {
     if (!item) return;
     beforeChange?.(this.engine.snapshot ?? snap);
     if (action === 'handed') this.checkCurrentItem(p,item);
+    delete item.requestedAt;
     if (action === 'handed') Object.assign(item, { status: 'handed', answer });
     else if (action === 'dismissed') Object.assign(item, { status: 'dismissed', closedAt: Date.now() });
     else Object.assign(item, { status: 'open', closedAt: undefined });
@@ -575,7 +593,6 @@ export class Coordinator extends EventEmitter {
     this.emit('changed', p.id);
   }
 
-  /** Send the answer through the tool's CLI. Only for threads no app has open, and only with sending on. */
   /** A picked model or effort must be one the thread's tool really has; the thread's own always passes. */
   private async choiceFor(s: Session, choice: ReplyChoice): Promise<ReplyChoice> {
     const picked = { model: choice.model?.trim() || undefined, effort: choice.effort?.trim() || undefined };
@@ -595,16 +612,24 @@ export class Coordinator extends EventEmitter {
     const allowed = canSend(session, this.settings.send);
     if (!allowed.ok) throw new Error(allowed.why);
     const picked = await this.choiceFor(session, choice);
-    const current = this.engine.snapshot ?? snap;
+    // The app may have opened this thread while the user was typing. Refresh before
+    // starting a second process, including when periodic scans are disabled.
+    const current = await this.engine.refresh();
     beforeDispatch?.(current);
     const latest = current.sessions.find(s => s.id === session.id);
-    if (!latest || latest.nativeId !== session.nativeId || latest.projectId !== project.id ||
+    if (!latest || latest.nativeId !== session.nativeId || latest.projectId !== project.id || latest.tool !== session.tool ||
+        !current.projects.some(p => p.id === project.id && p.sessionIds.includes(session.id)) ||
+        latest.updatedAt !== session.updatedAt || latest.branch !== session.branch ||
+        latest.reportedBranch !== session.reportedBranch ||
         (latest.worktreePath ?? latest.cwd) !== (session.worktreePath ?? session.cwd)) {
       throw new Error('The destination changed. Reopen this thread to review it.');
     }
     const delivery = canSend(latest, this.settings.send);
     if (!delivery.ok) throw new Error(delivery.why);
+    const phase = phaseOf(latest, scanObservation(latest)?.turn, Date.now(), Infinity);
+    if (phase === 'approval' || phase === 'working') throw new Error('Check the active conversation before starting another turn.');
     const log = path.join(path.dirname(coordFiles(project).state), `send-${latest.nativeId}.log`);
+    mkdirSync(path.dirname(log), { recursive: true, mode: 0o700 });
     const result = await sendReply(latest, text, log, picked);
     if (!result.ok) throw new Error(result.error);
   }
@@ -612,15 +637,16 @@ export class Coordinator extends EventEmitter {
   async send(projectId: string, itemId: string, answer: string, choice: ReplyChoice = {}, beforeDispatch?: (snapshot: Snapshot) => void): Promise<void> {
     const { snap, p, state, item, session } = await this.find(projectId, itemId);
     if (!item || !session) throw new Error('That thread is no longer tracked.');
+    if (item.kind !== 'asked' || !answer.trim()) throw new Error('Only a written reply to a question can start a turn.');
+    const requestedAt = Date.now();
     await this.dispatch(p, snap, session, answer, choice, current => {
       beforeDispatch?.(current);
       this.checkCurrentItem(p,item);
     });
     const now = Date.now();
-    Object.assign(item, { status: 'sent', answer, closedAt: now });
-    const feature = this.threads.get(p.id)?.find((t) => t.id === session.id)?.feature;
-    this.logDecision(p, session, { at: now, question: item.question, answer, via: 'nethos', basis: item.draft?.basis }, feature);
-    this.event(state, { at: now, kind: 'sent', text: `Sent to “${clip(session.title, 70)}”: ${clip(answer, 140)}`, threadId: session.id, tool: session.tool, branch: session.branch });
+    if (OPEN_ITEM(item)) Object.assign(item, { status: 'handed', answer, requestedAt });
+    this.applyPriorities(p, state, this.threads.get(p.id) ?? []);
+    this.event(state, { at: now, kind: 'sent', text: `Turn requested in “${clip(session.title, 70)}”`, threadId: session.id, tool: session.tool, branch: session.branch });
     writeState(p, state);
     this.emit('changed', p.id);
   }
@@ -637,12 +663,38 @@ export class Coordinator extends EventEmitter {
     if (!s || !p) throw new Error('That thread is no longer tracked.');
     if (!text.trim()) throw new Error('Write a message first.');
     const state = this.stateOf(p);
-    const open = state.items.find((it) => it.threadId === s.id && it.status === 'open' && it.kind === 'asked');
+    const open = state.items.find((it) => it.threadId === s.id && OPEN_ITEM(it) && it.kind === 'asked');
     if (open) return this.send(p.id, open.id, text, choice, beforeDispatch);
     await this.dispatch(p, snap, s, text, choice, beforeDispatch);
-    this.event(state, { at: Date.now(), kind: 'sent', text: `Sent to “${clip(s.title, 70)}”: ${clip(text, 140)}`, threadId: s.id, tool: s.tool, branch: s.branch });
+    this.event(state, { at: Date.now(), kind: 'sent', text: `Turn requested in “${clip(s.title, 70)}”`, threadId: s.id, tool: s.tool, branch: s.branch });
     writeState(p, state);
     this.emit('changed', p.id);
+  }
+
+  /** Queue a follow-up without resuming Codex or marking an open question answered. */
+  async queueCodex(thread: string, target: string, text: string, beforeDispatch: (snapshot: Snapshot) => void) {
+    const snapshot = await this.engine.current();
+    const validate = (snap: Snapshot, phase: ThreadDetail['phase']) => {
+      beforeDispatch(snap);
+      const session = snap.sessions.find(x => x.id === thread);
+      const project = session && snap.projects.find(x => x.id === session.projectId && x.sessionIds.includes(thread));
+      if (!this.settings.send || !session || !project || !target || target !== codexQueueTarget(session, phase))
+        throw new Error('The thread or delivery method changed. Refresh before queueing.');
+      return { session, project };
+    };
+    const { session } = validate(snapshot, 'quiet');
+    const [bin, turn] = await Promise.all([codexQueueBinary(), this.turnOf(session)]);
+    if (!bin) throw new Error('This Codex CLI does not support queueing. Refresh the thread.');
+    const phase = phaseOf(session, turn, Date.now(), Infinity);
+    const { session: current, project } = validate(this.engine.snapshot ?? snapshot, phase);
+    if (current.updatedAt !== session.updatedAt || this.threads.get(project.id)?.some(t =>
+      t.id === thread && currentThread(current,t,project.id) && t.phase === 'approval'))
+      throw new Error('The thread changed. Review it before queueing.');
+    await enqueueCodex(bin, current, text);
+    const state = this.stateOf(project);
+    this.event(state, { at: Date.now(), kind: 'queued', text: `Queued in Codex for “${clip(current.title,70)}”`, threadId: thread, tool: current.tool, branch: current.branch });
+    writeState(project, state);
+    this.emit('changed', project.id);
   }
 
   /** One thread in full: where it stands, its last exchange, and whether a reply can be sent. */
@@ -653,19 +705,39 @@ export class Coordinator extends EventEmitter {
     const p = snap.projects.find((x) => x.id === s.projectId);
     const branch = p && branchForThread(p, s.id);
     const cachedView = p ? this.threads.get(p.id)?.find((t) => t.id === s.id) : undefined;
-    const view = cachedView?.updatedAt === s.updatedAt ? cachedView : undefined;
+    const view = p && cachedView && currentThread(s, cachedView, p.id) ? cachedView : undefined;
     // A thread the board isn't watching (quiet, closed, merged) is read on the spot.
-    const turn = view ? undefined : await this.turnOf(s);
+    const turn = view?.reply && view.lastAsk ? undefined : await this.turnOf(s);
     const phase = view?.phase ?? phaseOf(s, turn, Date.now(), this.settings.lookbackDays * DAY);
     const item = view?.item && p ? this.stateOf(p).items.find((it) => it.id === view.item) : undefined;
     let messages: ThreadMessage[] = [];
     try {
       const source = sourceById(s.tool);
       messages = source?.messages
-        ? (await source.messages(s)).slice(-12).map(message => ({ ...message, text: clipEnds(message.text, 8000)! }))
-        : parseExcerpt((await source?.excerpt?.(s, 9000)) ?? '').slice(-12);
+        ? (await source.messages(s)).slice(-40).map(message => ({ ...message, text: clipEnds(message.text, 8000)! }))
+        : parseExcerpt((await source?.excerpt?.(s, 24000)) ?? '').slice(-40);
     } catch {
       /* unreadable transcript: the drawer still shows what is known */
+    }
+    const latest = messages.at(-1);
+    const ask = messages.findLast(m => m.who === 'you')?.text;
+    const recorded = view?.reply ?? turn?.reply;
+    // An older answer belongs in the transcript when a new request has arrived.
+    const previousReply = !!recorded && messages.slice(0,-1).some(m => m.who === 'thread' && m.text === recorded);
+    const reply = !recorded || previousReply ? (latest?.who === 'thread' ? latest.text : undefined) : recorded;
+    const related = snap.sessions.filter(x => x.id !== s.id && x.tool === s.tool && x.projectId === s.projectId);
+    const branches = p && branchesByThread(p);
+    const relative = (x: Session) => {
+      const branch = branches?.get(x.id)?.name;
+      return { id: x.id, title: x.title, ...(branch && { branch }) };
+    };
+    const parent = s.parentId && related.find(x => x.id === s.parentId && !x.closed);
+    const tracked = !!p && p.sessionIds.includes(s.id);
+    const deliver = await this.delivery(s, tracked);
+    if (tracked && phase !== 'approval') {
+      const target = codexQueueTarget(s, phase);
+      if (target && this.settings.send && await codexQueueBinary()) deliver.codexQueue = target;
+      if (!this.settings.send && (target || canSend(s,true).ok)) deliver.canEnableSending = true;
     }
     return {
       session: s,
@@ -676,10 +748,10 @@ export class Coordinator extends EventEmitter {
       checkoutBranch: p?.worktrees?.find(w => w.path === s.worktreePath && w.exists && !w.detached)?.branch,
       phase,
       since: view?.since,
-      lastAsk: view?.lastAsk ?? turn?.lastAsk,
+      lastAsk: ask || view?.lastAsk || turn?.lastAsk || s.lastPrompt || (!messages.length ? s.firstPrompt : undefined),
       lastAskAt: view?.lastAskAt ?? turn?.lastAskAt,
-      reply: view?.reply ?? turn?.reply,
-      replyAt: view?.replyAt ?? (turn?.reply && !turn.open && turn.endedAt ? turn.endedAt : undefined),
+      reply,
+      replyAt: reply && reply === recorded ? view?.replyAt ?? (turn?.reply && !turn.open && turn.endedAt ? turn.endedAt : undefined) : undefined,
       question: view?.question ?? turn?.pending?.question ?? turn?.question,
       waiting: view?.waiting,
       running: view?.running,
@@ -687,10 +759,16 @@ export class Coordinator extends EventEmitter {
       waitsOn: branch && view?.branch === branch.name ? view.waitsOn : [],
       item,
       send: canSend(s, this.settings.send),
-      deliver: await this.delivery(s, !!p && p.sessionIds.includes(s.id)),
+      deliver,
       messages,
-      side: snap.sessions.filter((x) => x.parentId === s.id && x.kind === 'side').map((x) => ({ id: x.id, title: x.title, updatedAt: x.updatedAt })),
-      parent: s.parentId ? snap.sessions.filter((x) => x.id === s.parentId).map((x) => ({ id: x.id, title: x.title }))[0] : undefined,
+      side: [...new Map(related.filter(x => !x.closed && x.parentId === s.id)
+        .map(x => [x.id, { ...relative(x), updatedAt: x.updatedAt, kind: x.kind }])).values()]
+        .sort((a,b) => b.updatedAt - a.updatedAt),
+      parent: parent ? relative(parent) : undefined,
+      branchHistory: s.branches?.length && s.branches.length > 1 ? [...new Set(s.branches)].map(name => ({
+        name, from: s.branchFrom && Object.hasOwn(s.branchFrom, name) ? s.branchFrom[name] : undefined,
+        available: p?.branches.filter(b => b.name === name).length === 1,
+      })) : undefined,
     };
   }
 
@@ -709,7 +787,10 @@ export class Coordinator extends EventEmitter {
 
   /** Where every watched thread stands, per project (for Home's widgets and the cross-project digest). */
   threadsEverywhere(): Map<string, ThreadView[]> {
-    return new Map(this.threads);
+    const snap = this.engine.snapshot;
+    if (!snap) return new Map();
+    const sessions = new Map(snap.sessions.map(s => [s.id,s]));
+    return new Map([...this.threads].map(([id,threads]) => [id, threads.filter(t => currentThread(sessions.get(t.id),t,id))]));
   }
 
   /** What happened in every project since a time (questions, answers, merges, features done), for Home's timeline. */
@@ -722,9 +803,12 @@ export class Coordinator extends EventEmitter {
   /** Wait for each project's first observation before reporting its open questions and their dependencies. */
   async waitingEverywhere(snap: Snapshot): Promise<{ projectId: string; items: InboxItem[]; threads: ThreadView[] }[]> {
     const waiting = [];
+    const sessions = new Map(snap.sessions.map(s => [s.id,s]));
     for (const p of snap.projects) {
       if (!this.threads.has(p.id)) await this.observe(snap, p);
-      waiting.push({ projectId: p.id, items: this.stateOf(p).items.filter(i => i.status === 'open'), threads: this.threads.get(p.id)! });
+      const threads = this.threads.get(p.id)!.filter(t => currentThread(sessions.get(t.id), t, p.id));
+      const active = new Set(threads.map(t => t.item));
+      waiting.push({ projectId: p.id, items: this.stateOf(p).items.filter(i => i.status === 'open' && active.has(i.id)), threads });
     }
     return waiting;
   }
@@ -769,11 +853,13 @@ export class Coordinator extends EventEmitter {
     const { snap, p, state } = await this.find(projectId);
     if (!this.threads.has(p.id)) await this.observe(snap, p);
     const files = coordFiles(p);
+    const threads = await this.deliveryViews(snap, p);
+    const active = new Set(threads.map(t => t.item));
     return {
       points:state.points,
       generatedAt: Date.now(),
-      threads: await this.deliveryViews(snap, p),
-      items: [...state.items].sort((a, b) => a.at - b.at),
+      threads,
+      items: state.items.filter(i => !OPEN_ITEM(i) || active.has(i.id)).sort((a, b) => a.at - b.at),
       events: state.events.slice(-300).reverse().map(timelineEvent),
       decisions: readDecisions(p).slice(-300).reverse(),
       guidance: readGuidance(p),

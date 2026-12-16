@@ -77,7 +77,7 @@ async function getJson<T>(url: string, headers: Record<string, string>): Promise
   return (await res.json()) as T;
 }
 
-const GITLAB_STATUS: Record<string, RunStatus> = {
+export const GITLAB_STATUS: Record<string, RunStatus> = {
   success: 'success',
   failed: 'failed',
   running: 'running',
@@ -102,10 +102,10 @@ async function gitlabPipelines(t: CiTarget, query: string, token?: string): Prom
 export const gitlab: CiProvider = {
   id: 'gitlab',
   label: 'GitLab',
-  tokenHelp: 'A personal access token with the read_api scope (GitLab → Preferences → Access tokens).',
+  tokenHelp: 'Use a GitLab token with read_api and access to this project’s pipelines.',
   target(remote, url) {
     const r = parseRemote(url);
-    if (r && (/gitlab/i.test(r.host) || remote.toLowerCase()==='gitlab')) return { provider: 'gitlab', host: r.host, project: r.path, remote };
+    if (r && (/gitlab/i.test(r.host) || (remote.toLowerCase()==='gitlab' && !/github/i.test(r.host)))) return { provider: 'gitlab', host: r.host, project: r.path, remote };
   },
   async runs(t, ref, token) {
     return gitlabPipelines(t, `ref=${encodeURIComponent(ref)}&per_page=20`, token);
@@ -131,7 +131,7 @@ export const gitlab: CiProvider = {
   },
 };
 
-function githubStatus(status: string, conclusion: string | null): RunStatus {
+export function githubStatus(status: string, conclusion: string | null): RunStatus {
   if (status !== 'completed') return status === 'in_progress' ? 'running' : 'pending';
   if (conclusion === 'success') return 'success';
   if (conclusion === 'failure' || conclusion === 'timed_out' || conclusion === 'startup_failure') return 'failed';
@@ -147,13 +147,14 @@ async function githubRuns(t: CiTarget, query: string, token?: string): Promise<C
     `${githubApi(t.host)}/repos/${t.project}/actions/runs?${query}&per_page=30`,
     token ? { authorization: `Bearer ${token}` } : {},
   );
+  if ('error' in body || 'errors' in body || !Array.isArray(body.workflow_runs)) throw new Error('Invalid Actions response');
   return body.workflow_runs.map((r) => ({ id: String(r.id), status: githubStatus(r.status, r.conclusion), sha: r.head_sha, at: Date.parse(r.updated_at), url: r.html_url, name: r.name }));
 }
 
 export const github: CiProvider = {
   id: 'github',
   label: 'GitHub Actions',
-  tokenHelp: 'A token that can read Actions (fine-grained: Actions read-only). Public repositories work without one.',
+  tokenHelp: 'Select this repository and grant Actions read access. Metadata alone is insufficient.',
   target(remote, url) {
     const r = parseRemote(url);
     if (r && /github/i.test(r.host)) return { provider: 'github', host: r.host, project: r.path, remote };
@@ -200,16 +201,39 @@ export async function verifyCiProject(t: CiTarget, token: string) {
     throw new Error('The returned project does not match the selected repository.');
 }
 
-export const saveCiToken = (host: string, token: string): Promise<boolean> => saveSecret(account(host), token);
+const saveCiToken = (host: string, token: string): Promise<boolean> => saveSecret(account(host), token);
 
-export function explainCiError(e: unknown, hasToken: boolean): string {
-  if (e instanceof HttpError) {
-    if (e.status === 401) return hasToken ? 'This token was rejected. Check the account and its expiration.' : 'Needs a token to read pipelines.';
-    if (e.status === 403) return hasToken ? 'The token can’t read pipelines for this project.' : 'Needs a token to read pipelines.';
-    if (e.status === 404) return 'Couldn’t verify this project. Check the host, repository path and account access.';
-    return `CI API error: ${e.message}`;
+/** Only save after two successful reads. A visible project can have private CI. */
+export async function saveVerifiedCiToken(t: CiTarget, branch: string, token: string, save = saveCiToken) {
+  const provider = CI_PROVIDERS.find((p) => p.id === t.provider);
+  if (!provider) throw new Error('Choose a supported repository.');
+  try {
+    await verifyCiProject(t, token);
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 403)
+      throw new Error('The host refused repository metadata access. Check the selected repository and account.');
+    throw new Error(explainCiError(e, true, t.provider));
   }
-  return `Couldn’t reach the CI API: ${(e as Error).message}`;
+  try {
+    await provider.runs(t, branch, token);
+  } catch (e) {
+    throw new Error('Repository metadata verified. ' + explainCiError(e, true, t.provider, true));
+  }
+  return save(t.host, token).catch(() => false);
+}
+
+export function explainCiError(e: unknown, hasToken: boolean, provider?: string, verifiedProject = false): string {
+  const what = provider === 'github' ? 'Actions runs' : 'pipelines';
+  if (e instanceof HttpError) {
+    if (e.status === 401) return hasToken ? 'This token was rejected. Check the account and its expiration.' : 'Choose a source with read access to ' + what + '.';
+    if (e.status === 403 || (verifiedProject && e.status === 404))
+      return 'Couldn’t read ' + what + '. Check ' + (provider === 'github' ? 'Actions read access for this repository.' : 'pipeline visibility and GitLab read_api access.');
+    if (e.status === 404) return 'Couldn’t verify this project. Check the host, repository path and account access.';
+    if (e.status === 429) return 'The host rate limit was reached. Try again later.';
+    if (e.status >= 300 && e.status < 400) return e.message;
+    return 'The CI API returned HTTP ' + e.status + '. Try again later.';
+  }
+  return 'Couldn’t verify the CI response. Check the repository address and connection.';
 }
 
 /** One commit's runs to a verdict: GitHub runs one per workflow, GitLab one pipeline (the newest). */

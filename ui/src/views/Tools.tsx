@@ -3,14 +3,15 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api, subscribe, type ConnectedTool, type FollowView, type Project, type ToolsView } from '../api';
-import { Icon, type IconName } from '../icons';
+import { Icon } from '../icons';
 import { Spinner } from '../bits';
 import { since } from '../format';
-import { ToolHub } from './ToolHub';
+import { ToolHub, type HubIntent } from './ToolHub';
+import { namedService, type DetectedService, serviceNames } from '../../../src/core/tools-discovery';
 import { AgentDoorCard } from './AgentDoor';
 import { useReadCatalog } from './ReadSetup';
-import { SourceForm } from './Inbox';
-import { IntegrationMark } from './IntegrationRow';
+import { routeName, SourceForm } from './Inbox';
+import { BrandMark, serviceMark } from '../BrandMark';
 import { ATLASSIAN_INBOX_URL, ConnectPanel } from './Connect';
 import { EVERYWHERE } from './Home';
 
@@ -51,10 +52,10 @@ type Service = {
   note?: string;
 };
 
-const SERVICE_GROUPS: { id: Service['group']; name: string; tone: string; icon: IconName }[] = [
-  { id: 'messages', name: 'Messages and email', tone: 'teal', icon: 'mail' },
-  { id: 'knowledge', name: 'Issues and documents', tone: 'indigo', icon: 'layers' },
-  { id: 'custom', name: 'Custom connections', tone: 'teal', icon: 'plug' },
+const SERVICE_GROUPS: { id: Service['group']; name: string }[] = [
+  { id: 'messages', name: 'Messages and email' },
+  { id: 'knowledge', name: 'Issues and documents' },
+  { id: 'custom', name: 'Custom connections' },
 ];
 
 const CONNECTORS_URL = 'https://claude.ai/customize/connectors';
@@ -63,22 +64,22 @@ const SERVICES: Service[] = [
   {
     key: 'slack', group: 'messages',
     title: 'Slack',
-    what: 'Threads that mention you, and the channels you pick for a project.',
+    what: 'Follow a channel or mentions.',
     match: /slack/i,
     official: { name: 'slack', url: 'https://mcp.slack.com/mcp', clientId: '1601185624273.8899143856786', callbackPort: 3118 },
-    note: 'Slack’s own server signs in through your browser; your workspace admin must have approved it. Or paste a token from your own Slack app and nothing goes through a model.',
+    note: 'Slack MCP uses browser sign-in and may need workspace approval. Only Direct Slack needs a token.',
   },
   {
     key: 'gmail', group: 'messages',
     title: 'Gmail',
-    what: 'Mail written to you that you haven’t answered.',
+    what: 'Follow mail by address, subject or text.',
     match: /gmail/i,
     connector: 'Gmail',
   },
   {
     key: 'outlook', group: 'messages',
-    title: 'Outlook and Microsoft 365',
-    what: 'Outlook mail and calendar, through the Microsoft 365 connector.',
+    title: 'Outlook',
+    what: 'Mail and calendar via Microsoft 365.',
     match: /outlook|microsoft|m365|office ?365|work ?iq/i,
     connector: 'Microsoft 365',
     note: 'Available on every Claude plan. A work or school account needs a one-time approval from a Microsoft 365 administrator.',
@@ -113,8 +114,8 @@ const SERVICES: Service[] = [
   },
   {
     key: 'company', group: 'custom',
-    title: 'Your company’s tools',
-    what: 'Any MCP server: its address and how it signs in, or a command that runs on your Mac.',
+    title: 'Custom MCP server',
+    what: 'Connect by URL or a command on this Mac.',
   },
 ];
 
@@ -144,7 +145,7 @@ function ScopedConnections({ project, close, refresh, notify, channels, chooseCh
   return <ConnectPanel project={project} view={view} setView={next => { setView(next); refresh(); }} close={close} followSlack={chooseChannels} notify={notify}/>;
 }
 
-export function ToolsPage({ notify, addToHome, projectId, openSource }: { openSource?:(project:string,id:string)=>void; projectId?: string; notify: Notify; addToHome: (id: string, project:string) => void }) {
+export function ToolsPage({ notify, addToHome, projectId, openSource,openHealth,openTracker }: { openTracker?:(project:string,id:string)=>void; openHealth?:(id:string,address:string)=>void; openSource?:(project:string,id:string)=>void; projectId?: string; notify: Notify; addToHome: (id: string, project:string) => void }) {
   const [v, setV] = useState<ToolsView>();
   const sequence=useRef(0);
   const [busy, setBusy] = useState(false);
@@ -168,6 +169,8 @@ export function ToolsPage({ notify, addToHome, projectId, openSource }: { openSo
     catch {notify('This preference lasts until the window closes.');}
   };
   const hubRef = useRef<HTMLDetailsElement>(null);
+  const [hubRequest, setHubRequest] = useState<HubIntent>();
+  const scopePicker = useRef<HTMLSelectElement>(null);
   const [hub,setHub] = useState<{project:string;rows:import('../../../src/core/tool-hub/types').Connection[]}>();
   const [service,configure] = useState<string>();
   const [query,search] = useState('');
@@ -217,6 +220,7 @@ export function ToolsPage({ notify, addToHome, projectId, openSource }: { openSo
     requestAnimationFrame(()=>setupPanel.current?.scrollIntoView({block:'nearest'}));
     setConnectFor(scope);
   };
+  const [allRepos, setAllRepos] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [adding, setAdding] = useState<string>();
 
@@ -295,13 +299,22 @@ export function ToolsPage({ notify, addToHome, projectId, openSource }: { openSo
   };
   // Before the first listing is back nothing is known, so nothing claims to be "not set up".
   const unknown = !v.checkedAt;
-  const routesOf = (sv: Service) => (sv.match ? list.filter(t => relevant(t) && !!(focus || !t.projects.length) && sv.match!.test(t.name) && (sv.key!=='jira' || !/confluence/i.test(t.name) || /jira/i.test(t.name))) : []);
+  const checking = unknown || (!catalog.data && !catalog.error);
+  const routesOf = (sv: Service) => sv.match && !v.error ? list.filter(t => relevant(t) && !!(focus || !t.projects.length) &&
+    (Object.hasOwn(serviceNames, sv.key) ? namedService(t.name) === sv.key : sv.match!.test(t.name))) : [];
   const reads = saved?.project===scope ? saved.sources : [];
   const matches = (sv:Service) => reads.filter(s=>s.kind==='codex' ? s.binding?.scope.service===sv.key : s.kind==='slack' ? sv.key==='slack' : sv.match?.test(s.tools?.join(' ') || ''));
   const hubReads = (sv:Service) => hub?.project===focus ? hub.rows.filter(r=>sv.match?.test([r.provider,r.server,r.tool].join(' '))) : [];
-  const available = (sv:Service) => hubReads(sv).length>0 || matches(sv).length>0 || catalog.data?.services.includes(sv.key) || routesOf(sv).some(t=>t.state==='connected') || (sv.key==='slack' && v.slack.saved);
-  const visible = SERVICES.filter(sv=>query.trim() ? sv.title.toLowerCase().includes(query.trim().toLowerCase()) :
-    more || matches(sv).length>0 || hubReads(sv).length>0 || (available(sv) && !hiddenHints.includes(hintKey(sv.key))));
+  const viaHub = (sv:Service) => catalog.data?.hubServices?.includes(sv.key as DetectedService);
+  const planTrackers = v.projects.find(p => p.id === focus)?.trackers ?? [];
+  const available = (sv:Service) => viaHub(sv) || catalog.data?.services.includes(sv.key) || routesOf(sv).some(t=>t.state==='connected') || (sv.key==='slack' && v.slack.saved);
+  const term = query.trim().toLowerCase();
+  const repos=v.projects.filter(p=>!focus||p.id===focus).flatMap(p=>(p.repositories??[]).map(repo=>({...repo,p})))
+    .filter(row=>!term||[row.provider,row.host,row.project,'pipelines checks',row.via].join(' ').toLowerCase().includes(term));
+  const visible = SERVICES.filter(sv => {
+    if (term) return [sv.title, sv.connector, sv.official?.name, sv.key].join(' ').toLowerCase().includes(term);
+    return more || planTrackers.includes(sv.key) || matches(sv).length > 0 || hubReads(sv).length > 0 || (available(sv) && !hiddenHints.includes(hintKey(sv.key)));
+  });
   const routeLabel = (t: ConnectedTool) => (t.scope === 'claude.ai' ? 'claude.ai connector' : t.scope === 'plugin' ? 'Claude Code plugin' : 'MCP server');
   /** Add the vendor's own server for every project, then sign in through the browser. */
   const connectOfficial = async (sv: Service) => {
@@ -325,31 +338,39 @@ export function ToolsPage({ notify, addToHome, projectId, openSource }: { openSo
 
   return (
     <div className="tools-page">
-      {intro && <div className="read-intro"><div><strong>Use the accounts you already have</strong>
-        <p>Check your connections in Claude Code or Codex, then choose Check again here. You can also connect directly. Preview a read to check access. Nothing is followed until you save.</p></div>
-        <button className="btn small" onClick={()=>{dismiss(false);try{localStorage.setItem('nethos-reads-intro','seen');}catch{}}}>Got it</button></div>}
-      <div className="subbar read-toolbar">
-        <label>Show for <select className="field" value={focus} onChange={e=>{setFocus(e.target.value);setConnectFor(undefined);configure(undefined);}}>
-          <option value="">All projects</option>{v.projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-        <input className="field" type="search" placeholder="Search tools" aria-label="Search tools" value={query} onChange={e=>search(e.target.value)}/>
-        <button className="btn small" disabled={busy || v.checking} onClick={()=>{catalog.retry(); void load(true);}}>Check again</button>
-        <button className="btn small primary" aria-expanded={more} onClick={()=>{expand(!more);search('');}}>{more?'Show available':'Add a tool'}</button>
+      {intro && <div className="tools-tip">
+        <span>Discovery checks connections. You choose what to read.</span>
+        <button className="btn small ghost" onClick={()=>{dismiss(false);try{localStorage.setItem('nethos-reads-intro','seen');}catch{}}}>Got it</button>
+      </div>}
+      <div className="tools-bar">
+        <label className="tools-scope">Show for<select ref={scopePicker} className="field" aria-label="Show for" value={focus} onChange={e=>{setFocus(e.target.value);setConnectFor(undefined);configure(undefined);setHubRequest(undefined);}}>
+          <option value="">All projects</option>{v.projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+        </select></label>
+        <label className="tools-search"><Icon name="search" size={15}/>
+          <input className="field" type="search" placeholder="Search tools" aria-label="Search tools" value={query} onChange={e=>search(e.target.value)}/>
+        </label>
+        <button className="btn small" disabled={busy || (v.checking && !catalog.data && !catalog.error)} onClick={()=>{catalog.retry(); if (!v.checking) void load(true);}}>
+          <Icon name="refresh" size={14}/>Check again
+        </button>
+        <button className="btn small primary" aria-expanded={more} onClick={()=>{expand(!more);search('');}}>
+          <Icon name={more?'chevronLeft':'plus'} size={15}/>{more?'Show available':'Add a tool'}
+        </button>
       </div>
       {connectFor && connectProject && <div className="tools-connect" ref={setupPanel}>
         <ScopedConnections key={connectFor + ':' + channels + ':' + service} service={service} project={connectProject} channels={channels} chooseChannels={() => setChannels(true)} close={closeSetup} refresh={() => void load(true)} pin={id=>addToHome(id,connectFor)} notify={notify}/>
       </div>}
       {err && <p role="alert">{err}</p>}
       {viewIssue && <p role="alert">{viewIssue}</p>}
-      <p className="tools-freshness">{catalog.error || catalog.data?.message || (!catalog.data?'Looking for Codex reads…':catalog.data.services.length+' supported Inbox services via Codex')}</p>
-
       <section className="service-directory" aria-labelledby="services-title">
-      <div className="services-heading"><div><h2 id="services-title">{more?'All services':'Available and in use'}</h2>
-        <p>Choose a saved view or preview a new one for {names.get(focus) || 'all projects'}. Home uses the same saved read.</p>
-      </div><span className="tools-freshness">{unknown?'Checking connections…':v.checking?'Checking again…':`Checked ${since(v.checkedAt)}`}</span></div>
-      {!visible.length && <p className="muted">{query ? 'No matching service. Try another name.' : 'Use Add a tool to browse services. Local projects work without any connections.'}</p>}
-      {SERVICE_GROUPS.filter(group=>visible.some(s=>s.group===group.id)).map(group=><section key={group.id} className={'service-group section-surface tone-'+group.tone} aria-labelledby={'services-'+group.id}>
-        <h3 id={'services-'+group.id}><Icon name={group.icon} size={17}/>{group.name}</h3>
-        <div className={'tool-guides group-'+group.id}>
+      <header className="services-heading">
+        <h2 id="services-title">{term ? 'Search results' : more ? 'All tools' : 'Available tools'}</h2>
+        <span role="status">{checking ? 'Checking connections…' : busy || v.checking ? 'Checking again…' :
+          v.error || catalog.error ? 'Some checks unavailable' : `Checked ${since(v.checkedAt)}`}</span>
+      </header>
+      {(catalog.error || catalog.data?.message) && <p className="tool-notice">{catalog.error || catalog.data?.message}</p>}
+      {!visible.length && !repos.length && <p className="muted">{term ? 'No matching tool. Try another name.' : checking ? 'Looking for tools…' : 'Choose Add a tool to browse services. Connections are optional.'}</p>}
+      {SERVICE_GROUPS.filter(group=>visible.some(s=>s.group===group.id)).map(group=><section key={group.id} className="service-group" aria-labelledby={'services-'+group.id}>
+        <h3 id={'services-'+group.id}>{group.name}</h3>
         {visible.filter(sv=>sv.group===group.id).map((sv) => {
           const routes = routesOf(sv);
           const on = routes.filter((t) => t.state === 'connected');
@@ -359,76 +380,132 @@ export function ToolsPage({ notify, addToHome, projectId, openSource }: { openSo
           const failed = routes.find((t) => t.state === 'failed');
           const codex = catalog.data?.services.includes(sv.key);
           const ready = on.length > 0 || direct || codex;
+          const hubOnly = viaHub(sv) && !ready;
+          const tracked = planTrackers.includes(sv.key);
           const inUse = matches(sv);
           const grants=hubReads(sv);
           const hidden=hiddenHints.includes(hintKey(sv.key));
-          const st =
-            sv.key === 'company'
-              ? { label: `${v.tools.filter((t) => t.scope !== 'claude.ai' && t.scope !== 'plugin').length} added`, cls: '' }
-              : ready || grants.length
-                ? { label: [grants.length>0 && 'Tools hub',codex && 'Codex', on.length>0 && 'Claude', direct && 'Direct Slack'].filter(Boolean).join(' · '), cls: 'on' }
-                : unknown
-                  ? { label: 'Checking…', cls: '' }
-                  : toSign || viaAccount
-                    ? { label: 'Needs sign-in', cls: 'warn' }
-                    : failed
-                      ? { label: 'Can’t connect', cls: 'bad' }
-                      : { label: 'Not set up', cls: '' };
+          const custom = sv.key === 'company';
+          const pending = routes.find(t => t.state === 'pending' || t.state === 'signing-in');
+          const providers: string[] = [];
+          if (codex || hubOnly) providers.push('Codex');
+          if (on.length) providers.push('Claude');
+          if (direct) providers.push('Direct');
+          if (grants.length) providers.push('Tools hub');
+          if (tracked) providers.push('Saved in Plan');
+          const problem = toSign || viaAccount || pending || failed;
+          const description = hubOnly && sv.key==='linear' ? 'Use the Linear API for cycles or Codex for a widget.'
+            : hubOnly ? 'Save a filtered read for this project or its widgets.'
+            : codex && sv.key === 'jira' ? 'Follow sprints, epics and issues.'
+            : codex && sv.key === 'slack' && !direct && !on.length ? 'Follow a Slack channel.' : sv.what;
           return (
-            <div key={sv.key} className="tool-guide">
-              <div className="tg-head">
-                <span className="service-identity"><IntegrationMark kind={sv.key === 'slack' ? 'channels' : sv.group === 'messages' ? 'mail' : sv.group === 'knowledge' ? 'issues' : 'tool'}/><b>{sv.title}</b></span>
-                <span className={`tg-state ${st.cls}`}>
-                  {unknown && sv.key !== 'company' && !ready ? <Spinner /> : <span className={`src-dot ${st.cls}`} />}
-                  {st.label}
-                </span>
+            <article key={sv.key} className={`service-row${ready && !inUse.length && !grants.length ? ' service-available' : ''}`} aria-label={sv.title}>
+              <div className="service-name">
+                <BrandMark name={custom ? 'mcp' : sv.key} size={24}/>
+                <div>
+                  <strong>{sv.title}</strong>
+                  <div className="service-routes">
+                    {custom ? <span><BrandMark name="claude" size={13}/>Claude Code</span> : providers.length ? providers.map(provider =>
+                      <span key={provider}>
+                        {['Codex','Claude'].includes(provider) && <BrandMark name={provider.toLowerCase()} size={13}/>}
+                        {provider}
+                      </span>
+                    ) : checking ? <><Spinner/> Checking…</> : problem ?
+                      <span className={'tool-state ' + STATE[problem.state].cls}>{STATE[problem.state].label}</span> : 'Not set up'}
+                  </div>
+                </div>
               </div>
-              <div className="muted tg-how">
-                {codex ? (sv.key==='slack'?'Follow recent posts in a channel.':sv.key==='gmail'?'Filter Inbox threads by address, subject or text.':'Track recent issues through Atlassian, including open sprints.') : sv.what}
-                {!ready && failed && !toSign && !viaAccount ? ` ${plainError(failed.detail)}.` : ''}
+              <div className="service-content">
+                {!inUse.length && !grants.length && !tracked && <div className="service-description">
+                  {!ready && !hubOnly && problem === failed && failed?.detail ? plainError(failed.detail) : description}
+                  {!ready && !hubOnly && sv.note && <details className="service-note"><summary>Setup details</summary><p>{sv.note}</p></details>}
+                </div>}
+                {inUse.map(s => {
+                  const homeAction = onHome.includes(s.id) ? 'Show on Home' : 'Add to Home';
+                  const status = s.status.running ? 'Checking…' : s.status.error ? 'Check access'
+                    : s.status.lastSuccessAt ? 'Updated ' + since(s.status.lastSuccessAt) : 'Saved';
+                  const label = s.label.startsWith(sv.title + ' · ') ? s.label.slice(sv.title.length + 3) : s.label;
+                  return <div className="service-view" key={s.id} role="group" aria-label={s.label}>
+                    <div>
+                      <strong>{label === sv.title && ['gmail','outlook'].includes(sv.key) ? 'Inbox' : label}</strong>
+                      <span className={'view-status' + (s.status.error ? ' bad' : '')}>{status}{(providers.length !== 1 || providers[0] !== routeName(s)) && ' · ' + routeName(s)}</span>
+                    </div>
+                    <div className="view-actions">
+                      {focus && openSource && <button className="btn small" onClick={()=>openSource(focus,s.id)}>Open in Inbox</button>}
+                      <button className="btn small ghost view-home" onClick={()=>addToHome(s.id,scope)}>
+                        <Icon name="home" size={14}/>{homeAction}
+                      </button>
+                    </div>
+                  </div>;
+                })}
+                {grants.map(g => <div key={g.id} className="service-view">
+                  <div><strong>{g.label}</strong><span className="view-status">{g.grants.widgets?'Widgets allowed':g.grants.manual?'Manual read':'Paused'}</span></div>
+                  <button className="btn small" onClick={manageHub}>Manage</button>
+                </div>)}
               </div>
-              {!ready && sv.note && <details className="service-note"><summary>Setup details</summary><p>{sv.note}</p></details>}
-              <div className="gs-act">
-                {grants.map(g=><button key={g.id} className="btn small" onClick={manageHub}>{g.label} · {g.grants.widgets?'Widgets allowed':g.grants.manual?'Manual read':'Paused'} · Manage</button>)}
-                {inUse.map(s=><div className="saved-service" key={s.id}>
-                  <span>{s.status.error?'Check access':s.status.lastSuccessAt?'Following':'Saved'} · {s.label} · {s.kind==='codex'?'Codex':s.kind==='slack'?'Direct':'Claude'}</span>
-                  {focus && openSource && <button className="btn small" onClick={()=>openSource(focus,s.id)}>Open in Inbox</button>}
-                  <button className="btn small" onClick={()=>addToHome(s.id,scope)}>{onHome.includes(s.id)?'Show on Home':'Add to Home'}</button></div>)}
-                {sv.key === 'company' ? (
-                  <button className="btn small tonal" onClick={() => showSetup(focus || EVERYWHERE)}>
-                    Connect a tool
-                  </button>
+              <div className="service-actions">
+                {focus && openTracker && (sv.key==='jira' || sv.key==='linear') &&
+                  <button className="btn small" onClick={()=>openTracker(focus,sv.key)}>
+                    {tracked ? 'Manage in Plan' : sv.key==='jira' ? 'Sprint tracking' : 'Cycle tracking'}
+                  </button>}
+                {custom ? (
+                  <button className="btn small" onClick={() => showSetup(scope)}>Connect a tool</button>
+                ) : hubOnly ? (
+                  <button className="btn small" onClick={()=>{
+                    if (!focus) {
+                      scopePicker.current?.focus();
+                      try { scopePicker.current?.showPicker?.(); } catch { /* native picker unavailable */ }
+                      return;
+                    }
+                    setHubRequest({project:focus,service:sv.key,title:sv.title});
+                    manageHub();
+                  }}>{focus ? 'Set up read' : 'Choose project'}</button>
                 ) : ready ? (
-                  <button className="btn small tonal" onClick={()=>showSetup(scope,false,sv.key)}>{inUse.length?'New view':'Set up for Home'}</button>
-                ) : unknown || grants.length ? null : toSign ? (
-                  <button className="btn small tonal" disabled={!!signing} onClick={() => signIn(toSign)} title={`Signs in to ${routeLabel(toSign)} “${nice(toSign)}” through your browser`}>
+                  <button className={inUse.length || sv.key==='jira' || sv.key==='linear' ? 'btn small ghost' : 'btn small'} onClick={()=>showSetup(scope,false,sv.key)}>
+                    {inUse.length ? <><Icon name="plus" size={14}/>New view</> : 'Set up for Home'}
+                  </button>
+                ) : checking || tracked || grants.length || (pending && !toSign && !viaAccount) ? null : toSign ? (
+                  <button className="btn small" disabled={!!signing} onClick={() => signIn(toSign)} title={`Signs in to ${routeLabel(toSign)} “${nice(toSign)}” through your browser`}>
                     {signing === toSign.name ? <Spinner /> : `Sign in to ${sv.title.split(' ')[0]}`}
                   </button>
                 ) : viaAccount || sv.connector ? (
-                  <a className="btn small tonal" href={CONNECTORS_URL} target="_blank" rel="noreferrer" title={`Turn on the ${sv.connector ?? sv.title} connector on your Claude account; Claude Code then has it`}>
-                    Turn on at claude.ai
+                  <a className="btn small" href={CONNECTORS_URL} target="_blank" rel="noreferrer" title={`Enable ${sv.connector ?? sv.title} for Claude Code`}>
+                    Turn on at claude.ai<Icon name="arrowUpRight" size={14}/>
                   </a>
                 ) : sv.official ? (
-                  <button className="btn small tonal" disabled={!!adding} onClick={() => connectOfficial(sv)} title={`Adds ${sv.official.url} to Claude Code for every project, then signs in through your browser`}>
+                  <button className="btn small" disabled={!!adding} onClick={() => connectOfficial(sv)} title={`Adds ${sv.official.url} to Claude Code for every project, then signs in through your browser`}>
                     {adding === sv.key ? <Spinner /> : `Connect ${sv.title.split(' ')[0]}`}
                   </button>
                 ) : null}
-                {ready && !inUse.length && !grants.length && <button className="btn small ghost" aria-label={(hidden?'Show ':'Hide ')+sv.title+' suggestion'}
-                  title="Only changes suggestions for the selected scope. Add a tool shows hidden services." onClick={()=>hideHint(sv.key,!hidden)}>{hidden?'Show suggestion':'Hide suggestion'}</button>}
-                {sv.key==='slack' && !ready && <button className="btn small" onClick={()=>showSetup(scope,true)}>Other Slack options</button>}
+                {(ready || hubOnly) && !tracked && !inUse.length && !grants.length && <button className="btn small ghost service-hide" aria-label={(hidden?'Show ':'Hide ')+sv.title+' suggestion'}
+                  title={hidden ? 'Show suggestion' : 'Hide suggestion here. Find it again under Add a tool.'} onClick={()=>hideHint(sv.key,!hidden)}>
+                  {hidden ? 'Show suggestion' : <Icon name="close" size={14}/>}
+                </button>}
+                {sv.key==='slack' && !checking && !ready && !hubOnly && <button className="btn small ghost" onClick={()=>showSetup(scope,true)}>Other Slack options</button>}
               </div>
-            </div>
+            </article>
           );
         })}
-        </div>
       </section>)}
+      {repos.length>0 && <section className="service-group" aria-label="Repositories">
+        <h3>Repositories · Read-only checks</h3>
+        {(focus || term || allRepos ? repos : repos.slice(0,3)).map(({p,provider,host,project,via})=><article key={JSON.stringify([p.id,host,project])} className="service-row" aria-label={host+'/'+project}>
+          <div className="service-name"><BrandMark name={provider} size={24}/><div>
+            <strong>{provider==='gitlab'?'GitLab':'GitHub'}</strong>
+            <div className="service-routes">{via==='claude'||via==='codex'?<span><BrandMark name={via} size={13}/>{via==='claude'?'Claude':'Codex'}</span>:via==='local'?'Local only':via==='direct'?'Direct API':'Branch checks'}</div>
+          </div></div>
+          <div className="service-content">{!focus && <strong>{p.name} · </strong>}{host}/{project}</div>
+          <button className="btn small" onClick={()=>openHealth?.(p.id,host+'/'+project)}>Manage in Health<Icon name="chevronRight" size={14}/></button>
+        </article>)}
+        {!focus && !term && repos.length>3 && <button className="btn small ghost" onClick={()=>setAllRepos(!allRepos)}>{allRepos?'Show fewer':'Show all '+repos.length+' repositories'}</button>}
+      </section>}
       </section>
 
-      <section className="connection-inventory" aria-label="Everything Claude Code can reach">
+      <section className="connection-inventory" aria-label="Claude Code connections">
       <div className="section-title with-control">
-        Everything Claude Code can reach{' '}
+        <BrandMark name="claude" size={17}/> Claude Code connections
         <span className="hint">
-          {unknown ? '…' : `${count('connected')} connected`}
+          {unknown ? '…' : v.error ? 'Last known list' : `${count('connected')} connected`}
           {count('needs-sign-in') ? ` · ${count('needs-sign-in')} need sign-in` : ''}
           {count('failed') ? ` · ${count('failed')} can’t connect` : ''}
         </span>
@@ -436,36 +513,18 @@ export function ToolsPage({ notify, addToHome, projectId, openSource }: { openSo
           {showAll ? 'Hide the list' : 'Show the list'}
         </button>
       </div>
-      <details ref={hubRef} className="advanced-tools"><summary>Advanced connections and agent permissions</summary>
-        <button className="btn small" onClick={()=>showSetup(scope)}>Connect a custom tool</button>
-        <ToolHub key={scope} projects={focus ? v.projects.filter(p=>p.id===focus) : v.projects} initialProject={focus || undefined} report={setHub} />
-        <AgentDoorCard notify={notify} />
-      </details>
       {v.error && <div className="card tracker-result bad">{v.error}</div>}
 
       {showAll && (
       <div className="card tools-list">
-        <div className="tool-row tool-slack">
-          <span className={`src-dot${v.slack.saved ? ' on' : ''}`} />
-          <div className="tool-main">
-            <div>
-              <b>Slack</b> <span className="muted">· read directly, no MCP and no model</span>
-            </div>
-            <div className="muted">
-              {v.slack.saved
-                ? `Token saved ${v.slack.from === 'env' ? 'in SLACK_USER_TOKEN' : 'in your Keychain'}. Used by Slack channel and mention sources.`
-                : 'Optional. Only Direct Slack needs a token. You can use a supported Codex or Claude connection separately.'}
-            </div>
-          </div>
-        </div>
-        {!sorted.length && <div className="muted tool-none">Claude Code has no MCP servers or connectors{focus ? ` for ${names.get(focus)}` : ''} yet. Connect one above, or turn on connectors at claude.ai → Settings → Connectors.</div>}
+        {!sorted.length && !v.error && !unknown && <div className="muted tool-none">No Claude Code connections were found{focus ? ` for ${names.get(focus)}` : ''}.</div>}
         {sorted.map((t) => {
           const st = signing === t.name ? STATE['signing-in'] : STATE[t.state];
           const off = !relevant(t);
           const hid = hiddenIn(t.key);
           return (
             <div key={`${t.scope}:${t.projects[0] ?? ''}:${t.name}`} className={`tool-row${off ? ' off' : ''}`}>
-              <span className={`src-dot ${st.cls}`} />
+              <BrandMark name={serviceMark(nice(t)) ?? 'mcp'} size={19}/>
               <div className="tool-main">
                 <div>
                   <b>{nice(t)}</b>{' '}
@@ -520,6 +579,12 @@ export function ToolsPage({ notify, addToHome, projectId, openSource }: { openSo
       </div>
       )}
       {!focus && showAll && v.tools.length > 0 && <div className="tf-help tools-foot">Pick a project under “Show for” to mark which of these matter to it. The ones you turn off stay out of its Inbox tool picker.</div>}
+      <details ref={hubRef} className="advanced-tools"><summary>Advanced connections and agent permissions</summary>
+        {v.slack.saved && <p className="direct-status"><BrandMark name="slack"/>Direct Slack · Token saved {v.slack.from === 'env' ? 'in SLACK_USER_TOKEN' : 'in your Keychain'}</p>}
+        <button className="btn small" onClick={()=>showSetup(scope)}><BrandMark name="mcp"/>Connect a custom tool</button>
+        <ToolHub key={scope} projects={focus ? v.projects.filter(p=>p.id===focus) : v.projects} initialProject={focus || undefined} report={setHub} request={hubRequest}/>
+        <AgentDoorCard notify={notify} />
+      </details>
       </section>
     </div>
   );

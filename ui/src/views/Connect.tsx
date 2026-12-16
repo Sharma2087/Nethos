@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { BrandMark, serviceMark } from '../BrandMark';
 import { useRef, useState } from 'react';
 import { api, type FollowView, type McpServer, type Project } from '../api';
 import { Icon } from '../icons';
@@ -230,15 +231,15 @@ export function ConnectPanel({
       <div hidden={!!form}>
         <p className="setup-description">Connect a service to Claude Code, then choose its read-only tools in an Inbox source.</p>
         <div className="integration-list">
-          {PRESETS.map(p => <IntegrationRow key={p.key} kind={p.kind} title={p.label} actions={p.draft ?
+          {PRESETS.map(p => <IntegrationRow key={p.key} brand={p.key === 'company' ? 'mcp' : p.key} kind={p.kind} title={p.label} actions={p.draft ?
             <button className="btn small" onClick={() => edit(p.draft!)}>{p.key === 'company' ? 'Add server' : p.key === 'slack' ? 'Set up Slack MCP' : 'Set up Atlassian'}</button> :
             <a className="btn small" href="https://claude.ai/customize/connectors" target="_blank" rel="noreferrer">Open connectors <Icon name="arrowUpRight" size={13}/></a>}>
             <p>{p.note}</p>
           </IntegrationRow>)}
         </div>
         {followSlack && <div className="mcp-direct">
-          <IntegrationRow kind="channels" title="Direct Slack channels" actions={<button className="btn small tonal" onClick={followSlack}>Choose channels</button>}>
-            <p>Read Slack threads with your workspace token.</p>
+          <IntegrationRow brand="slack" kind="channels" title="Direct Slack channels" actions={<button className="btn small" onClick={followSlack}>Choose channels</button>}>
+            <p>Optional. Use a Slack token instead of an agent connection.</p>
           </IntegrationRow>
         </div>}
       </div>
@@ -250,6 +251,7 @@ export function ConnectPanel({
             const st = s.status?.state;
             return (
               <div key={s.name} className="src-row">
+                <BrandMark name={serviceMark(s.name) ?? 'mcp'} size={18}/>
                 <span className={`src-dot${st === 'connected' ? ' on' : st === 'failed' ? ' bad' : ''}`} />
                 <div className="src-main">
                   <div>

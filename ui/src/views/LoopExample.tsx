@@ -69,7 +69,7 @@ const eventLabel = {
 
 const clockTime = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
-export function LoopExample({ rehearse }: { rehearse: () => Promise<PilotRehearsal> }) {
+export function LoopExample({ rehearse, explore }: { explore?: () => void; rehearse: () => Promise<PilotRehearsal> }) {
   const [step, setStep] = useState(0);
   const [run, setRun] = useState<PilotRehearsal>();
   const [busy, setBusy] = useState(false);
@@ -94,12 +94,13 @@ export function LoopExample({ rehearse }: { rehearse: () => Promise<PilotRehears
   const unresolved = [...outcomes.values()].filter((e) => e.status === 'needs-you' || e.status === 'unconfirmed');
   return (
     <details className="loop-disclosure loop-example">
-      <summary>Rehearse with a sample project</summary>
+      <summary>Try a sample workflow</summary>
       <div className="card loop-sample-panel">
         <div className="loop-heading">
           <div>
             <h4>Harbor</h4>
             <p className="muted small">Simulate a night of work on a fictional beta release.</p>
+            {explore && <button type="button" className="link-quiet" onClick={explore}>Explore the sample project</button>}
           </div>
           {!run && (
             <button className="btn small" disabled={busy} onClick={() => void runRehearsal()}>

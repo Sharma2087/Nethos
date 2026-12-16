@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { DOMParser, type Node, type Element } from '@xmldom/xmldom';
+import { canvasGuide, canvasDesign, canvasGrid, canvasFields, type CanvasPick } from './canvas';
 import type { WidgetData } from './types';
 import { MAX_VIEW_LENGTH, widgetPlot } from './plot-grammar';
 
@@ -14,8 +15,10 @@ export class WidgetLayoutError extends Error {}
 const fail = (message: string): never => { throw new WidgetLayoutError(message); };
 
 export const htmlGuide = [
+  canvasGuide,
   'For a custom interactive layout, expandable cards or HTML, add html to a supported recipe. The host fills it from the live dataset each refresh.',
   'Use a well-formed HTML fragment with quoted attributes and closed tags. Native details/summary, checkbox/radio/range inputs, tables, meters, plain CSS and theme colors var(--ink), var(--surface), var(--accent) work. No scripts, links, external assets or forms.',
+  'Design the content inside the existing widget. Let it reflow without fixed page widths. Prefer aligned rows with one useful summary per item. Reveal extra context with details/summary. Add search or sort only when it helps navigate the results. Label real controls, keep keyboard focus visible and avoid hover-only information.',
   'Use <widget-rows>...</widget-rows> to repeat a layout for the visible data. Up to four separate regions can share one row filter and ordering. Optional attributes searchable="true" and sortable="true" add local filter and ordering controls. Inside, {{label}} and {{value}} show the row label and value. {{row.FIELD}} addresses a displayed column. {{title}} is the widget title. Bind in text. On meter or progress use value="{{value}}" or value="{{row.FIELD}}" and optionally max="{{max.FIELD}}". Include a live binding. Keep the layout usable at card and window widths.',
   'Outside widget-rows use {{rows.count}}, {{sum.FIELD}}, {{mean.FIELD}}, {{min.FIELD}} or {{max.FIELD}} in headings and summaries. They recalculate over all filtered rows, including those beyond the display limit. FIELD is the exact numeric column key in columns, e.g. {{sum.ahead}} for columns ["branch","ahead"]. Use total for series and value for a stat.',
   'For graph workspaces place one <widget-plot>JSON</widget-plot> at the root. Inside use a Vega-Lite specification with marks, layered or concatenated views, encoding, tooltips and local selection or range parameters. Omit data/datasets. The host binds label, value and visible source columns. Escape XML-sensitive text inside the JSON. The plot appears above the optional HTML details and follows the same row filter. Use this for interactive combinations beyond the chart presets.',
@@ -48,6 +51,7 @@ function compile(source: unknown) {
     doc = new DOMParser({onError:() => {throw Error();}}).parseFromString('<root>'+source+'</root>','application/xml');
   } catch { return fail('Close each HTML element and quote its attributes so the layout can be read.'); }
   let searchable = false, sortable = false;
+  let canvas: ReturnType<typeof canvasDesign> | undefined;
   let plot: ReturnType<typeof widgetPlot> | undefined;
   let nodes = 0, repetitions = 0, live = false, repeatNodes = 0;
   const check = (node: Node, inside: boolean, depth: number) => {
@@ -66,8 +70,15 @@ function compile(source: unknown) {
       return;
     }
     const el = node as Element, tag = el.tagName;
+    if (tag === 'widget-canvas') {
+      if (plot || canvas || depth !== 0 || el.namespaceURI || el.childNodes.length)
+        fail('Use a single, empty widget-canvas at the top of your layout.');
+      canvas = canvasDesign(Object.fromEntries(Array.from(el.attributes).map(a=>[a.name,a.value])));
+      live = true;
+      return;
+    }
     if (tag === 'widget-plot') {
-      if (plot || depth !== 0 || el.namespaceURI || el.attributes.length || Array.from(el.childNodes).some(n => n.nodeType !== 3))
+      if (canvas || plot || depth !== 0 || el.namespaceURI || el.attributes.length || Array.from(el.childNodes).some(n => n.nodeType !== 3))
         fail('Use one top-level widget-plot containing only its JSON definition.');
       plot = widgetPlot(el.textContent || '');
       live = true;
@@ -101,7 +112,7 @@ function compile(source: unknown) {
   const roots = Array.from(doc.documentElement!.childNodes);
   roots.forEach(n => check(n,false,0));
   if (!live) fail('Bind a row label or value so this widget updates with its data.');
-  return {roots,repeatNodes,nodes,searchable,sortable,plot,repetitions};
+  return {roots,repeatNodes,nodes,searchable,sortable,plot,canvas,repetitions};
 }
 
 export function htmlHasArc(source:string, donut:boolean): boolean {
@@ -130,12 +141,16 @@ const activityPlot = {
 };
 export const MONTHLY_WORKSPACE = '<widget-plot>'+JSON.stringify(activityPlot)+'</widget-plot><widget-rows searchable="true" sortable="true"><details><summary>{{label}}</summary><p>{{value}} commits</p></details></widget-rows>';
 const collator = new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
-export function renderWidgetHtml(source: string, title: string, data: WidgetData, filter = '', order: WidgetOrder = 'source') {
-  const {roots,repeatNodes,nodes,searchable,sortable,plot,repetitions} = compile(source);
+export function renderWidgetHtml(source: string, title: string, data: WidgetData, filter = '', order: WidgetOrder = 'source', picked: CanvasPick = {}) {
+  const {roots,repeatNodes,nodes,searchable,sortable,plot,canvas,repetitions} = compile(source);
   const sourceRows = items(data);
   const term = searchable ? filter.trim().toLocaleLowerCase() : '';
-  const rows = term ? sourceRows.filter(row => [row.label,row.value,...Object.values(row.fields)]
+  const matches = term ? sourceRows.filter(row => [row.label,row.value,...Object.values(row.fields)]
     .some(value => String(value ?? '').toLocaleLowerCase().includes(term))) : sourceRows;
+  const grid=canvas ? canvasGrid(canvas,canvasFields(data),matches.map(r=>r.fields)) : undefined;
+  const rows=canvas?matches.filter(({fields})=>
+    (picked.group===undefined || String(fields[canvas.group])===picked.group) &&
+    (picked.series===undefined || String(canvas.split?fields[canvas.split]:canvas.measure)===picked.series)):matches;
   if (sortable && order !== 'source') rows.sort((a,b) => {
     if (order === 'label') return collator.compare(a.label,b.label);
     const numeric = a.value.trim() && b.value.trim() && Number.isFinite(Number(a.value)) && Number.isFinite(Number(b.value));
@@ -177,7 +192,7 @@ export function renderWidgetHtml(source: string, title: string, data: WidgetData
       return String(binding(row!,field) ?? '');
     }));
     const el = node as Element, tag = el.tagName;
-    if (tag === 'widget-plot') return '';
+    if (tag === 'widget-plot' || tag === 'widget-canvas') return '';
     const children = (item?:Item) => Array.from(el.childNodes).map(n => render(n,item)).join('');
     if (tag === 'widget-rows') {
       let html = '', bytes = 0, shown = 0;
@@ -210,11 +225,15 @@ export function renderWidgetHtml(source: string, title: string, data: WidgetData
     if (first && plot.fields.some(key => key !== 'label' && key !== 'value' && !Object.hasOwn(first.fields,key)))
       fail('The plot refers to an unavailable column. Use label, value or a displayed source column.');
     if (rows.length > 1000) fail('Group or filter the data to show up to 1,000 plot rows.');
-    const values = rows.map(row => ({...row.fields, label:row.label, value:row.value.trim() && Number.isFinite(Number(row.value)) ? Number(row.value) : row.value}));
+    // A real column named "value" or "label" takes precedence over the display fallback.
+    const values = rows.map(row => {
+      const display = {label: row.label, value: row.value.trim() && Number.isFinite(Number(row.value)) ? Number(row.value) : row.value};
+      return data.kind === 'chart' ? {...display, ...row.fields} : {...row.fields, ...display};
+    });
     plotSource = JSON.stringify({...plot.spec,data:{values}});
     if (plotSource.length > MAX_VIEW_LENGTH) fail('Narrow the data for this plot to fit the interactive preview.');
   }
-  return {html, plotSource, shown:renderedRows,total:rows.length,available:sourceRows.length,searchable,sortable,hasRows:repeatNodes > 0};
+  return {html, ...(grid ? {grid}:{}), plotSource, shown:renderedRows,total:rows.length,available:sourceRows.length,searchable,sortable,hasRows:repeatNodes > 0};
 }
 
 export const THREAD_LAYOUT = '<style>.phases{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:10px}.phases details{padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}.phases summary{font-weight:600}.phases strong{font-size:1.65em;color:var(--accent);font-variant-numeric:tabular-nums}</style><section class="phases"><widget-rows searchable="true" sortable="true"><details><summary>{{label}}</summary><p><strong>{{value}}</strong> threads</p></details></widget-rows></section>';

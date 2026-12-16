@@ -9,6 +9,7 @@ import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { claudeBinary, codexBinary } from '../agent/cli';
 import { looksReadOnly } from '../follow/claude';
+import { validateJiraLookup } from '../follow/jira-directory';
 import { cursorLoopBinary } from '../loops/providers';
 import { parseMcpList } from '../tools';
 import { hostTimeout, listOutput, withCodexTools, type CodexToolRequest } from './provider-rpc';
@@ -67,7 +68,10 @@ function sourceTool(server: Record<string, unknown>, tool: Record<string, unknow
     inputSchema: reason ? {} : schema, callable: !reason, ...(reason ? { reason } : {}) };
 }
 
-async function catalogPages(request: CodexToolRequest, threadId: string, serverName?: string) {
+// Only the dedicated Jira adapter can request these descriptors. Widget and
+// Inbox read inventories continue to reject writes and generic execute operations.
+type Inspect = (server: Record<string, unknown>, tool: Record<string, unknown>) => void;
+async function catalogPages(request: CodexToolRequest, threadId: string, serverName?: string, inspect?: Inspect) {
   const tools: WidgetSourceTool[] = [];
   const servers = new Set<string>();
   const seenCursors = new Set<string>();
@@ -88,6 +92,7 @@ async function catalogPages(request: CodexToolRequest, threadId: string, serverN
       for (const [key, tool] of Object.entries(server.tools)) {
         if (tools.length >= 2000) throw new Error('This catalog is too large for a widget. Narrow the host connections.');
         if (!object(tool) || key !== tool.name || !nativeName.test(key)) continue;
+        inspect?.(server,tool);
         tools.push(sourceTool(server, tool, key));
       }
     }
@@ -100,13 +105,13 @@ async function catalogPages(request: CodexToolRequest, threadId: string, serverN
   return { starting, catalog: { provider: 'codex' as const, servers: [...servers], tools, ...(message ? { message } : {}) } };
 }
 
-async function codexInventory(request: CodexToolRequest, threadId: string, signal: AbortSignal, serverName?: string): Promise<WidgetInventory> {
-  let page = await catalogPages(request, threadId, serverName);
+async function codexInventory(request: CodexToolRequest, threadId: string, signal: AbortSignal, serverName?: string, inspect?: Inspect): Promise<WidgetInventory> {
+  let page = await catalogPages(request, threadId, serverName, inspect);
   // Reopening the thread would reset its MCP handshakes.
   for (const delay of [300, 700, 1500]) {
     if (!page.starting) break;
     try { await wait(delay, undefined, { signal }); } catch { throw new Error('The source check was cancelled or timed out.'); }
-    page = await catalogPages(request, threadId, serverName);
+    page = await catalogPages(request, threadId, serverName, inspect);
   }
   return page.catalog;
 }
@@ -215,6 +220,44 @@ export async function withInboxReads<T>(cwd: string, names: string[], pins: Reco
   });
 }
 
+// Keep the exact Codex session and identity used for discovery. The Jira
+// adapter owns its closed set of operations, including any explicit edit.
+export async function withJiraHost<T>(cwd:string, visit: (tools: Map<string, { schema:Record<string,unknown>; fingerprint:string }>,
+  invoke:(name:string,args:Record<string,unknown>)=>Promise<unknown>)=>Promise<T>) {
+  const signal = hostTimeout();
+  return withCodexTools(resolveHost('codex'), realpathSync(cwd), signal, async (request,threadId) => {
+    const tools = new Map<string, {schema:Record<string,unknown>; fingerprint:string}>();
+    const inventory = await codexInventory(request,threadId,signal,'codex_apps',(server,tool) => {
+      const name = String(tool.name);
+      if (!['atlassian.searchJiraIssuesUsingJql','atlassian.getJiraIssue','atlassian.listJiraIssueComments','atlassian.executeRead',
+        'atlassian.atlassianUserInfo','atlassian.getAccessibleAtlassianResources','atlassian.editJiraIssue'].includes(name)) return;
+      tools.delete(name);
+      const annotations = tool.annotations;
+      const schema = tool.inputSchema;
+      if (server.runtimeStatus !== 'connected' || server.authStatus === 'notLoggedIn' || server.toolsError ||
+          !object(schema) || !supportedWidgetInput(schema) || !object(annotations) || annotations.destructiveHint === true ||
+          annotations.readOnlyHint !== (name !== 'atlassian.editJiraIssue')) return;
+      const fingerprint = sourceTool(server,tool,name).fingerprint ||
+        createHash('sha256').update(canonical([server.name,server.pluginId,server.httpOrigin,server.serverInfo,tool])).digest('hex');
+      tools.set(name,{schema,fingerprint});
+    });
+    for (const name of tools.keys()) if (!inventory.tools.some(t=>t.tool===name)) tools.delete(name);
+    return visit(tools, async (name,args) => {
+      const tool = tools.get(name);
+      if (!tool) throw new Error('This Jira operation is unavailable in Codex.');
+      if (name==='atlassian.executeRead') validateJiraLookup(args,tool.schema);
+      const result = await request('mcpServer/tool/call',{threadId,server:'codex_apps',tool:name,arguments:args});
+      if (result.isError) throw new Error('Jira rejected the request. Check the project and permissions.');
+      // Edit responses can be acknowledgements only. The caller verifies the exact field with a separate read.
+      if (name==='atlassian.editJiraIssue') return {};
+      const resultData = toolPayload(result);
+      if (object(resultData) && (resultData.error || resultData.errors || resultData.ok === false))
+        throw new Error('Jira could not complete this request.');
+      return object(resultData) && object(resultData.data) ? resultData.data : resultData;
+    });
+  });
+}
+
 type ReadPage = (args: Record<string, unknown>) => Promise<unknown>;
 
 /** Pin the exact tool, schema and deadline for every page on one host connection. */
@@ -246,4 +289,54 @@ export function callWidgetTool(ref: WidgetToolRef, args: Record<string, unknown>
 export async function readWidgetTaskCounts(binding: TaskBinding, cwd: string, signal?: AbortSignal, fixtureBinary?: string): Promise<TaskCounts> {
   if (binding.mode === 'snapshot') throw new Error('Import a new tool result to refresh this snapshot.');
   return withReviewedTool(binding.tool, cwd, signal, fixtureBinary, (schema, read) => countTaskPages(binding, schema, read));
+}
+
+/** Dedicated CI adapter. Keep the widget catalog's blanket block on "run" intact. */
+export interface CheckTool {
+  server: string;
+  origin: string;
+  tool: string;
+  fingerprint: string;
+  schema: Record<string, unknown>;
+}
+
+/** Only carry the status across the adapter boundary. Tool errors can contain private request data. */
+export class CheckReadError extends Error {
+  constructor(readonly status: number) {
+    super('The repository connection rejected this read.');
+  }
+}
+export async function withCodexChecks<T>(cwd: string, visit: (
+  tools: CheckTool[], read: (tool: CheckTool, args: Record<string,unknown>) => Promise<unknown>
+) => Promise<T>, fixtureBinary?: string): Promise<T> {
+  const deadline = hostTimeout();
+  return withCodexTools(resolveHost('codex', fixtureBinary), realpathSync(cwd), deadline, async (request, threadId) => {
+    const options = new Map<string, CheckTool>();
+    const inventory = await codexInventory(request, threadId, deadline, undefined, (server, tool) => {
+      const name = String(tool.name);
+      const key = server.name + '/' + name;
+      options.delete(key);
+      if (!/^(?:(?:gitlab[._])?(?:list_pipelines|list_project_pipelines|get_project)|(?:github[._])?(?:actions_list|list_workflow_runs|fetch_commit_workflow_runs|get_repo))$/.test(name)
+        || server.runtimeStatus !== 'connected' || server.authStatus === 'notLoggedIn' || server.toolsError
+        || !object(tool.annotations) || tool.annotations.readOnlyHint !== true || tool.annotations.destructiveHint === true
+        || !object(tool.inputSchema) || !supportedWidgetInput(tool.inputSchema)) return;
+      const origin = typeof server.httpOrigin === 'string' ? server.httpOrigin : '';
+      const fingerprint = createHash('sha256').update(canonical([server.name,server.pluginId,origin,tool])).digest('hex');
+      options.set(key, {server:String(server.name),origin,tool:name,fingerprint,schema:tool.inputSchema});
+    });
+    const tools = [...options.values()].filter(t => inventory.tools.some(x => x.server===t.server && x.tool===t.tool));
+    return visit(tools, async (tool, args) => {
+      if (!tools.includes(tool) || (tool.tool.endsWith('actions_list') && args.method !== 'list_workflow_runs'))
+        throw new Error('Choose a current pipeline reader.');
+      validateWidgetArguments(args,tool.schema);
+      const result = await request('mcpServer/tool/call', {threadId,server:tool.server,tool:tool.tool,arguments:args});
+      const payload = result.structuredContent;
+      if (object(payload) && (result.isError || payload.error || payload.errors || payload.ok === false)) {
+        const status = object(payload.error_data) ? payload.error_data.status : payload.status ?? payload.error_code;
+        if (/^(401|403|404|429)$/.test(String(status))) throw new CheckReadError(Number(status));
+        throw new Error('The repository connection rejected this read.');
+      }
+      return toolPayload(result);
+    });
+  });
 }

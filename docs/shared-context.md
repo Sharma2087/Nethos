@@ -6,18 +6,18 @@ Claude is keeping an older mobile client working. Codex is changing the billing 
 
 ## Walk through a release
 
-1. **Choose the project.** Verify the threads and branch names in **Coordinate → Threads**. For agent check-ins, open **Connected tools → Advanced connections and agent permissions → Set up an agent** and follow the setup for each tool. **Tell your agents to check in** has optional instructions. The desktop app must be running.
+1. **Choose the project.** Verify the threads and branch names in **Coordinate → Review queue**. For agent check-ins, open **Connected tools → Advanced connections and agent permissions → Set up an agent** and follow the setup for each tool. **Tell your agents to check in** has optional instructions. The desktop app must be running.
 2. **Set the goal.** In **Shared context → Set goal**, write “Ship API v2 without breaking older clients.” Add “The migration runs before the client rollout.” Choose **Save and share**. Your existing notes and workflow goal stay unchanged.
-3. **Share one constraint.** In **Coordinate → Decisions**, select **Share with project…** beside the answer about the old route. Make it understandable on its own, for example “Keep the old route until mobile QA signs off.” Review what other agents should see, then choose **Share decision**.
+3. **Share one constraint.** In **Coordinate → History**, filter to **Replies to questions**. Expand the answer about the old route and select **Share with project…**. Make it understandable on its own, for example “Keep the old route until mobile QA signs off.” Review what other agents should see, then choose **Share decision**.
 4. **Ask for missing evidence.** In **Shared context → Ask a thread**, select the Codex billing thread. Check its branch and identifier. Ask “What still blocks the rollout, and which test would catch a regression?” Choose **Queue question**. This step starts no agent and sends no keystrokes.
 5. **Check the answer.** At its next named `my_context` call, the selected thread can answer. **Queued** means it has yet to collect the question. **Waiting for reply** means Nethos returned it. Open **Requests → Review reply**, verify the facts against the work and edit the wording. Share “Wait for the billing contract test before merging API v2” or dismiss the proposal. A reply alone never changes the shared brief.
 6. **Follow the decision.** If you are viewing requests, switch to **Brief & map**. Follow the connectors from each decision to the project brief and then to **Check-ins**. Open a thread by its title. With more than three check-ins, choose **Show all** to scroll through the list. Narrow windows stack these sections in the same order. A new shared version starts with an empty check-in list. A check-in records what Nethos returned. It cannot tell you whether an agent understood or acted on the decision.
 
-## Copy decisions for a repository
+## When an answer belongs in project guidance
 
-In **Coordinate → Decisions**, search answers and agent notes. Check the items you want, then choose **Copy … for AGENTS.md**. Check the count before you paste. Selection survives rescans within this view, including items hidden by the current search. If an item changes or disappears, review the list and choose again. Nethos only copies the section to your clipboard.
+History lists replies to questions sent through Nethos. A message later in a provider transcript may come from an agent or a tool. Nethos keeps those observations separate from replies you can share.
 
-With no items checked, the button copies up to 25 matching answers. Agent notes are unverified and require explicit selection. Copying and **Share with project…** are separate actions.
+Read the original question and check which branch the answer applied to. If the same constraint should apply across the project, share one short sentence. To make it permanent in the repository, edit **AGENTS.md** in your editor. Sharing a reply leaves repository files unchanged.
 
 ## When the work changes
 
@@ -32,9 +32,9 @@ In this example Claude says the old route can go. After Claude picked up the que
 ## Use the brief where it matters
 
 - **Project Ask** includes the current brief when you ask in the project. Try “What can break if we merge billing first? Separate observations from assumptions.” Check the context preview. Ordinary project notes may also be included in Ask under its existing settings. This feature adds no brief to Home, widgets or single-thread questions.
-- **Health → Branch risks → Review both branches** offers **Preview brief** and an unchecked **Include shared project context** when a brief exists. The reviewer receives the selected version as background. Expand **Brief used for this review** in the result to check the text. It still needs evidence from both revisions. Refresh if the brief or comparison changes during the review. Run the client and billing tests on the combined result and check CI independently.
-- **Coordinate → Project loop → Set up workflow** or **Edit workflow** lets you select **Shared project context** under **References and scope**. Saving pins one dated copy. Choosing a newer copy replaces the selection. You can also search for a particular reviewed ticket or Git observation. The existing workflow controls determine which reviewer, if any, receives those references.
-- **Plan → Merge order → Set up plan → GitLab access → Find open MRs** can show requests targeting the configured base. Use **Only MRs without a local branch** when present. Follow the MR link to inspect it. Discovery is read-only. To rehearse a branch locally, bring it into the checkout through your usual Git workflow and refresh the scan. [Merge order and CI](merge-and-ci.md) describes the matching rules.
+- **Health → Branch risks → Review** offers **Preview brief** and an unchecked **Include shared project context** when a brief exists. The reviewer receives the selected version as background. Expand **Brief used for this review** in the result to check the text. It still needs evidence from both revisions. Refresh if the brief or comparison changes during the review. Run the client and billing tests on the combined result and check CI independently.
+- **Coordinate → Project loop → Set up workflow manually** or **Edit workflow** lets you select **Shared project context** under **References and scope**. Saving pins one dated copy. Choosing a newer copy replaces the selection. You can also search for a particular reviewed ticket or Git observation. The existing workflow controls determine which reviewer, if any, receives those references.
+- **Plan → Merge order → Set up plan → Compare using → Find open MRs** can show requests targeting the configured base. Use **Only MRs without a local branch** when present. Follow the MR link to inspect it. Discovery is read-only. To rehearse a branch locally, bring it into the checkout through your usual Git workflow and refresh the scan. [Merge order and CI](merge-and-ci.md) describes the matching rules.
 
 ## Keep it quiet and accurate
 

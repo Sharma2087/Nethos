@@ -3,7 +3,9 @@
 
 import type { Project, Session } from '../types';
 import { changedFiles, uncommittedNames } from '../git';
+import { localHeads } from '../landing/git';
 import { isOpen } from '../lifecycle';
+import { workingAt } from '../status';
 import { conflicts, mergeTreeWorks, sandbox } from '../work/integration';
 import { DAY, HOUR, pool } from '../util';
 import type { FileState, OverlapSeverity, RecordClaim, RecordOverlap } from './schema';
@@ -131,17 +133,35 @@ export async function gather(project: Project, sessions: Map<string, Session>, c
   for (const c of claims) if (c.branch) claimsBy.set(c.branch, [...(claimsBy.get(c.branch) ?? []), c]);
   const trees = new Map(project.worktrees.map((w) => [w.path, w]));
   const works: BranchWork[] = [];
+  // A shared checkout can move between turns. Compare the work recorded by an idle
+  // thread on its original branch, while leaving live sessions and dirty files on
+  // their real checkout. Never move a claim or infer an owner from a thread title.
+  const activeByBranch = new Map<string,Session[]>();
+  const existing = new Set(project.branches.filter(b => b.exists && (b.isBase || isOpen(b))).map(b => b.name));
+  for (const b of project.branches) {
+    for (const id of b.sessionIds) {
+      const s = sessions.get(id);
+      if (!s || s.closed || s.kind !== 'main' || (!s.live && now - s.updatedAt >= DAY)) continue;
+      const reported = s.reportedBranch;
+      const moved = !s.live && !workingAt(s.status, now) && reported && reported !== b.name;
+      if (moved && !existing.has(reported)) continue;
+      const name = moved ? reported : b.name;
+      let active = activeByBranch.get(name);
+      if (!active) activeByBranch.set(name, active = []);
+      active.push(s);
+    }
+  }
   const cands = project.branches.filter((b) => {
     // A claim counts wherever it was made. A branch an agent has just started has no commit yet and
     // reads as "merged, or never started": that is exactly when it says what it is about to change.
     if (claimsBy.has(b.name)) return true;
     if (!b.isBase && !isOpen(b)) return false;
-    const hot = b.sessionIds.map((id) => sessions.get(id)).some((s) => s && s.kind === 'main' && !s.closed && (s.live || now - s.updatedAt < DAY));
+    const hot = activeByBranch.has(b.name);
     // `extra` names branches to compare whoever is on them: the ones whose readiness is being judged.
     return hot || claimsBy.has(b.name) || (extra.has(b.name) && !b.isBase);
   });
   await pool(cands, 4, async (b) => {
-    const mains = b.sessionIds.map((id) => sessions.get(id)).filter((s): s is Session => !!s && s.kind === 'main' && !s.closed && (!!s.live || now - s.updatedAt < DAY));
+    const mains = activeByBranch.get(b.name) ?? [];
     const hasCommits = !b.isBase && !!b.head && (b.ahead ?? 0) > 0;
     const committed = hasCommits && baseSha ? await changedFiles(project.root, baseSha, b.head!) : [];
     const uncommitted: string[] = [];
@@ -153,7 +173,7 @@ export async function gather(project: Project, sessions: Map<string, Session>, c
     }
     const settled = new Set([...committed, ...uncommitted]);
     const claimed = [...new Set((claimsBy.get(b.name) ?? []).flatMap((c) => c.files))].filter((f) => !settled.has(f));
-    works.push({ branch: b.name, head: b.head, hasCommits, threads: mains.map((s) => s.id), tools: [...new Set(mains.map((s) => s.tool as string))], lastActivityAt: b.lastActivityAt, committed, uncommitted, claimed });
+    works.push({ branch: b.name, head: b.head, hasCommits, threads: mains.map((s) => s.id), tools: [...new Set(mains.map((s) => s.tool as string))], lastActivityAt: mains.reduce((latest,s) => Math.max(latest,s.updatedAt), b.lastActivityAt), committed, uncommitted, claimed });
   });
   // A claim on a branch the scan has not seen yet (made a moment ago) still counts.
   for (const [branch, list] of claimsBy) {
@@ -177,8 +197,8 @@ export async function gather(project: Project, sessions: Map<string, Session>, c
 export async function computeOverlaps(project: Project, works: BranchWork[], firstSeen: (key: string) => number, cap = MAX_PAIRS, uncheckedPeers?: Map<string, number>): Promise<RecordOverlap[]> {
   const found = pairUp(works, cap, uncheckedPeers);
   if (!found.length) return [];
-  const mergeable = found.some((p) => p.a.hasCommits && p.b.hasCommits);
-  const sb = mergeable && project.commonDir && (await mergeTreeWorks()) ? await sandbox(project.root, project.commonDir) : undefined;
+  const mergeable = found.find((p) => p.a.hasCommits && p.b.hasCommits)?.a.head;
+  const sb = mergeable && project.commonDir && (await mergeTreeWorks()) ? await sandbox(project.commonDir, mergeable) : undefined;
   try {
     const out = await pool(found, 4, async ({ a, b, files: rough }): Promise<RecordOverlap | undefined> => {
       // `rough` compared each side with base. Where base is far behind, that is nearly every file on
@@ -214,8 +234,23 @@ export async function computeOverlaps(project: Project, works: BranchWork[], fir
         firstSeenAt: firstSeen(pairKey(a.branch, b.branch)),
       };
     });
+    // A slow scan can outlive the commits it examined. Suppress stale
+    // rows until the next scan rather than assigning old paths to a new tip.
+    const heads = sb ? await localHeads(project).catch(() => undefined) : undefined;
+    const current = (side: RecordOverlap['a']) => !side.head || heads?.get(side.branch) === side.head;
+    const usable = (o: RecordOverlap | undefined): o is RecordOverlap => {
+      if (!o) return false;
+      if (!sb || (current(o.a) && current(o.b))) return true;
+      // Suppressing a stale pair must never be interpreted as a clean check.
+      if (uncheckedPeers) {
+        for (const [side, peer] of [[o.a, o.b], [o.b, o.a]]) {
+          if (peer.threads.length) uncheckedPeers.set(side.branch, (uncheckedPeers.get(side.branch) ?? 0) + 1);
+        }
+      }
+      return false;
+    };
     const hot = (o: RecordOverlap) => Number(o.a.threads.length > 0 && o.b.threads.length > 0);
-    return out.filter((o): o is RecordOverlap => !!o).sort((x, y) => hot(y) - hot(x) || RANK[x.severity] - RANK[y.severity] || y.fileCount - x.fileCount);
+    return out.filter(usable).sort((x, y) => hot(y) - hot(x) || RANK[x.severity] - RANK[y.severity] || y.fileCount - x.fileCount);
   } finally {
     await sb?.done();
   }

@@ -44,7 +44,27 @@
 .widget-view-controls > select.field { flex: 0 1 12.5rem; width: 12.5rem; min-width: 0; max-width: 100%; }
 .widget-surface:modal .widget-toolbar { padding-inline-start: max(90px, 4vw); }
 .widget-page:fullscreen .widget-toolbar { padding-inline-start: clamp(18px, 4vw, 64px); }
-/* Shared live preview and dashboard. The two panes scroll independently. */
+/* Keep the request and the current action together in a single dialog. */
+.modal.widget-maker .modal-head h3 { min-width:0;overflow-wrap:anywhere; }
+.widget-maker .modal-body { min-height:0;overscroll-behavior:contain; }
+.widget-maker .wm-request { padding-block:12px 4px; }
+.widget-maker .wm-designer { color:var(--ink-2);font-size:12px;overflow-wrap:anywhere; }
+.widget-maker .wm-alternatives { gap:4px 12px;margin-top:6px; }
+.widget-maker .wm-suggestions { display:grid;justify-items:start;gap:2px;margin-top:10px; }
+.widget-maker :is(.wm-suggestions,.wm-alternatives) .btn.small {
+  gap:7px;min-height:32px;color:var(--ink-2);white-space:normal;text-align:left;justify-content:flex-start;
+}
+.widget-maker :is(.wm-suggestions,.wm-alternatives) .icon { flex:none; }
+.widget-maker .wm-options > summary { padding-block:5px; }
+.widget-maker .wm-change > .wm-options { margin-top:8px;padding-top:8px;font-size:13px; }
+.widget-maker .wm-change .wm-form { grid-template-columns:minmax(0,1fr);gap:6px; }
+.widget-maker .wm-change .wm-form > :is(label,span):not(:first-child) { margin-top:6px; }
+.widget-maker .wm-change .wm-form .seg { max-width:100%;flex-wrap:wrap; }
+.widget-maker .wm-preview:focus-visible { outline:2px solid var(--accent);outline-offset:2px; }
+.widget-maker .wm-manage .wm-remove { color:var(--risk); }
+.widget-maker .modal-foot { flex-wrap:wrap; }
+.widget-maker .wm-ask .btn { flex-shrink:0; }
+/* Side-by-side preview and editing controls on wider displays. */
 .modal.widget-maker.wm-editing { width:min(1140px,96vw); max-width:96vw; max-height:93dvh; }
 .wm-editing .modal-body { display:grid;grid-template-columns:minmax(0,1.4fr) minmax(315px,1fr);gap:16px;min-height:0;overflow:hidden;grid-template-rows:minmax(0,1fr); }
 .wm-editing .modal-body > :is(.wm-visual,.wm-change) { min-width:0;min-height:0;overflow:auto;padding:4px;overscroll-behavior:contain; }
@@ -62,8 +82,12 @@
 .wa-color .field {width:92px;font-family:var(--mono);}
 .wa-color [aria-invalid=true] {outline:1px solid var(--red);}
 .wa-swatch {width:22px;height:14px;display:inline-block;border-radius:5px;margin-right:6px;}
-@media(max-width:735px) {
-  .wm-editing .modal-body {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(100px,1fr) minmax(130px,1fr);gap:4px;}
+@media(max-width:735px), (max-height:500px) {
+  .wm-editing .modal-body { display:block;overflow:auto; }
+  .wm-editing .modal-body > :is(.wm-visual,.wm-change) { overflow:visible; }
+  .wm-editing .modal-body > :is(.wm-status,.wg-error,.wm-examples) { max-height:none;overflow:visible; }
+  .widget-maker .wm-ask textarea.field { flex:1 1 auto; }
+  .widget-maker .modal-foot { gap:6px;padding:10px 12px; }
 }
 :is(.wm-preview,.widget-content)[data-glass] {border-radius:12px;background:linear-gradient(128deg,color-mix(in srgb,var(--view-start) 12%, transparent),color-mix(in srgb,var(--view-end) 6%, transparent));}
 .widget-surface:not(:modal) .widget-content[data-glass] {padding:12px;}

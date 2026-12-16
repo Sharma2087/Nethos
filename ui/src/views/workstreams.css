@@ -1,12 +1,12 @@
 /* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
 /* SPDX-License-Identifier: MIT */
 
-.coord-view-tabs { flex-wrap: wrap; }
-
 .workstreams {
   display: grid;
-  gap: 12px;
-  padding-bottom: 14px;
+  gap: 0;
+  min-width: 0;
+  grid-template-columns: minmax(0,1fr);
+  padding-bottom: 16px;
 }
 
 .workstreams-heading,
@@ -18,7 +18,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 12px;
+  gap: 8px 12px;
 }
 
 .workstreams-heading,
@@ -32,28 +32,33 @@
   margin: 0;
 }
 
-.workstreams-heading h2 { font-size: 18px; }
+.workstreams-heading { margin-bottom: 16px; }
 .workstreams-heading p { font-size: 13px; }
 
 .workstreams-filters {
   display: grid;
+  margin-block: 0 16px;
   grid-template-columns: minmax(200px, 1fr) auto auto;
   gap: 8px;
 }
 
 .workstreams-filters :is(input, select) { min-width: 0; }
 
-.workstreams .workstream-card {
-  padding: 0;
-  margin: 0;
-  overflow: hidden;
+.workstream-card { border-top: 1px solid var(--line); }
+.workstream-card > summary { padding: 12px 8px; }
+.workstream-card > summary:hover { background: var(--hover); }
+.workstream-card .request-copy { flex: 1; }
+.workstream-card .stream-next { font-size: 12px; color: var(--ink-2); }
+.workstream-content { margin: 12px 8px 16px 32px; }
+.workstreams .workstream-aux { justify-self: start; margin-block: 16px 8px; color: var(--ink-2); }
+.workstream-card-head { padding: 8px 0; }
+.workstream-content .tag { background: transparent; padding: 0; border: 0; }
+.workstream-content .stream-point { padding: 8px 0; border: 0; color: var(--ink-2); }
+@container coord (max-width: 520px) {
+  .workstream-card > summary { display: grid; grid-template-columns: 16px minmax(0,1fr); gap: 4px 8px; }
+  .workstream-card .stream-next { grid-column: 2; }
+  .workstream-content { margin-inline-start: 8px; }
 }
-
-.workstream-card-head {
-  padding: 12px 14px;
-  background: var(--panel-2);
-}
-
 .workstream-card-head > div { min-width: 0; }
 .workstream-card-head h3 { margin: 0 0 3px; font-size: 14px; }
 .workstream-card-head .muted { font-size: 12px; }
@@ -63,7 +68,7 @@
 
 .workstream-branch,
 .workstream-unassigned {
-  padding: 10px 14px;
+  padding: 12px 0;
   border-top: 1px solid var(--line);
 }
 
@@ -77,9 +82,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: 8px 12px;
   width: 100%;
-  padding: 7px 8px;
+  padding: 8px;
   border: 0;
   border-radius: 7px;
   background: none;
@@ -96,17 +101,17 @@
 .workstream-thread-label > * { overflow-wrap: anywhere; }
 .workstream-thread-meta { gap: 4px 8px; font-size: 12px; }
 
-.workstream-empty { margin: 0; padding: 10px 14px; }
-.workstreams-hint { margin: 0; font-size: 12px; }
-.workstreams-more { justify-self: start; }
+.workstream-empty { margin: 0; padding: 12px 0; }
+.workstreams-hint { margin: 0 0 8px; font-size: 12px; }
+.workstreams-more { justify-self: start; margin-block: 8px; }
 
 .workstreams .workstream-tmux { padding: 12px 14px; margin: 0; font-size: 12px; }
 .workstream-tmux p { margin: 6px 0; }
 .workstream-tmux ul { display: grid; gap: 4px; padding: 0; margin: 6px 0 0; list-style: none; }
-.workstream-tmux li { display: flex; flex-wrap: wrap; gap: 4px 10px; overflow-wrap: anywhere; }
+.workstream-tmux li { display: flex; flex-wrap: wrap; gap: 4px 12px; overflow-wrap: anywhere; }
 .workstream-tmux code { font-size: inherit; font-weight: 400; }
 
-@media (max-width: 740px) {
+@container coord (max-width: 740px) {
   .workstreams-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .workstreams-filters input { grid-column: 1 / -1; }
   .workstream-branch-meta { margin-left: 0; }

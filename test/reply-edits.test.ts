@@ -61,6 +61,7 @@ test('submission keeps the exact question reserved through lookup and invalidate
   assert.equal(edits.view('t', 'new question', owner)?.owner, 'free');
   const general = edits.delivery('idle');
   general.check(undefined);
+  assert.throws(() => edits.delivery('idle').check(undefined), /another/i);
   general.finish(true);
 });
 
@@ -127,7 +128,8 @@ test('window-only editing protects queue, send and handover; a stale window keep
   assert.equal((await call('thread/reply-edit', left, claim)).status, 200);
   assert.equal((await read(right)).owner, 'other');
   assert.equal((await call('thread/reply-edit', right, { ...claim, editor: b })).status, 409);
-  for (const route of ['thread/queue', 'thread/message', 'coord/send?project=harbor', 'coord/resolve?project=harbor']) {
+  assert.equal((await call('thread/codex-queue',left,{thread:id, text:'Example'},recordToken)).status,401);
+  for (const route of ['thread/queue', 'thread/codex-queue', 'thread/message', 'coord/send?project=harbor', 'coord/resolve?project=harbor']) {
     const res = await call(route, right, { thread: id, item: 'current', action: 'handed', text: 'Example', answer: 'Example', editor: b });
     assert.equal(res.status, 400);
     assert.match((await res.json()).error, /another/i);

@@ -30,6 +30,11 @@ test('a shared folder contributes exactly one reference across restart and a cha
   assert.throws(() => store.change(snap, change), /changed/);
   const reopened = new ProjectThreadLinks(dir);
   assert.equal(reopened.view(snap, 'alpha').links[0].available, true);
+  assert.deepEqual([...reopened.retained(new Set([view.key]))],[first.id]);
+  assert.equal(reopened.retained(new Set(['mapping:other'])).size,0);
+  snap.sessions[0].closed = true;
+  assert.equal(reopened.view(snap, 'alpha').links[0].available, false);
+  snap.sessions[0].closed = undefined;
   snap.sessions[0].projectId = 'beta';
   assert.equal(reopened.view(snap, 'alpha').links[0].available, false);
   assert.equal(reopened.view(snap, 'beta').links.length, 0);

@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { search as jira, jiraHost, jiraRead, jiraScope } from './jira';
 import { createHash } from 'node:crypto';
 import { discoverWidgetTools, withInboxReads } from '../widget-sources/providers';
+import { hubServices } from '../tools-discovery';
 import type { ConnectedScope, FollowItem, FollowSource, MailRules, ReadCatalog, ReaderDetail, ReaderPart } from './types';
 
 const workspaces = 'slack.slack_list_workspaces';
@@ -14,7 +16,6 @@ const mailThread = 'gmail.read_email_thread';
 const profile = 'gmail.get_profile';
 const mail = 'gmail.search_emails';
 const message = 'gmail.read_email';
-const jira = 'atlassian.searchJiraIssuesUsingJql';
 type Row = Record<string, unknown>;
 type Read = (op: string, args: Row) => Promise<unknown>;
 const object = (value: unknown): Row => value && typeof value === 'object' && !Array.isArray(value) ? value as Row : {};
@@ -36,7 +37,7 @@ export function readCatalog(root: string, refresh = false) {
   const pending = discoverWidgetTools('codex',root).then(inv => {
     const names = new Set(inv.tools.filter(t => t.callable && t.server === 'codex_apps').map(t => t.tool));
     const services = [names.has(history) && 'slack', names.has(mail) && names.has(profile) && 'gmail', names.has(jira) && 'jira'].filter(Boolean) as string[];
-    return { services, channelSearch:names.has(channels), workspaceSearch:names.has(workspaces), message:inv.message };
+    return { services, hubServices: hubServices(inv), channelSearch:names.has(channels), workspaceSearch:names.has(workspaces), message:inv.message };
   });
   if (catalogs.size >= 40) catalogs.delete(catalogs.keys().next().value!);
   catalogs.set(root,{ expires:Date.now()+60_000,pending });
@@ -85,16 +86,18 @@ function channelPosts(value: unknown, channel: string): Row[] {
     const sender = /^=== Message from (.+?) at [^\n]+ ===\s*$/.exec(lines[i++]);
     const time = /^Message TS: (\d{9,12}\.\d+)\s*$/.exec(lines[i++] || '');
     if (!sender || !time || posts.length >= 50) throw bad();
+    let latest_reply: string | undefined;
     const body: string[] = [];
     while (i < lines.length && !lines[i].startsWith('=== Message from ')) {
       const line = lines[i++];
       if (line.startsWith('>')) body.push(line.replace(/^> ?/,''));
       else if (!line.trim()) body.push('');
+      else if (/^(?:Last|Latest) reply(?: TS)?: \d{9,12}\.\d+$/i.test(line)) latest_reply = line.split(': ')[1];
       // Metadata can vary by connector version. Never treat it as post content.
       else if (/^(?:Thread|Replies|Reactions|Attachments|Files|Permalink|Last reply|Latest reply)\b/i.test(line)) continue;
       else throw bad();
     }
-    posts.push({ channel_id:channel, ts:time[1], user_name:sender[1].replace(/\s+\([UW][A-Z0-9]+\)$/,''),
+    posts.push({ channel_id:channel, latest_reply, ts:time[1], user_name:sender[1].replace(/\s+\([UW][A-Z0-9]+\)$/,''),
       text:body.join('\n').trim() || 'Open Slack for this attachment.' });
   }
   return posts;
@@ -129,10 +132,7 @@ export function cleanScope(value: unknown): ConnectedScope {
     return { service:'gmail', rules };
   }
   if (v.service !== 'jira') throw new Error('Choose Slack, Gmail or Jira.');
-  const site = str(v.site).toLowerCase().replace(/^https:\/\//,'').split('/')[0];
-  const key = str(v.key).toUpperCase();
-  if (!/^[a-z0-9-]{1,63}\.atlassian\.net$/.test(site) || !/^[A-Z][A-Z0-9_]{0,49}$/.test(key)) throw new Error('Enter a Jira Cloud site and a project key, such as HBR.');
-  return { service:'jira', site, key, currentSprint:v.currentSprint === true };
+  return jiraScope(v);
 }
 
 function date(value: unknown) {
@@ -179,10 +179,12 @@ export async function readConnected(src: FollowSource, since: number, read: Read
   const scope = binding.scope;
   const found = new Map<string,FollowItem>();
   let coverage = '';
-  const add = (id: string, at: number, title: string, where: string, from?: string, snippet?: string, url?: string, messageId?:string) => {
+  const add = (id: string, at: number, title: string, where: string, from?: string, snippet?: string, url?: string, messageId?:string, newerReply=false) => {
     if (!id || !title) throw new Error('This result has no stable identity or title. Check the selected source.');
-    if (at < since || (found.get(id)?.at ?? 0) >= at) return;
-    found.set(id,{ id:src.id+':'+id, sourceId:src.id, title:title.slice(0,140), at, where, kind:'new', from:from?.slice(0,120), snippet:snippet?.slice(0,220), url, ...(messageId ? {messageId} : {}) });
+    const previous = found.get(id);
+    if (at < since || (previous && (previous.at > at ||
+      (previous.at === at && (!previous.newerReply || newerReply))))) return;
+    found.set(id,{ id:src.id+':'+id, sourceId:src.id, title:title.slice(0,140), at, where, kind:'new', from:from?.slice(0,120), snippet:snippet?.slice(0,220), url, ...(messageId ? {messageId} : {}), ...(newerReply && {newerReply}) });
   };
   if (scope.service === 'slack') {
     const team = scope.workspace && (await workspaceList(read)).find(t => t.id===scope.workspace);
@@ -195,11 +197,12 @@ export async function readConnected(src: FollowSource, since: number, read: Read
       if (r.channel_id && r.channel_id !== scope.channel) throw new Error('Slack returned a different channel. Select it again.');
       const ts = str(r.thread_ts || r.ts || r.message_ts);
       if (!/^\d{9,12}\.\d+$/.test(ts)) throw new Error('Slack did not include a stable message timestamp.');
-      const at = date(r.latest_reply || r.ts || r.message_ts);
+      const posted = date(r.ts || r.message_ts || ts);
+      const at = r.latest_reply ? Math.max(posted,date(r.latest_reply)) : posted;
       const content = str(r.text) || str(r.message) || 'Slack post';
       add('slack:'+scope.channel+':'+ts,at,content.split('\n')[0],label,str(r.user_name || r.user),
         content.includes('\n') ? content.slice(content.indexOf('\n')+1) : undefined,
-        'https://slack.com/archives/'+scope.channel+'/p'+ts.replace('.',''));
+        'https://slack.com/archives/'+scope.channel+'/p'+ts.replace('.',''),undefined,at>posted);
     }
   } else if (scope.service === 'gmail') {
     const who = object(await read(profile,{}));
@@ -217,7 +220,7 @@ export async function readConnected(src: FollowSource, since: number, read: Read
       const from = address(r.from_ ?? r.from);
       const to = [address(r.to),address(r.cc)].join(', ');
       const subject = str(r.subject);
-      const at = date(r.email_ts ?? r.internal_date ?? r.date);
+      const at = date(r.email_ts ?? r.internal_date ?? r.internalDate ?? r.date);
       if (at < since) continue;
       if ((rules.from && !from) || (rules.recipient && r.to === undefined && r.cc === undefined) || (rules.subject && r.subject === undefined))
         throw new Error('Gmail omitted a field needed for this filter. Edit the rule or check the connection.');
@@ -228,26 +231,22 @@ export async function readConnected(src: FollowSource, since: number, read: Read
         const body = plainBody(await read(message,{message_id:id,format:'full'}));
         if (!contains(body,rules.body) || !contains(body.split(/\r?\n/,2).join('\n'),rules.opening)) continue;
       }
-      add('gmail:'+binding.account+':'+(str(r.thread_id)||id),at,subject || '(No subject)','Gmail',from,str(r.snippet),safeLink(r.display_url,'mail.google.com'),id);
+      add('gmail:'+binding.account+':'+(str(r.thread_id)||str(r.threadId)||id),at,subject || '(No subject)','Gmail',from,str(r.snippet),safeLink(r.display_url ?? r.displayUrl,'mail.google.com'),id);
     }
-    return { items:[...found.values()], coverage, identity };
+    return { items:[...found.values()].sort((a,b)=>b.at-a.at), coverage, identity };
   } else {
-    const jql = 'project = "' + scope.key + '" AND updated >= "' + '-' + src.lookbackDays + 'd"' + (scope.currentSprint ? ' AND sprint in openSprints()' : '') + ' ORDER BY updated DESC';
-    const result = await read(jira,{ cloudId:scope.site,jql,maxResults:50,fields:['summary','status','updated'] });
-    coverage = 'Up to 50 recently updated issues' + (scope.currentSprint ? ' in open sprints.' : '.');
-    for (const row of rows(result,'issues')) {
-      const key = str(row.key);
-      if (!key.startsWith(scope.key+'-') || !/^[A-Z0-9_]+-\d+$/.test(key)) throw new Error('Jira returned an issue outside this project.');
-      const fields = object(row.fields ?? row);
-      add('jira:'+scope.site+':'+key,date(fields.updated),str(fields.summary),key,undefined,str(object(fields.status).name || fields.status),'https://'+scope.site+'/browse/'+key);
-    }
+    return jiraRead(src,jiraScope(scope),since,{call:read,pins:{},supports:()=>false});
   }
-  return { items:[...found.values()], coverage };
+  return { items:[...found.values()].sort((a,b)=>b.at-a.at), coverage };
 }
 
 export function checkConnected(root: string, src: FollowSource, since: number, preview = false) {
   const scope = cleanScope(src.binding?.scope);
-  const names = scope.service === 'slack' ? (scope.workspace ? [history,workspaces] : [history]) : scope.service === 'jira' ? [jira] :
+  if (scope.service==='jira') return jiraHost(root,preview ? undefined : src.binding!.fingerprints,async client=>{
+    if (preview) src.binding={scope,fingerprints:client.pins};
+    return jiraRead(src,scope,since,client);
+  });
+  const names = scope.service === 'slack' ? (scope.workspace ? [history,workspaces] : [history]) :
     [profile,mail,...(scope.rules.body || scope.rules.opening ? [message] : [])];
   return withInboxReads(root,names,preview ? undefined : src.binding!.fingerprints,async (read,fingerprints) => {
     src.binding = {scope, fingerprints, account:preview ? undefined : src.binding?.account};
@@ -258,7 +257,7 @@ export function checkConnected(root: string, src: FollowSource, since: number, p
 function mailPart(m: Row): ReaderPart {
   const headers = object(m.payload).headers;
   const sender = Array.isArray(headers) && headers.find(h => str(h?.name).toLowerCase()==='from');
-  return { from:str(sender?.value) || address(m.from ?? m.from_), at:m.internal_date ? date(m.internal_date) : undefined, text:plainBody(m) };
+  return { from:str(sender?.value) || address(m.from ?? m.from_), at:m.internal_date || m.internalDate ? date(m.internal_date ?? m.internalDate) : undefined, text:plainBody(m) };
 }
 
 export function limitParts(parts:ReaderPart[]):ReaderDetail {
@@ -288,14 +287,14 @@ export async function readConversation(src:FollowSource, item:FollowItem, thread
     if (!item.messageId || !conversation) throw new Error('Refresh this view to load the message identifier.');
     if (!thread) {
       const m = object(await read(message,{message_id:item.messageId,format:'full'}));
-      if (m.id!==item.messageId || (m.thread_id && m.thread_id!==conversation && conversation!==item.messageId))
+      if (m.id!==item.messageId || ((m.thread_id || m.threadId) && (m.thread_id || m.threadId)!==conversation && conversation!==item.messageId))
         throw new Error('The connector returned a different message.');
       return limitParts([mailPart(m)]);
     }
     const result = object(await read(mailThread,{message_id:item.messageId,max_messages:20}));
     const messages = rows(result,'messages');
     if (!result.id || (result.id!==conversation && conversation!==item.messageId) ||
-        !messages.some(m=>m.id===item.messageId) || messages.some(m=>m.thread_id && m.thread_id!==result.id))
+        !messages.some(m=>m.id===item.messageId) || messages.some(m=>(m.thread_id || m.threadId) && (m.thread_id || m.threadId)!==result.id))
       throw new Error('The conversation did not include this exact message. Open Gmail to see it.');
     const detail=limitParts(messages.map(mailPart));
     detail.note ||= 'Up to 20 recent emails in this conversation.';

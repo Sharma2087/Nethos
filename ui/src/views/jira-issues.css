@@ -1,0 +1,68 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.ji-list { container-type: inline-size; min-width: 0; margin-block-start: 16px; font-variant-numeric: tabular-nums; }
+.ji-list button, .ji-detail button, .feature-tickets .ji-trigger {
+  appearance: none; background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: start; cursor: pointer;
+}
+:is(.ji-list, .ji-detail, .feature-tickets) :is(button, a, .field):focus-visible { outline: 2px solid var(--ink-2); outline-offset: -2px; }
+.ji-toolbar, .ji-stages, .ji-toolbar button, .ji-actions, .ji-meta, .ji-context, .ji-summary {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px;
+}
+.ji-toolbar { justify-content: space-between; gap: 4px 12px; font-size: 13px; }
+.ji-toolbar button { min-height: 36px; gap: 4px; border-bottom: 2px solid transparent; color: var(--ink-3); }
+.ji-stages button span { font-size: 12px; color: var(--ink-3); }
+.ji-toolbar button:hover, .ji-toggle[aria-expanded=true] { color: var(--ink); }
+.ji-stages button[aria-pressed=true] { color: var(--ink); font-weight: 600; border-bottom-color: currentColor; }
+.ji-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr)); gap: 8px; padding: 12px 0; }
+.ji-fields .field { min-width: 0; width: 100%; height: 32px; font-size: 13px; text-overflow: ellipsis; }
+.ji-summary { padding-block: 4px 8px; font-size: 12px; color: var(--ink-3); }
+.ji-list li { border-top: 1px solid var(--line); }
+.ji-list .ji-row { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 8px; line-height: 1.45; overflow-wrap: anywhere; }
+.ji-list .ji-row:hover { background: var(--hover); }
+.ji-open { background: var(--panel); }
+.ji-kind { align-self: start; margin-top: 2px; display: inline-flex; }
+.ji-story, .ji-done { color: #197445; }
+:root[data-scheme='dark'] :is(.ji-story,.ji-done) { color: #74ca91; }
+.ji-bug { color: var(--hot); }
+.ji-task, .ji-document, .ji-row > .icon { color: var(--ink-3); }
+.ji-main { min-width: 0; flex: 1; }
+.ji-title { color: var(--ink); font-size: 14px; font-weight: 500; }
+.ji-title code, .ji-related code { color: var(--ink-3); margin-inline-end: 4px; font-size: 12px; font-weight: 400; }
+.ji-meta, .ji-estimate, .ji-context { color: var(--ink-3); font-size: 12px; gap: 4px 12px; }
+.ji-estimate { max-width: 22%; }
+.ji-meta { margin-block-start: 4px; }
+.ji-risk { color: var(--warn); }
+.ji-detail {
+  display: grid; gap: 12px; min-width: 0; padding: 0 24px 16px 36px;
+  color: var(--ink-2); font-size: 13px; line-height: 1.55; white-space: normal; overflow-wrap: anywhere; text-align: start;
+}
+.ji-context:empty { display: none; }
+.ji-detail strong, .ji-detail summary { font-weight: 550; color: var(--ink); }
+.ji-detail summary { cursor: pointer; }
+.ji-text { white-space: pre-wrap; max-width: 80ch; }
+.ji-comment { border-top: 1px solid var(--line); padding-block: 12px; }
+.ji-comment time { margin-inline-start: 8px; font-size: 12px; color: var(--ink-3); }
+.ji-chain { display: grid; gap: 4px; min-width: 0; }
+.ji-detail .ji-related { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; padding-block: 4px; width: 100%; }
+.ji-related > span:last-child { color: var(--ink-3); font-size: 12px; }
+.ji-actions { padding-top: 8px; border-top: 1px solid var(--line); }
+.ji-detail .ji-link, .ji-list .ji-link { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); font-size: 13px; width: fit-content; max-width: 100%; text-decoration: none; }
+.ji-detail code { white-space: normal; }
+.ji-detail .ji-link:hover, .ji-list .ji-link:hover, .ji-related:hover > span:first-child, .feature-tickets .ji-trigger:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.ji-list :is(.ji-back,.ji-more) { min-height: 36px; }
+.feature-tickets .ji-trigger { width: 100%; overflow-wrap: anywhere; }
+.feature-tickets .ji-trigger .icon { vertical-align: middle; margin-inline-end: 4px; }
+.feature-tickets .ji-detail { padding: 4px; }
+.feature-drawer[data-tracker="jira"] .frow-title .tag.base { color: var(--ink-3); background: none; padding: 0; font-weight: 500; }
+.feature-drawer[data-tracker="jira"] :is(.feature-ticket-meta,.drawer-meta) a { color: var(--ink-2); text-underline-offset: 3px; }
+@container (max-width: 460px) {
+  .ji-toolbar, .ji-stages { gap: 4px 12px; font-size: 12px; }
+  .ji-toolbar .ji-toggle span { display: none; }
+  .ji-list .ji-row { gap: 8px; padding-inline: 4px; }
+  .ji-open .ji-detail { padding-inline: 12px; }
+}
+@container (max-width: 340px) {
+  .ji-stages { gap: 8px; }
+  .ji-stages button span { display: none; }
+}

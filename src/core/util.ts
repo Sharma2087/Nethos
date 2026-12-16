@@ -55,7 +55,17 @@ export async function sqliteJson<T = Record<string, unknown>>(dbPath: string, sq
   // Some SQLite builds cannot open a checkpointed database read-only after its
   // sidecars disappear. Never retry as immutable while a WAL exists.
   if (res.code !== 0 && /unable to open database file/i.test(res.stderr) && !existsSync(`${dbPath}-wal`)) res = await query(`${uri}&immutable=1`);
-  if (res.code !== 0) throw new Error(`sqlite3 ${path.basename(dbPath)}: ${res.stderr.trim().slice(0, 300)}`);
+  if (res.code !== 0) {
+    // execFile's fallback includes the entire command, database path and SQL.
+    const reason = /^Command failed/i.test(res.stderr) ? 'Could not finish reading the database.'
+      : /unable to open database file/i.test(res.stderr) ? 'unable to open database file'
+      : /syntax error/i.test(res.stderr) ? 'syntax error'
+      : /locked|busy/i.test(res.stderr) ? 'Database is busy. Try scanning again.'
+      : /no such (column|table)/i.test(res.stderr) ? 'Unsupported database layout.'
+      : /spawn sqlite3 ENOENT/.test(res.stderr) ? 'SQLite is unavailable.'
+      : 'Could not finish reading the database.';
+    throw new Error(`sqlite3 ${path.basename(dbPath)}: ${reason}`);
+  }
   const out = res.stdout.trim();
   return out ? (JSON.parse(out) as T[]) : [];
 }

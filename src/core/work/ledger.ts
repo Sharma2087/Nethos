@@ -198,9 +198,14 @@ export function parseLedger(text: string, path: string): LedgerDoc | undefined {
   doc.branchHint = text.match(/\*\*Branch[^*]*\*\*[^`\n]*`([^`]+)`/)?.[1];
   const rec = text.match(/Recommended order:\s*([^\n]+(?:\n\s+[^\n-][^\n]*)*)/);
   if (rec) doc.recommended = ticketIds(ledgerText(rec[1])).filter((id) => tickets.has(id));
-  const resume = text.match(/##\s*Resume Pointer[^\n]*\n([\s\S]*?)(?=\n##\s)/);
+  const resume = /(?:^|\n)##[ \t]+Resume Pointer\b[^\n]*\n([\s\S]*?)(?=\n#{1,2}[ \t]|$)/i.exec(text);
   if (resume) {
-    const line = (label: string) => resume[1].match(new RegExp(`^-\\s*${label}[^:]*:\\s*(.+)$`, 'mi'))?.[1].trim().slice(0, 240);
+    const line = (label: string) => {
+      const value = resume[1].match(new RegExp('^[ \\t]*[-*][ \\t]+(?:\\*\\*)?' + label + '\\b[^:\\n]*:[ \\t]*(.+)$','mi'))?.[1];
+      if (!value) return;
+      const note = clean(value).replace(/\s+/g,' ');
+      return note.length > 360 ? note.slice(0,359).trimEnd() + '…' : note;
+    };
     doc.resume = { active: line('Active'), next: line('Next'), blockers: line('Blockers') };
   }
   return doc;

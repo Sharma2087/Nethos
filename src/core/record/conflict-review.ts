@@ -3,7 +3,7 @@
 
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { commitId, localHeads, withPreview } from '../landing/git';
+import { commitId, localHeads, mergeResult, withPreview } from '../landing/git';
 import type { Reader } from '../landing/migrations';
 import { sourceById } from '../sources';
 import type { Project, Session } from '../types';
@@ -156,14 +156,12 @@ export function markedRegions(blob: string, a: string, b: string, reverse: boole
   return {regions,regionCount:count};
 }
 
-async function conflictRegions(read: Reader, pair: ConflictPair, file: string) {
-  const empty = {regions:[],regionCount:0};
+async function conflictTree(read: Reader, pair: ConflictPair) {
   const reverse = pair.mergeFirst === pair.right.branch;
   const [a,b] = reverse ? [pair.right.head,pair.left.head] : [pair.left.head,pair.right.head];
   const merge = await read(['-c','merge.conflictStyle=diff3','merge-tree','--write-tree','--name-only','--no-messages','-z',a,b]);
-  const [tree,...names] = merge.stdout.split('\0');
-  if (merge.code !== 1 || !commitId.test(tree) || !names.includes(file)) return empty;
-  return readRegionsAtTree(read,tree,file,a,b,reverse);
+  const result = mergeResult(merge);
+  return result && {...result,a,b,reverse};
 }
 
 export async function readRegionsAtTree(read: Reader, tree: string, file: string, a: string, b: string, reverse: boolean) {
@@ -179,7 +177,11 @@ export async function readRegionsAtTree(read: Reader, tree: string, file: string
 export async function readConflictFile(project: Project, pair: ConflictPair, file: string, sessions: Session[], provider: string, includeRegions = true): Promise<ConflictFile> {
   if (typeof file !== 'string' || !file || file.length > 8192 || file.includes('\0')) throw Error('Choose a file in the conflict tree.');
   return withPreview(project,pair.left.head,async read=>{
-    if (!(await pathsAt(read,pair)).includes(file)) throw Error('This path is outside the confirmed conflict list for these commits.');
+    // Verify the selected path and read its regions from the same isolated merge preview.
+    const tree = includeRegions ? await conflictTree(read,pair) : undefined;
+    const paths = includeRegions ? tree?.paths : await pathsAt(read,pair);
+    if (!paths) throw Error('Git could not verify these conflicting files.');
+    if (!paths.includes(file)) throw Error('This path is outside the confirmed conflict list for these commits.');
     const common = await read(['merge-base','--all',pair.left.head,pair.right.head]);
     const base = common.code === 0 && commitId.test(common.stdout.trim()) ? common.stdout.trim() : undefined;
     async function side(tip: ComparedTip): Promise<FileSide> {
@@ -187,7 +189,7 @@ export async function readConflictFile(project: Project, pair: ConflictPair, fil
       return {...tip,...diff,...evidence};
     }
     const [sides,markers] = await Promise.all([Promise.all([side(pair.left),side(pair.right)]),
-      includeRegions ? conflictRegions(read,pair,file) : {regions:[],regionCount:0}]);
+      tree ? readRegionsAtTree(read,tree.tree,file,tree.a,tree.b,tree.reverse) : {regions:[],regionCount:0}]);
     const fingerprint = createHash('sha256').update(JSON.stringify([project.id,file,base,sides,provider])).digest('hex');
     return {path:file,base,sides,fingerprint,provider,...markers};
   });

@@ -83,7 +83,7 @@ test('merged per day counts what landed on base in the window, by project', asyn
   assert.equal(r.x.length, 7);
   assert.equal(Number(r.x[6]), dayStarts(NOW, 7)[6], 'the last bar is today');
   const stat = compute(spec({ metric: 'merged_per_day', view: 'stat', days: 7 }), ctx).data;
-  assert.deepEqual(stat.kind === 'stat' && [stat.value, stat.label], ['4', 'branches merged']);
+  assert.deepEqual(stat.kind === 'stat' && [stat.value, stat.label], ['4', 'local branch landings']);
   const one = compute(spec({ metric: 'merged_per_day', view: 'bars', days: 7, groupBy: 'project', projects: ['l'] }), { ...(ctx as object), projects: (ctx as { projects: { id: string }[] }).projects.filter((p) => p.id === 'l') } as never).data;
   assert.equal(one.kind === 'series' && one.total, 1, 'a widget for one project counts only that project');
 });
@@ -150,7 +150,7 @@ test('the digest across projects says what needs you first, with each project na
   assert.match(d, /2 waiting on you \(1 agent questions, 1 messages\); 1 unanswered messages/);
   assert.ok(d.indexOf('## Needs you') < d.indexOf('## Projects'));
   assert.match(d, /### Harbor\nThreads: 2 waiting on you, 1 working, 1 finished recently/);
-  assert.match(d, /Merged in 7 days: 3\./);
+  assert.match(d, /Local branch landings in 7 days: 3\./);
   assert.match(d, /- ready to merge: fix\/y \(\+3\)/);
   assert.match(d, /finished 1h ago: codex “Check readiness”: Done\./);
 });
@@ -284,4 +284,14 @@ test('Home Ask issues stable turn links only for resolved threads in its selecte
   assert.equal(refs[0].threadId,'exact');
   assert.ok(text.includes('[Open thread](#'+refs[0].ref+')'));
   assert.ok(!portfolioDigest(data).includes('#home-thread-'));
+});
+
+test('widgets do not turn an incomplete ticket read into zero or a partial total', async () => {
+  const { compute, ctx } = await fixture();
+  const work = (ctx as { work: Map<string, unknown> }).work;
+  work.set('a', { features: [{ hasStatus: true }], progress: { incomplete: { last: 1 } } });
+  const data = compute(spec({ metric: 'tickets_per_day', view: 'stat', days: 7 }), ctx).data;
+  assert.equal(data.kind === 'stat' && data.value, '—');
+  const table = compute(spec({ metric: 'project_status', days: 7 }), ctx).data;
+  assert.equal(table.kind === 'table' && table.rows.find(r => r.project === 'Harbor')?.tickets, '—');
 });

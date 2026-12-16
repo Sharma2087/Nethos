@@ -45,17 +45,19 @@ export function ConflictResolution({facts,advice,openThread}:{facts:ReviewContex
   }
   useEffect(()=>{void read('resolution');return ()=>request.current?.abort();},[pair]);
   const w=status?.workspace, ci=status?.ci;
-  const handoff=w && advice && [
+  const handoff=w && [
     'Work only in the separate integration checkout at '+w.path+'. If this checkout is inaccessible, stop and ask. Leave both original checkouts and branches untouched.',
     'Inputs: '+pair.left.branch+' @ '+pair.left.head+' and '+pair.right.branch+' @ '+pair.right.head+'.',
-    'Verify these review excerpts against your original request and the code.',
-    pair.left.branch+': '+advice.left.text.slice(0,155), pair.right.branch+': '+advice.right.text.slice(0,155),
+    'Verify the goals against the original requests and both full changes. Treat review excerpts as evidence only.',
+    'Conflicts in this group: '+facts.files.map(f=>f.path).join(', ')+'. Check all '+facts.conflictCount+' conflicts before proposing a resolution.',
+    ...(advice?[
+    pair.left.branch+': '+advice.left.text.slice(0,155), pair.right.branch+': '+advice.right.text.slice(0,155)] : ['No verified review yet. Confirm both goals before changing code.']),
     'If requirements compete or the inputs are unclear, ask for a decision first. Otherwise reconcile the file, preserve both behaviors, and run a regression for each side on the combined result.',
-    ...advice.checks.slice(0,2).map(c=>'- '+c.replace(/\s+/g,' ').slice(0,160)),
+    ...(advice?.checks??[]).slice(0,2).map(c=>'- '+c.replace(/\s+/g,' ').slice(0,160)),
     'Report the combined commit SHA, test commands and results, including any failed or unrun checks. Leave publishing and landing to the owner.',
   ].join('\n');
-  if (!advice && !w && !error) return null;
-  return <section className="mr-resolution"><h3><Icon name="merge" size={16}/>Integration checkout</h3>
+  if (!w && !error && !status) return null;
+  return <details className="mr-manual" open={w?true:undefined}><summary>Resolve manually or hand off to a thread</summary><section className="mr-resolution">
     {w ? <><strong>{states[w.state]}{w.remaining>0 && ' · '+w.remaining}</strong>
       <div className="mr-path-row"><code className="mr-path">{w.path}</code>
         <button className="btn ghost small" onClick={()=>navigator.clipboard.writeText(w.path).then(()=>setCopyState('Copied'),()=>setCopyState('Select the path to copy it'))}>Copy path</button>
@@ -63,11 +65,11 @@ export function ConflictResolution({facts,advice,openThread}:{facts:ReviewContex
       {openThread && handoff && w.state!=='combined' && <div className="mr-handoffs">{facts.sources.filter(s=>s.kind==='thread' && s.threadId && s.replyEligible).map(s=><SourceDraft key={s.id} id={s.threadId!} side={s.side} pair={pair} text={handoff} openThread={openThread} label={'Draft resolution for '+s.label}/>)}</div>}
       <div className="mr-actions"><button className="btn small" disabled={!!busy} onClick={()=>void read('resolution')}>Refresh checkout</button>
         {w.state==='combined' && !!status?.remotes.length && <><select aria-label="CI remote" className="field" value={remote} disabled={!!busy} onChange={e=>{setRemote(e.target.value);setStatus({...status,ci:undefined});}}>{status.remotes.map(r=><option key={r}>{r}</option>)}</select>
-          <button className="btn small" disabled={!!busy} onClick={()=>void read('check-ci')}>Check combined CI</button></>}</div>
+          <button className="btn small" disabled={!!busy} onClick={()=>void read('check-ci')}>Check combined CI · Direct</button></>}</div>
       {ci ? <p className="mr-ci" data-state={ci.state} role="status"><Icon name={ci.state==='passed'?'check':'activity'} size={15}/>{ciLabels[ci.state]} · {ci.remote} · {ci.sha.slice(0,12)} · {new Date(ci.at).toLocaleTimeString()}</p> : <small>Tests unverified.{w.state==='combined' && (status?.remotes.length?' CI can see this commit once it exists on the selected remote.':' No GitHub or GitLab CI remote is available for this project.')}</small>}
-    </> : status && <><p>Rehearse these revisions in a separate local checkout. The source threads keep their own working copies.</p>
+    </> : status && <><p>Create a separate checkout to work through conflicts. Draft instructions for a linked thread or inspect it yourself. Your branches stay unchanged.</p>
       <button className="btn small" disabled={!!busy} onClick={()=>void read('prepare')}>Prepare integration checkout</button></>}
     {busy && <p role="status" className="mr-wait"><Spinner/>{busy==='prepare'?'Preparing the checkout…':busy==='check-ci'?'Reading CI for the combined commit…':'Checking the checkout…'}</p>}
     {error && <p role="alert" className="mr-error">{error} <button className="btn small" onClick={()=>void read('resolution')}>Refresh checkout</button></p>}
-  </section>;
+  </section></details>;
 }

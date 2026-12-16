@@ -63,7 +63,8 @@ export const STATE_LABEL: Record<string, string> = {
   active: 'In progress',
   ready: 'Ready to merge',
   stalled: 'Stalled',
-  merged: 'Merged',
+  merged: 'In target',
+  unavailable: 'Unavailable',
   closed: 'Closed',
 };
 

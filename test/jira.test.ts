@@ -613,3 +613,68 @@ test('Jira choices list epics and issues even if board access is unavailable, wi
   assert.equal(restricted.focus?.issues?.[0]?.id, 'AE-4');
   assert.ok(mock.requests.every(r => r.method === 'GET' || r.url.endsWith('/search/jql')));
 });
+
+test('Jira Cloud and Data Center: overlapping pages keep one current issue and flag missing scope', async t => {
+  const base = forest([epic('AE-1')], new Map());
+  const earlier = { ...child('AE-12', 'AE-1', { ...done, customfield_10016: 8 }), id: '12222' };
+  const later = { ...child('AE-12', 'AE-1', {
+    updated: '2026-11-17T12:00:00Z', status: { name: 'Unblocked', statusCategory: { key: 'indeterminate' } },
+    customfield_10016: 3, resolutiondate: done.resolutiondate,
+  }), id: '12222' };
+  for (const cloud of [true, false]) {
+    const mock = await mockJira(t, request => {
+      if (!String(request.body?.jql).startsWith('parent in ')) return base(request);
+      const first = cloud ? !request.body.nextPageToken : !request.body.startAt;
+      const issues = first ? [earlier] : [later, child('AE-13', 'AE-1')];
+      return { body: cloud ? { issues, isLast: !first, nextPageToken: first ? 'next' : undefined } : { issues, total: 3, startAt: first ? 0 : 1 } };
+    });
+    const ctx = mock.context({ projects: 'AE', email: cloud ? 'test@example.test' : '' });
+    const [feature] = await jiraTracker.collect(ctx);
+    assert.deepEqual(feature.tickets.map(t => [t.id, t.status, t.doneAt, t.sp]), [
+      ['AE-12', 'active', undefined, 3], ['AE-13', 'todo', undefined, undefined],
+    ]);
+    assert.equal(feature.scopeComplete, false);
+    assert.equal(feature.historyComplete, false);
+    assert.ok(mock.warnings.some(w => /repeated issues/.test(w)));
+    assert.ok(mock.requests.every(r => r.method === 'GET' || r.url.includes('/search')));
+  }
+});
+
+test('Jira preview: missing status categories withhold totals while retaining the original workflow labels', async t => {
+  const mock = await mockJira(t, forest([epic('AE-1')], new Map([['AE-1', [
+    child('AE-2', 'AE-1', done), child('AE-3', 'AE-1', { status: { name: 'Released' } }),
+  ]]])));
+  const ctx = mock.context({projects: 'AE'});
+  const preview = await previewTracker('jira', ctx, undefined, ctx.config, 'fixture-only-token');
+  assert.equal(preview.tickets, 2);
+  assert.equal(preview.complete, false);
+  assert.equal(preview.historyComplete, false);
+  assert.equal(preview.checked?.done, undefined);
+  assert.equal(preview.checked?.remaining, undefined);
+  assert.deepEqual(preview.sample[0].examples.map(x => x.state), ['Done', 'Released']);
+  assert.ok(preview.diagnostics.some(d => /workflow category/.test(d.message)));
+});
+
+test('Jira: a key change during a read cannot count the same issue in two projects', async t => {
+  const mock = await mockJira(t, forest([epic('AE-1'), epic('OPS-1')], new Map([
+    ['AE-1', [{...child('AE-2', 'AE-1', done), id: '10320'}]],
+    ['OPS-1', [{...child('OPS-2', 'OPS-1'), id: '10320'}]],
+  ])));
+  await assert.rejects(jiraTracker.collect(mock.context()), /changed keys during this read/);
+});
+
+test('Jira: a declined resolution with a typographic apostrophe is excluded from delivery', async t => {
+  const mock = await mockJira(t, forest([epic('AE-1')], new Map([['AE-1', [
+    child('AE-2', 'AE-1', { ...done, resolution: { name: 'Won’t Do' } }),
+    child('AE-3', 'AE-1', { status: { name: 'Preview', statusCategory: { key: 'indeterminate' } } }),
+  ]]])));
+  const [feature] = await jiraTracker.collect(mock.context({projects: 'AE'}));
+  assert.deepEqual(feature.tickets.map(t => [t.status, t.doneAt]), [['dropped', undefined], ['active', undefined]]);
+});
+
+test('Jira: simultaneous copies that disagree about completion cannot become a verified result', async t => {
+  const mock = await mockJira(t, forest([epic('AE-1')], new Map([['AE-1', [
+    child('AE-2', 'AE-1', done), child('AE-2', 'AE-1'),
+  ]]])));
+  await assert.rejects(jiraTracker.collect(mock.context()), /conflicting statuses for AE-2/);
+});

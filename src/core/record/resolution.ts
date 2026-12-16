@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {lstat, mkdir, realpath, rename, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {commitId, createCheckout} from '../landing/git';
-import {CI_PROVIDERS, readCiToken, type CiRun} from '../health/ci';
+import {CI_PROVIDERS, explainCiError, readCiToken, type CiRun} from '../health/ci';
 import {git} from '../util';
 import type {Project} from '../types';
 import type {ConflictPair} from './conflict-review';
@@ -40,7 +40,9 @@ export async function readCombinedCI(project:Project,remote:string,sha:string) {
   if(!selection || !commitId.test(sha)) throw Error('Choose the CI remote for the exact combined commit.');
   const {provider,target}=selection;
   const {token}=await readCiToken(target);
-  const runs=await provider.runsForSha(target,sha,token);
+  const runs=await provider.runsForSha(target,sha,token).catch((error) => {
+    throw new Error('Direct access · ' + explainCiError(error, !!token, target.provider));
+  });
   return {sha,state:combinedCI(sha,runs,provider.id),remote,at:Date.now()};
 }
 

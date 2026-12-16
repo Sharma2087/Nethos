@@ -12,7 +12,6 @@ import type { ViewSection } from './ViewHelp';
 import { GuideHandbook } from './GuideHandbook';
 import { HANDBOOK, handbookAnswer, handbookPaths, handbookSources, guideTask, pageTopic } from '../../../src/core/guide-handbook';
 import { Icon } from '../icons';
-import { GuideGreeting, GuideLanding } from './GuideRobot';
 import { GuideBot } from '../GuideBot';
 import './welcome-guide.css';
 
@@ -100,7 +99,6 @@ function AgentGuide() {
 export function DesktopGuide({ dock, request, section, context, projects, blocked, compact, explore, navigate }: Props) {
   const [prefs,setPrefs] = useState<GuidePrefs>({seen:false,enabled:true});
   const [mode,setMode] = useState<Mode>('idle');
-  const [greet,setGreet] = useState(false);
   const [pane,setPane] = useState<'menu'|'ask'|'agent'>('menu');
   const [article,setArticle] = useState<GuideTopic>('home');
   const [returnToPanel,setReturnToPanel] = useState(false);
@@ -120,7 +118,6 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
   const [card,setCard] = useState<HTMLElement | null>(null);
   const [floating,setFloating] = useState<{x:number;y:number}>();
   const [detached,setDetached] = useState(false);
-  const jumpOrigin = useRef<DOMRect>();
   const drag = useRef<{x:number;y:number;left:number;top:number;moved:boolean}>();
   const suppressClick = useRef(false);
   const input = useRef<HTMLInputElement>(null);
@@ -150,7 +147,7 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
     setPane('menu');
     if (request.kind==='settings-help') {setReturnToPanel(false);setReferenceQuestion(undefined);setArticle('settings');setMode('handbook');return;}
     if (request.kind==='tour') {setMode('tour');return;}
-    setGreet(true);setMode('panel');
+    setMode('panel');
     api.guide('enable').then(state => {setPrefs(state);channel.current?.postMessage(state);},()=>setError('Could not save the guide preference.'));
   },[request]);
   useEffect(()=>{
@@ -188,7 +185,8 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
     const selector='[data-guide="'+GUIDE_TOPICS[topic].anchor+'"]';
     let pointed: HTMLElement | null=null;
     const locate=()=>{
-      const node=document.querySelector<HTMLElement>(selector);
+      const anchor=document.querySelector<HTMLElement>(selector);
+      const node=anchor instanceof HTMLOptionElement ? anchor.closest('select') : anchor;
       if (!node) {
         if (pointed) { pointed.classList.remove('guide-target'); pointed=null; setTarget(null); setTopic(undefined); }
         return;
@@ -232,7 +230,7 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
   useEffect(()=>{
     const open = (event:Event) => {
       const detail = event instanceof CustomEvent ? event.detail : undefined;
-      setTopic(undefined); setPick(undefined); setGreet(false); setPane('menu');
+      setTopic(undefined); setPick(undefined); setPane('menu');
       setReturnToPanel(false);
       setReferenceQuestion(typeof detail?.question === 'string' ? detail.question : undefined);
       setArticle(isGuideTopic(detail?.topic) ? detail.topic : pageTopic(context.screen)); setMode('handbook');
@@ -242,12 +240,10 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
   },[context.screen]);
 
   const close=()=>{setMode('idle');setPick(undefined);setTopic(undefined);launcher?.focus({preventScroll:true});};
-  const show=(id:GuideTopic,pid?:string,departure?:DOMRect)=>{
-    setGreet(false);
-    const start = departure ?? (pick ? jumpOrigin.current : undefined) ?? card?.querySelector('.guide-greeting')?.getBoundingClientRect() ?? launcher?.getBoundingClientRect();
+  const show=(id:GuideTopic,pid?:string)=>{
+
     const choice=pid ?? context.project ?? (id!=='widgets' && projects.length===1 ? projects[0].id : undefined);
     if (projectTopic(id) && !choice && projects.length) {
-      jumpOrigin.current = start;
       setTopic(undefined); setMode('panel'); setPick(id); setError('');
       return;
     }
@@ -255,7 +251,6 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
       setMode('panel'); setError('Health is available in a project with a Git repository.'); return;
     }
     const destination=projectTopic(id) && !choice ? 'projects' : id;
-    jumpOrigin.current = start;
     setQuestion(''); setResponse(undefined); setError(''); setCopied(false);
     setPick(undefined); setMode('idle');setTarget(null);setTopic(destination);navigate(destination,choice);
   };
@@ -278,26 +273,26 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
   };
 
   const read = (id: GuideTopic, format: 'handbook' | 'tutorials' = 'handbook') => {
-    setGreet(false);
+
     setReturnToPanel(true);
     setReferenceQuestion(pane === 'ask' && response ? question : undefined);
     setArticle(id);
     setMode(format);
   };
   const startAsk = (id?:GuideTopic) => {
-    setGreet(false);setRoute('handbook');setPane('ask');setMode('panel');setPick(undefined);setAskPage(id);setQuestion('');
+    setRoute('handbook');setPane('ask');setMode('panel');setPick(undefined);setAskPage(id);setQuestion('');
     setResponse(undefined);setError('');setCopied(false);setInclude(false);
   };
   const goBack = () => {
     active.current?.abort();active.current=undefined;setBusy(false);setError('');
     setPane('menu');setPick(undefined);
   };
-  const openAgentGuide = () => { setGreet(false); setError(''); setPane('agent'); };
+  const openAgentGuide = () => { setError(''); setPane('agent'); };
   const localTask = guideTask(question, askPage)?.local;
   const next = topic && projects.length ? nextStop[topic] : undefined;
-  const button=<button ref={setLauncher} className={'guide-launch'+(floating?' floating':'')+(greet&&mode==='panel'&&!blocked?' arriving':'')+(compact?' compact':'')} style={floating?{left:floating.x,top:floating.y}:undefined}
+  const button=<button ref={setLauncher} className={'guide-launch'+(floating?' floating':'')+(compact?' compact':'')} style={floating?{left:floating.x,top:floating.y}:undefined}
     type="button" aria-label="Nethos guide" aria-expanded={mode==='panel'} title="Nethos guide · drag to move"
-    onClick={e=>{if(suppressClick.current && e.detail!==0){suppressClick.current=false;return;}setTopic(undefined);setPick(undefined);setGreet(mode!=='panel');setPane('menu');setMode(mode==='panel'?'idle':'panel');}}
+    onClick={e=>{if(suppressClick.current && e.detail!==0){suppressClick.current=false;return;}setTopic(undefined);setPick(undefined);setPane('menu');setMode(mode==='panel'?'idle':'panel');}}
     onPointerDown={e=>{if(e.button!==0)return;const rect=e.currentTarget.getBoundingClientRect();suppressClick.current=false;drag.current={x:e.clientX,y:e.clientY,left:rect.left,top:rect.top,moved:false};e.currentTarget.setPointerCapture(e.pointerId);}}
     onPointerMove={e=>{const d=drag.current;if(!d)return;const dx=e.clientX-d.x,dy=e.clientY-d.y;if(!d.moved && Math.hypot(dx,dy)<6)return;d.moved=true;setMode('idle');setFloating({x:clamp(d.left+dx,8,innerWidth-54),y:clamp(d.top+dy,8,innerHeight-54)});}}
     onPointerUp={()=>{suppressClick.current=!!drag.current?.moved;if(drag.current?.moved)setDetached(true);drag.current=undefined;}} onPointerCancel={()=>{drag.current=undefined;}}>
@@ -305,18 +300,18 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
   </button>;
   return <>
     {prefs.enabled && dock && !(blocked && detached) && createPortal(button,detached ? document.body : dock)}
-    {mode==='tour' && createPortal(<WelcomeTour point={show} ask={startAsk} close={close} explore={()=>{close();explore();}}/>,document.body)}
+    {mode==='tour' && createPortal(<WelcomeTour close={close} explore={()=>{close();explore();}}/>,document.body)}
     {(mode==='handbook' || mode==='tutorials') && createPortal(<GuideHandbook key={mode} startTutorial={mode==='tutorials'} section={section} selected={article} select={setArticle} question={referenceQuestion}
       close={()=>setMode(returnToPanel && prefs.enabled ? 'panel' : 'idle')} point={id=>show(id)} ask={startAsk}/>,document.body)}
     {mode==='panel' && !blocked && createPortal(<section ref={setCard} role="dialog" aria-labelledby={titleId} className="guide-panel" style={{top:position.top,left:position.left}}
       onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();close();}}}>
       <header>{(pane!=='menu' || pick) && <button className="guide-back" aria-label="Guide options" onClick={goBack}>‹</button>}
-        {pane==='menu' && !pick && <GuideGreeting launcher={launcher} enter={greet}/>}
         <strong id={titleId}>{pick?'Choose a project':pane==='ask'?'Ask the guide':pane==='agent'?'Agent guide':'Nethos guide'}</strong><button aria-label="Collapse guide" onClick={close}>−</button></header>
       {pick ? <div className="guide-pick"><label>Choose a project<select className="field" defaultValue="" onChange={e=>{if(e.target.value)show(pick,e.target.value);}}><option disabled value="">Select project…</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><button className="link-quiet" onClick={()=>setPick(undefined)}>Back</button></div> :
       pane==='agent' ? <AgentGuide/> :
       pane==='menu' ? <div className="guide-choices">
-        <button onClick={()=>{setGreet(false);setMode('tour');}}><Icon name="layers"/><span>Take a walkthrough</span><b aria-hidden="true">→</b></button>
+        <button onClick={()=>{setMode('tour');}}><Icon name="layers"/><span>Take a walkthrough</span><b aria-hidden="true">→</b></button>
+        <button onClick={()=>{close();explore();}}><Icon name="folder"/><span>Try sample workspace</span><b aria-hidden="true">→</b></button>
         <button onClick={()=>read(pageTopic(context.screen),'tutorials')}><Icon name="play"/><span>Tutorials</span><b aria-hidden="true">→</b></button>
         <button onClick={()=>startAsk()}><Icon name="message"/><span>Ask a question</span><b aria-hidden="true">→</b></button>
         <button onClick={()=>read(pageTopic(context.screen))}><Icon name="folder"/><span>Browse the handbook</span><b aria-hidden="true">→</b></button>
@@ -342,12 +337,11 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
       {error && <p className="guide-message" role="alert">{error}</p>}
       <footer><a href="./Nethos-Field-Guide.pdf" target="_blank" rel="noreferrer">Field guide</a>{pane==='menu' && !pick && <button onClick={openAgentGuide}>Agent guide</button>}{floating && <button onClick={()=>{setFloating(undefined);setDetached(false);}}>Dock</button>}<button onClick={()=>void hide()}>Hide guide</button></footer>
     </section>,document.body)}
-    {topic && target?.isConnected && !blocked && <GuideLanding target={target} cardAbove={position.edge === 'bottom'} origin={jumpOrigin.current} />}
     {topic && target?.isConnected && !blocked && createPortal(<aside ref={setCard} className="guide-pointer-card" style={{top:position.top,left:position.left}} aria-label="Guide pointer">
       <i aria-hidden="true" className={'guide-tip tip-'+position.edge} style={position.edge === 'left' || position.edge === 'right' ? {top:position.offset} : {left:position.offset}} />
       <header><strong>{GUIDE_TOPICS[topic].title}</strong></header><p>{GUIDE_TOPICS[topic].hint}</p>
       <footer><button className="btn small" onClick={close}>Got it</button>
-        {next && <button className="link-quiet" onClick={()=>show(next,undefined,document.querySelector('.guide-landing')?.getBoundingClientRect())}>{GUIDE_TOPICS[next].action} <span aria-hidden="true">→</span></button>}</footer>
+        {next && <button className="link-quiet" onClick={()=>show(next)}>{GUIDE_TOPICS[next].action} <span aria-hidden="true">→</span></button>}</footer>
     </aside>,document.body)}
   </>;
 }

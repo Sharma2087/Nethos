@@ -40,6 +40,8 @@ test('ready: each check alone', () => {
   assert.deepEqual(ciCheck([ci()]), { id: 'ci', state: 'pass', reason: 'CI passes' });
   assert.deepEqual(ciCheck([ci({ verdict: 'failing', failing: ['lint'], sameAsBase: ['lint'] })]), { id: 'ci', state: 'pass', reason: 'CI fails only where base fails too' });
   assert.deepEqual(ciCheck([ci({ verdict: 'failing', failing: ['lint', 't1', 't2'], sameAsBase: ['lint'], newHere: ['t1', 't2'], unit: 'tests' })]), { id: 'ci', state: 'fail', reason: 'CI: 2 new failing tests' });
+  assert.equal(ciCheck([ci({ verdict: 'failing' }), ci()]).state, 'unknown');
+  assert.match(ciCheck([ci({ verdict: 'unknown', error: 'This token was rejected.' })]).reason, /token was rejected/);
   assert.equal(ciCheck([ci({ verdict: 'running' })]).reason, 'CI unknown (still running)');
   assert.equal(ciCheck([ci({ verdict: 'none', pushed: false })]).reason, 'CI unknown (not pushed)');
   assert.equal(ciCheck([ci({ verdict: 'unknown', error: 'Needs a token to read pipelines.' })]).reason, 'CI unknown (no CI token)');

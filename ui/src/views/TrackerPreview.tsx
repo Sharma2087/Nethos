@@ -33,22 +33,32 @@ function EstimateTotals({ checked }: { checked: ScopeCheck }) {
 
 export function TrackerPreview({preview}: {preview: TrackerScopePreview}) {
   const failed = preview.diagnostics.some(d => d.code === 'SOURCE_READ_FAILED');
+  const remote = preview.provider === 'jira' || preview.provider === 'linear';
+  const empty = remote && !preview.tickets;
+  const noun = preview.provider === 'linear' ? 'project' : preview.provider === 'jira' ? 'group' : 'feature';
+  const summary = failed ? 'Couldn’t read the source'
+    : empty ? (preview.complete ? 'No matching issues' : 'Issue count unavailable')
+    : `${preview.features} ${noun}${preview.features===1?'':'s'} · ${preview.tickets} unique ticket${preview.tickets===1?'':'s'}`;
+  const diagnostics = remote
+    ? preview.diagnostics.filter(d => !['SCOPE_INCOMPLETE', 'HISTORY_INCOMPLETE'].includes(d.code) && (preview.complete || d.code !== 'NO_MATCHES'))
+    : preview.diagnostics;
   return <section className="tw-preview tw-scope-preview" aria-label="Scope preview">
     <div role="status" className="tw-scope-check">
-      <strong><span className="tw-count">Preview · </span>{failed ? 'Couldn’t read the source' : `${preview.features} feature${preview.features===1?'':'s'} · ${preview.tickets} unique ticket${preview.tickets===1?'':'s'}`}</strong>
-      {!failed && preview.checked && <>
+      {!!preview.sprintNames?.length && <strong>{preview.sprintNames.join(' · ')}</strong>}
+      <strong><span className="tw-count">Preview · </span>{summary}</strong>
+      {!failed && !empty && preview.checked && <>
         <TicketTotals checked={preview.checked}/>
         <EstimateTotals checked={preview.checked}/>
       </>}
-      {!failed && (!preview.complete || !preview.historyComplete) && <span className="warn-text">{preview.complete ? 'Completion history is incomplete.' : 'Partial scope. These counts cover the returned work.'}</span>}
+      {!failed && (!preview.complete || !preview.historyComplete) && <span className="warn-text">{preview.complete ? 'Completion history is incomplete.' : empty ? 'The read was incomplete. Check access and filters, then preview again.' : 'Partial scope. These counts cover the returned work.'}</span>}
     </div>
-    {preview.sample.length > 0 && <div className="tw-preview-features">
+    {(!empty || preview.complete) && preview.sample.length > 0 && <div className="tw-preview-features">
       {preview.sample.map(feature => <details key={feature.id} className="tw-preview-feature">
         <summary><strong>{feature.key}</strong> {feature.title} <span className="muted">· {feature.tickets} ticket{feature.tickets===1?'':'s'}</span></summary>
         <div className="tw-feature-scope">
           {feature.doc ? <span className="muted">{feature.doc}</span> : feature.area && feature.area !== feature.title && <span className="muted">{feature.area}</span>}
           {!!feature.related?.length && <span>Design and planning files · {feature.related.join(' · ')}</span>}
-          {(!preview.checked || preview.features > 1 || preview.tickets !== feature.tickets) && <>
+          {(!remote || feature.tickets > 0) && (!preview.checked || preview.features > 1 || preview.tickets !== feature.tickets) && <>
             <TicketTotals checked={feature.checked}/>
             <EstimateTotals checked={feature.checked}/>
           </>}
@@ -62,6 +72,6 @@ export function TrackerPreview({preview}: {preview: TrackerScopePreview}) {
         </div>
       </details>)}
     </div>}
-    {preview.diagnostics.map(d => <span key={d.code+d.message} className="muted">{d.message}</span>)}
+    {diagnostics.map(d => <span key={d.code+d.message} className="muted">{d.message}</span>)}
   </section>;
 }

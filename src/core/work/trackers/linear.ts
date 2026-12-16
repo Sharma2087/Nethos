@@ -95,7 +95,7 @@ const RELATIONS = `query IssueRelations($id: String!, $after: String) { issue(id
 } }`;
 
 /** A repeated/missing cursor or a collection cap is incomplete data, never an empty or complete plan. */
-async function pages<T>(fetchPage: (after?: string) => Promise<Page<T>>, cap: number, label: string, warn: (text: string) => void, identity: (item: T) => string | undefined, first?: Page<T>): Promise<ReadPage<T>> {
+async function pages<T>(fetchPage: (after?: string) => Promise<Page<T>>, cap: number, label: string, warn: (text: string) => void, identity: (item: T) => string | undefined, first?: Page<T>, reconcile?: (a: T, b: T) => T): Promise<ReadPage<T>> {
   const out = new Map<string, T>();
   const seen = new Set<string>();
   let after: string | undefined;
@@ -112,7 +112,13 @@ async function pages<T>(fetchPage: (after?: string) => Promise<Page<T>>, cap: nu
     for (const item of page.nodes) {
       const id = identity(item);
       if (!id) { incomplete('a resource had no stable identity.'); continue; }
-      if (out.has(id)) continue;
+      if (out.has(id)) {
+        if (reconcile) {
+          out.set(id, reconcile(out.get(id)!, item));
+          incomplete('some issues appeared more than once. Refresh Linear to verify the full list.');
+        }
+        continue;
+      }
       if (out.size >= cap) { omitted = true; continue; }
       out.set(id, item); added++;
     }
@@ -127,13 +133,21 @@ async function pages<T>(fetchPage: (after?: string) => Promise<Page<T>>, cap: nu
   return { nodes: [...out.values()], complete };
 }
 
-function statusOf(issue: LIssue): TicketStatus {
-  switch (issue.state.type) {
+function statusOf(issue: LIssue): TicketStatus | undefined {
+  const state = issue.state;
+  if (!state) return undefined;
+  switch (state.type) {
     case 'completed': return 'done';
     case 'canceled':
     case 'duplicate': return 'dropped';
-    case 'started': return /review/i.test(issue.state.name) ? 'review' : 'active';
-    default: return /blocked/i.test(issue.state.name) ? 'blocked' : 'todo';
+    case 'triage':
+    case 'backlog':
+    case 'unstarted':
+    case 'started':
+      if (/\b(?:blocked|on hold)\b/i.test(state.name) && !/\b(?:not|no longer) blocked\b/i.test(state.name)) return 'blocked';
+      if (state.type !== 'started') return 'todo';
+      return /\breview\b/i.test(state.name) ? 'review' : 'active';
+    default: return undefined;
   }
 }
 const at = (raw?: string | null): number | undefined => {
@@ -145,8 +159,19 @@ const canonical = (item: Identity): string | undefined => {
   try { const url = new URL(item.url ?? ''); return /^https?:$/.test(url.protocol) ? `url:${url.href}` : undefined; } catch { return undefined; }
 };
 const teamIdentity = (team?: LTeam) => team?.id ? `linear:team:${team.id}` : team?.key ? `linear:team-key:${team.key}` : undefined;
-function ticketOf(issue: LIssue): TrackerTicket {
-  const status = statusOf(issue);
+// Pages and parallel project reads can straddle edits or moves. Never
+// let traversal order pick between a stale completion and a reopened issue.
+function latestIssue(a: LIssue, b: LIssue): LIssue {
+  const left = at(a.updatedAt);
+  const right = at(b.updatedAt);
+  if (left !== undefined && right !== undefined && left !== right) return left > right ? a : b;
+  if (a.identifier !== b.identifier || statusOf(a) !== statusOf(b) || a.estimate !== b.estimate) {
+    throw new Error('Linear returned conflicting copies of ' + a.identifier + '. Refresh Linear to verify its current state.');
+  }
+  return a;
+}
+
+function ticketOf(issue: LIssue, status: TicketStatus): TrackerTicket {
   const estimate = typeof issue.estimate === 'number' && Number.isFinite(issue.estimate) && issue.estimate >= 0 ? issue.estimate : undefined;
   const group = teamIdentity(issue.team);
   return {
@@ -154,8 +179,8 @@ function ticketOf(issue: LIssue): TrackerTicket {
     sp: estimate, estimateUnit: group ? `${group}:estimate:${issue.team?.issueEstimationType ?? 'unknown'}${issue.team?.issueEstimationExtended ? ':extended' : ''}` : undefined,
     capacityGroup: group,
     parentId: issue.parent ? canonical(issue.parent) : undefined,
-    depends: [...new Set((issue.inverseRelations?.nodes ?? []).filter((r) => r.type === 'blocks').map((r) => r.issue.identifier))],
-    status, rawStatus: issue.state.name, url: issue.url, type: 'Issue',
+    depends: [...new Set((issue.inverseRelations?.nodes ?? []).filter((r) => r.type === 'blocks' && r.issue.identifier !== issue.identifier && (!issue.id || r.issue.id !== issue.id)).map((r) => r.issue.identifier))],
+    status, rawStatus: typeof issue.state?.name === 'string' ? issue.state.name.trim() : '', url: issue.url, type: 'Issue',
     startedAt: at(issue.startedAt), doneAt: status === 'done' ? at(issue.completedAt) : undefined,
     updatedAt: at(issue.updatedAt), assignee: issue.assignee?.name,
   };
@@ -336,7 +361,7 @@ export const linearTracker: Tracker = {
     const globalWarnings: string[] = [];
     const globalWarn = (text: string) => { if (!globalWarnings.includes(text)) { globalWarnings.push(text); ctx.warn?.(text); ctx.scopeIncomplete?.(text); } };
     const focus = readFocus(ctx.config, false);
-    const wantedProjects = refs(ctx.config.projects);
+    const wantedProjects = [...new Set(refs(ctx.config.projects).map(ref => UUID.test(ref) ? ref.toLowerCase() : ref))];
     let listed: ReadPage<LProject>;
     if (wantedProjects.length && wantedProjects.every((id) => UUID.test(id))) {
       const nodes = await Promise.all(wantedProjects.map((id) => query<{ project: LProject | null }>(ctx, PROJECT, { id }).then((d) => d.project)));
@@ -369,7 +394,7 @@ export const linearTracker: Tracker = {
           ...(wantedTeams.size ? { team: { key: { in: [...wantedTeams] } } } : {}),
           ...(focus.periods.length ? { cycle: focus.current ? { isActive: { eq: true } } : { id: { in: focus.periods } } } : {}),
         };
-        const issues = await pages((after) => query<{ project: { issues: Page<LIssue> } }>(ctx, focus.periods.length ? FOCUSED_ISSUES : ISSUES, { id: project.id, after, ...(Object.keys(filter).length ? { filter } : {}) }).then((d) => d.project.issues), ISSUE_CAP, `${project.name} issues`, warn, (issue) => canonical(issue));
+        const issues = await pages((after) => query<{ project: { issues: Page<LIssue> } }>(ctx, focus.periods.length ? FOCUSED_ISSUES : ISSUES, { id: project.id, after, ...(Object.keys(filter).length ? { filter } : {}) }).then((d) => d.project.issues), ISSUE_CAP, `${project.name} issues`, warn, (issue) => canonical(issue), undefined, latestIssue);
         const selected = issues.nodes.filter((issue) => {
           if (!focus.accepts(issue.identifier)) return false;
           if (focus.periods.length && (!issue.cycle || (focus.current ? !issue.cycle.isActive : !focus.periods.includes(issue.cycle.id.toLowerCase())))) {
@@ -383,7 +408,7 @@ export const linearTracker: Tracker = {
         // Keep nested queries below Linear's complexity limit; follow long dependency lists separately.
         for (let j = 0; j < selected.length; j += 4) {
           await Promise.all(selected.slice(j, j + 4).map(async (issue) => {
-            if (!issue.inverseRelations?.pageInfo || !Array.isArray(issue.inverseRelations.nodes)) {
+            if (typeof issue.inverseRelations?.pageInfo?.hasNextPage !== 'boolean' || !Array.isArray(issue.inverseRelations.nodes)) {
               warn(`${issue.identifier}: the tracker did not return a complete dependency list.`);
               return;
             }
@@ -401,26 +426,46 @@ export const linearTracker: Tracker = {
       rows.push(...batch.filter((row): row is NonNullable<typeof row> => !!row));
     }
     if (wantedInitiatives.some((ref) => !seenInitiatives.has(ref))) globalWarn('One or more selected Linear initiatives were not found in the readable project memberships.');
+    // A Linear issue belongs to one project. A move can return the same
+    // immutable ID under two projects even when its display key changed.
+    const owners = new Map<string, LIssue>();
+    for (const row of rows) for (const issue of row.issues) {
+      const id = canonical(issue)!;
+      const previous = owners.get(id);
+      if (previous) globalWarn('Linear returned the same issue in multiple projects. Refresh to verify project membership.');
+      owners.set(id, previous ? latestIssue(previous, issue) : issue);
+    }
+    for (const row of rows) row.issues = row.issues.filter(issue => owners.get(canonical(issue)!) === issue);
     const visibleKeys = new Set(rows.flatMap(r => r.issues.map(i => i.identifier)));
     const outside = focus.mode === 'exclude' ? [] : focus.issues.filter(key => !visibleKeys.has(key));
     if (outside.length) ctx.warn?.(`Issues outside the selected Linear projects, teams or cycles, or no longer visible: ${outside.join(', ')}.`);
     if (!rows.length && focus.periods.length) ctx.warn?.(focus.current ? 'No visible project issues in current cycles.' : 'No visible project issues in the selected cycles.');
-    const allIds = new Set(rows.flatMap((row) => row.issues.map((issue) => canonical(issue)).filter((id): id is string => !!id)));
     const parentIds = new Set(rows.flatMap((row) => row.issues.map((issue) => issue.parent ? canonical(issue.parent) : undefined).filter((id): id is string => !!id)));
     const leaves = ctx.config.count === 'leaves';
     return rows.map(({ project, issues, complete, warnings }) => {
       const warn = (text: string) => { if (!warnings.includes(text)) { warnings.push(text); ctx.warn?.(text); } };
       let scopeComplete = complete && !globalWarnings.length;
       let historyComplete = scopeComplete;
+      let hasStatus = true;
       const tickets = issues.map((issue) => {
-        const ticket = ticketOf(issue);
+        const status = statusOf(issue);
+        const ticket = ticketOf(issue, status ?? 'todo');
         if ((focus.issues.length || focus.periods.length) && ticket.depends.some(key => !visibleKeys.has(key))) {
           historyComplete = false;
           warn(`${issue.identifier}: a prerequisite is outside this selection. Verify it in Linear before forecasting.`);
         }
-        const hasChildren = !!issue.children?.nodes.length || (!!ticket.canonicalId && parentIds.has(ticket.canonicalId));
-        const parentInScope = !!ticket.parentId && allIds.has(ticket.parentId);
+        const hasChildren = !!issue.children?.nodes?.length || (!!ticket.canonicalId && parentIds.has(ticket.canonicalId));
+        if (leaves && !hasChildren && (!Array.isArray(issue.children?.nodes) || issue.children?.pageInfo?.hasNextPage !== false)) {
+          throw new Error('Linear did not confirm whether ' + issue.identifier + ' has sub-issues. Refresh before counting leaf issues.');
+        }
+        const parentInScope = !!ticket.parentId && owners.has(ticket.parentId);
         ticket.container = leaves ? hasChildren : parentInScope;
+        if (!ticket.container && !status) {
+          hasStatus = false;
+          scopeComplete = false;
+          historyComplete = false;
+          warn(project.name + ': Linear did not return a recognized workflow state. Refresh to verify open and completed totals.');
+        }
         if (issue.parent && !parentInScope) warn(`${project.name}: a sub-issue's parent is outside the selected scope; that sub-issue is counted on its own.`);
         if (!issue.team?.id || !issue.team.issueEstimationType) { historyComplete = false; warn(`${project.name}: team or estimate-scale metadata is missing; estimate totals may be incomplete.`); }
         if (issue.inverseRelations?.pageInfo?.hasNextPage) { scopeComplete = false; historyComplete = false; warn(`${project.name}: some issue dependencies were not read; review them before relying on a forecast.`); }
@@ -447,7 +492,7 @@ export const linearTracker: Tracker = {
         groups, capacityGroup: byTeam.size === 1 ? [...byTeam.keys()][0] : undefined,
         scopeComplete, historyComplete, historyFrom: created,
         warnings: [...globalWarnings, ...warnings],
-        url: project.url, tickets, hasStatus: true, open: !project.completedAt && !project.canceledAt,
+        url: project.url, tickets, hasStatus, open: !project.completedAt && !project.canceledAt,
         liveStatus: true, updatedAt: time.length ? Math.max(...time) : undefined,
       } satisfies TrackerFeature;
     });

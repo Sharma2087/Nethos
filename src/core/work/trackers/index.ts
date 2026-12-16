@@ -7,7 +7,8 @@ import { populationOf, reconcileSources, type WorkPopulation } from '../populati
 import { createHash } from 'node:crypto';
 import { readSecret, saveSecret } from '../../keychain';
 import { docsTracker } from './docs';
-import { jiraTracker } from './jira';
+import { jiraTracker, readJiraDetail } from './jira';
+import { ISSUE_KEY } from './jira-evidence';
 import { tasksTracker } from './tasks';
 import { githubTracker } from './github';
 import { linearTracker } from './linear';
@@ -37,6 +38,7 @@ export function trackerConfig(t: Tracker, saved?: Record<string, TrackerConfig>)
 type BaseContext = Omit<TrackerContext, 'config' | 'secret'>;
 
 async function contextFor(t: Tracker, base: BaseContext, config: TrackerConfig): Promise<{ ctx: TrackerContext; secret?: TrackerStatus['secret'] }> {
+  if (t.id === 'jira' && config.jiraSource === 'codex') return { ctx: { ...base, config }, secret: { label: 'API token', help: 'Read access is enough for Plan.', saved: false } };
   if (!t.secret) return { ctx: { ...base, config } };
   if (!config.enabled) return { ctx: { ...base, config }, secret: { label: t.secret.label, help: t.secret.help, saved: false } };
   const s = await readTrackerAccess(t.id, base.project.id, config);
@@ -60,6 +62,13 @@ const cache = new Map<string, Cached>();
 const inflight = new Map<string, { key: string; promise: Promise<Cached> }>();
 
 const slotFor = (projectId: string, trackerId: string) => JSON.stringify([projectId, trackerId]);
+
+/** A failed or partial read has its own retry time, separate from the last good data. */
+export function trackerCacheExpiry(projectId: string, trackerId: string): number {
+  const entry = cache.get(slotFor(projectId, trackerId));
+  const tracker = trackerById(trackerId);
+  return entry && tracker ? entry.at + tracker.ttlMs : Infinity;
+}
 
 export function forgetTrackers(projectId: string, trackerId?: string): void {
   for (const id of trackerId ? [trackerId] : TRACKERS.map((tracker) => tracker.id)) {
@@ -142,6 +151,48 @@ async function fetchCached(t: Tracker, ctx: TrackerContext, force: boolean): Pro
   return promise;
 }
 
+/** Only expand an issue from the project's verified Jira population. The
+ * caller's URL binds the row to its site and is never used for a request. */
+export async function trackedJiraDetail(base: BaseContext, saved: Record<string, TrackerConfig> | undefined, key: string, url: string) {
+  const config = trackerConfig(jiraTracker, saved);
+  const refresh = new Error('Refresh Jira to verify that this issue is in the current scope.');
+  if (!config.enabled || typeof key !== 'string' || key.length > 64 || !ISSUE_KEY.test(key) ||
+      url !== config.site + '/browse/' + key) throw refresh;
+  const slot = slotFor(base.project.id, 'jira');
+  const selectedTicket = (entry?: Cached) => entry?.complete && entry.at > 0 && entry.features.flatMap(f => f.tickets).find(t =>
+    !t.container && t.id === key && t.url === url && t.canonicalId === 'jira:' + config.site + ':' + key);
+  const entry = cache.get(slot);
+  const ticket = selectedTicket(entry);
+  if (!entry || !ticket) throw refresh;
+  const { ctx } = await contextFor(jiraTracker, base, config);
+  if (fingerprint('jira', ctx) !== entry.key || cache.get(slot) !== entry) throw refresh;
+  // Reuse the normal Jira cache. At expiry or during a refresh, check
+  // membership again before asking for text. No other source is refreshed.
+  const current = await fetchCached(jiraTracker, ctx, false);
+  const verified = selectedTicket(current);
+  if (!verified || verified.updatedAt !== ticket.updatedAt || cache.get(slot) !== current) throw refresh;
+  const result = await readJiraDetail(ctx, verified);
+  if (cache.get(slot) !== current) throw refresh;
+  return result;
+}
+
+// Unlike the read-only detail drawer, writes cannot fall back to the last good
+// population. Recollect only Jira, and require one stable, counted issue.
+export async function jiraUpdateTarget(base: BaseContext, config: TrackerConfig, key: string) {
+  if (!config.enabled || config.ticketAccess !== 'manage' || config.jiraSource === 'codex' ||
+      !ISSUE_KEY.test(key)) throw new Error('Enable Jira updates for this project first.');
+  const {ctx} = await contextFor(jiraTracker, base, config);
+  const current = await fetchCached(jiraTracker, ctx, true);
+  if (!current.complete || current.error || current !== cache.get(slotFor(base.project.id, 'jira')))
+    throw new Error('Jira could not confirm the full scope. Refresh the tracker and try again.');
+  const tickets = current.features.flatMap(f => f.tickets).filter(t => t.id === key);
+  const ticket = tickets[0];
+  if (!ticket?.jiraIssueId || tickets.some(t => t.container || t.jiraIssueId !== ticket.jiraIssueId ||
+      t.canonicalId !== 'jira:' + config.site + ':' + key || t.url !== config.site + '/browse/' + key))
+    throw new Error('Choose one issue in this project’s current Jira scope.');
+  return {ctx, ticket};
+}
+
 /** Features from every enabled tracker, plus what each tracker reports about itself. */
 export async function collectTrackers(base: BaseContext, saved?: Record<string, TrackerConfig>, force: TrackerRefresh = false): Promise<{ features: (TrackerFeature & { tracker: string })[]; status: TrackerStatus[] }> {
   const results = await Promise.all(
@@ -187,6 +238,7 @@ export function updateTrackerConfig(id: string, saved: Record<string, TrackerCon
   const t = trackerById(id);
   if (!t) throw new Error(`Unknown tracker ${id}`);
   const keys = new Set(['enabled', ...t.fields.map((f) => f.key)]);
+  if (id === 'jira') for (const key of ['jiraSource', 'jiraProjectId', 'jiraConnector']) keys.add(key);
   const clean = Object.fromEntries(Object.entries(patch).filter(([k, v]) => keys.has(k) && (typeof v === 'string' || typeof v === 'boolean')));
   const next = { ...trackerConfig(t, saved), ...clean } as TrackerConfig;
   if ((id === 'jira' || id === 'linear') && next.ticketAccess === undefined) {
@@ -198,6 +250,7 @@ export function updateTrackerConfig(id: string, saved: Record<string, TrackerCon
 
 /** Saves (or with '' removes) a tracker's token, bound to the address in its settings. */
 export async function readTrackerAccess(id: string, projectId: string, config: TrackerConfig): Promise<TrackerAccess> {
+  if (id === 'jira' && config.jiraSource === 'codex') return {};
   const t = trackerById(id);
   if (!t?.secret) return {};
   const keys = trackerAccessKeys(id, projectId, config, t.secret.account(config), t.secret.env, productEnv('LINEAR_URL') || 'https://api.linear.app/graphql');
@@ -207,6 +260,7 @@ export async function saveTrackerSecret(id: string, saved: Record<string, Tracke
   const t = trackerById(id);
   if (!t?.secret) throw new Error('This tracker takes no token.');
   const config = trackerConfig(t, saved);
+  if (id === 'jira' && config.jiraSource === 'codex') throw new Error('Codex manages this Jira connection.');
   const account = t.secret.account(config);
   if (!account) throw new Error('Save the address first; the token is only ever sent there.');
   const keys = trackerAccessKeys(id, projectId, config, account, t.secret.env, productEnv('LINEAR_URL') || 'https://api.linear.app/graphql');
@@ -229,7 +283,12 @@ async function actionContext(id: string, base: BaseContext, saved?: Record<strin
   if (!tracker || !['jira', 'linear', ...(allowDocs ? ['docs','tasks','github'] : [])].includes(id)) throw new Error('Choose a supported source for this operation.');
   if ((id === 'docs' || id === 'tasks') && token !== undefined) throw new Error('Repository documents do not use a token.');
   const merged = { ...trackerConfig(tracker, saved), ...patch } as TrackerConfig;
-  const normalized = tracker.validate ? tracker.validate(keylessSetup && id === 'jira' ? { enabled: false, site: merged.site ?? '', email: merged.email ?? '', scopedToken: merged.scopedToken ?? false, projects: merged.projects ?? '' } : merged) : merged;
+  if (id === 'jira' && merged.jiraSource === 'codex') {
+    if (token !== undefined) throw new Error('Codex manages this Jira connection.');
+    const config = tracker.validate!({ ...merged, enabled: keylessSetup ? false : merged.enabled });
+    return { tracker, ctx: { ...base, config } };
+  }
+  const normalized = tracker.validate ? tracker.validate(keylessSetup && id === 'jira' ? { enabled: false, site: merged.site ?? '', email: merged.email ?? '', scopedToken: merged.scopedToken ?? false, projects: merged.projects ?? '', periods: merged.periods ?? '' } : merged) : merged;
   const config = keylessSetup ? { ...normalized, enabled: true } : normalized;
   let ctx: TrackerContext;
   if (token !== undefined) {
@@ -251,7 +310,7 @@ export async function trackerSetupOptions(id: string, base: BaseContext, saved?:
   const { tracker, ctx } = await actionContext(id, base, saved, { ...partialDraft, enabled: true }, draftToken, true, !browse);
   if (!tracker.setupOptions) throw new Error('Setup discovery is not available for this source.');
   try {
-    if (tracker.secret && !ctx.secret && id !== 'github') throw new Error('Enter a draft token, or use this source’s saved token at its saved address.');
+    if (tracker.secret && !ctx.secret && id !== 'github' && !(id === 'jira' && ctx.config.jiraSource === 'codex')) throw new Error('Enter a draft token, or use this source’s saved token at its saved address.');
     const result = await tracker.setupOptions(ctx, browse);
     return { ...result, diagnostics: result.diagnostics.map((diagnostic) => ({ ...diagnostic, message: safeMessage(diagnostic.message, ctx.secret) })) };
   } catch (error) { return { projects: [], teams: [], versionsByProject: {}, complete: false, diagnostics: [{ code: 'SETUP_READ_FAILED', message: safeMessage(error, ctx.secret) }] }; }
@@ -270,7 +329,8 @@ export async function previewTracker(id: string, base: BaseContext, saved?: Reco
   const warnings = new Set<string>();
   let sourceComplete = true;
   try {
-    const features = await tracker.collect({ ...ctx, warn: (text) => warnings.add(safeMessage(text, ctx.secret)), scopeIncomplete: (text) => { sourceComplete = false; warnings.add(safeMessage(text, ctx.secret)); } });
+    let boards: TrackerSetupOptions['boards'];
+    const features = await tracker.collect({ ...ctx, previewBoards: options => { boards = options; }, warn: (text) => warnings.add(safeMessage(text, ctx.secret)), scopeIncomplete: (text) => { sourceComplete = false; warnings.add(safeMessage(text, ctx.secret)); } });
     for (const feature of features) for (const warning of feature.warnings ?? []) warnings.add(safeMessage(warning, ctx.secret));
     const population = populationOf(features.map((feature) => ({ ...feature, tracker: id })));
     for (const warning of population.warnings) warnings.add(safeMessage(warning, ctx.secret));
@@ -279,12 +339,14 @@ export async function previewTracker(id: string, base: BaseContext, saved?: Reco
     const sample = features.slice(0, 12).map(feature => {
       const counted = populationOf([{ ...feature, tracker: id }]);
       const examples = counted.items.slice(0, 5).map(({ticket, statusKnown}) => ({
-        key: ticket.id, title: ticket.title, state: statusKnown ? ticket.rawStatus || ticket.status : 'Unrecorded',
+        key: ticket.id, title: ticket.title, state: statusKnown ? ticket.rawStatus || ticket.status
+          : (id === 'jira' || id === 'linear') && ticket.rawStatus ? ticket.rawStatus : 'Unrecorded',
         estimate: typeof ticket.sp === 'number' && Number.isFinite(ticket.sp) && ticket.sp >= 0 ? ticket.sp : undefined,
       }));
       return { id:feature.id, key:feature.key, title:feature.title, area:feature.area, ...(feature.doc ? { doc: feature.doc, related: feature.related?.map(r => r.path).filter((path): path is string => !!path) } : {}), tickets:counted.counts.total, checked:scopeCheck(counted), examples };
     });
-    return { provider: id, complete, historyComplete, features: features.length, tickets: population.counts.total, checked:scopeCheck(population), sample, diagnostics: [...(!features.length ? [{ code: 'NO_MATCHES', message: 'No matching features were returned. This does not prove that inaccessible work does not exist.' }] : []), ...(!complete ? [{ code: 'SCOPE_INCOMPLETE', message: 'The selected scope could not be completely read; forecast dates must be withheld.' }] : []), ...(!historyComplete ? [{ code: 'HISTORY_INCOMPLETE', message: 'Completion history is incomplete; a reliable pace is not available.' }] : []), ...(population.estimates.mixed ? [{ code: 'MIXED_ESTIMATE_UNITS', message: 'Different estimate scales are kept separate.' }] : []), ...[...warnings].map((text) => ({ code: 'SOURCE_WARNING', message: text })), ...(features.length > 12 ? [{ code: 'SAMPLE_CAPPED', message: 'The preview shows the first 12 features; counts cover the bounded source read.' }] : [])] };
+    const sprintNames = [...new Set(population.items.flatMap(({ticket}) => ticket.jiraSprints?.map(s => s.name) ?? []))];
+    return { provider: id, ...(boards && { boards }), ...(sprintNames.length && { sprintNames }), complete, historyComplete, features: features.length, tickets: population.counts.total, checked:scopeCheck(population), sample, diagnostics: [...(!features.length ? [{ code: 'NO_MATCHES', message: 'No matching features were returned. This does not prove that inaccessible work does not exist.' }] : []), ...(!complete ? [{ code: 'SCOPE_INCOMPLETE', message: 'The selected scope could not be completely read; forecast dates must be withheld.' }] : []), ...(!historyComplete ? [{ code: 'HISTORY_INCOMPLETE', message: 'Completion history is incomplete; a reliable pace is not available.' }] : []), ...(population.estimates.mixed ? [{ code: 'MIXED_ESTIMATE_UNITS', message: 'Different estimate scales are kept separate.' }] : []), ...[...warnings].map((text) => ({ code: 'SOURCE_WARNING', message: text })), ...(features.length > 12 ? [{ code: 'SAMPLE_CAPPED', message: 'The preview shows the first 12 features; counts cover the bounded source read.' }] : [])] };
   } catch (error) {
     return { provider: id, complete: false, historyComplete: false, features: 0, tickets: 0, sample: [], diagnostics: [{ code: 'SOURCE_READ_FAILED', message: safeMessage(error, ctx.secret) }] };
   }

@@ -4,13 +4,10 @@
 .sc-trigger { margin-inline-start: auto; }
 .sc-trigger .n { color: var(--accent); }
 
-/* The brief gets its own color. Source cards and their links use the agent palette. */
 dialog.sc-modal {
-  --sc-brief: #5751a5;
-  --sc-canvas: #f6f3ee;
-  --sc-card: #fffefa;
-  --sc-grid: rgb(89 67 44 / 12%);
-  --sc-tint: 5%;
+  --sc-brief: var(--accent);
+  --sc-canvas: var(--bg);
+  --sc-card: var(--panel);
   width: min(980px, 94vw);
   margin: 0;
   right: auto;
@@ -21,17 +18,6 @@ dialog.sc-modal {
   color: var(--ink);
   overflow-wrap: anywhere;
 }
-:root[data-scheme='dark'] dialog.sc-modal {
-  --sc-brief: #c2b8ff;
-  --sc-canvas: #0b1220;
-  --sc-card: #151e30;
-  --sc-grid: rgb(147 176 224 / 14%);
-  --sc-tint: 9%;
-  border-color: #384760;
-  background-image: linear-gradient(118deg, rgb(92 111 213 / 10%), transparent 45%, rgb(41 193 185 / 5%));
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 20px 72px rgb(2 5 14 / 60%);
-}
-:root[data-scheme='dark'][data-glass] dialog.sc-modal { --overlay: rgb(15 22 37 / 92%); }
 dialog.sc-modal.sc-editing { width: min(640px, 94vw); }
 .sc-saving { width: 32px; height: 32px; display: grid; place-items: center; flex: none; }
 .sc-modal:not([open]) { display: none; }
@@ -65,10 +51,6 @@ dialog.sc-modal.sc-editing { width: min(640px, 94vw); }
 .sc-modal .btn.small { min-height: 32px; justify-content: center; }
 .sc-modal .modal-head .btn { width: 32px; padding: 0; color: var(--ink-2); }
 .sc-modal .modal-head .btn:hover { color: var(--ink); }
-:root[data-scheme='dark'] .sc-modal .btn.primary {
-  border-color: #7786ed;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 9%);
-}
 .sc-modal .modal-body {
   overscroll-behavior: contain;
   padding: 16px 20px 18px;
@@ -101,7 +83,7 @@ dialog.sc-modal.sc-editing { width: min(640px, 94vw); }
 .sc-editor label {
   min-width: 0;
   display: grid;
-  gap: 10px;
+  gap: 12px;
   grid-template-columns: minmax(0, 1fr);
 }
 .sc-editor label { gap: 6px; font-weight: 600; }
@@ -155,10 +137,6 @@ dialog.sc-modal.sc-editing { width: min(640px, 94vw); }
   column-gap: 6%;
   align-items: center;
   background-color: var(--sc-canvas);
-  background-image:
-    radial-gradient(circle, var(--sc-grid) .8px, transparent 1px),
-    radial-gradient(ellipse at center, color-mix(in srgb, var(--sc-brief) var(--sc-tint), transparent), transparent 70%);
-  background-size: 16px 16px, cover;
 }
 .sc-links {
   position: absolute;
@@ -178,7 +156,7 @@ dialog.sc-modal.sc-editing { width: min(640px, 94vw); }
   display: grid;
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: 12px;
 }
 .sc-flow h4 {
   display: flex;
@@ -192,20 +170,14 @@ dialog.sc-modal.sc-editing { width: min(640px, 94vw); }
 .sc-checkins h4 svg { color: var(--cat-3); }
 .sc-flow h4 span { color: var(--ink-2); font-size: 12px; font-weight: 500; }
 .sc-flow .sc-goal {
-  padding: 19px;
-  border: 1px solid color-mix(in srgb, var(--sc-brief) 54%, var(--line));
-  background: linear-gradient(143deg, color-mix(in srgb, var(--sc-brief) 16%, var(--sc-card)), var(--sc-card));
-  border-radius: 16px;
-  box-shadow: var(--card-shadow);
+  padding: 16px;
+  border: 1px solid var(--line);
+  background: var(--sc-card);
+  border-radius: 8px;
   line-height: 1.5;
 }
-:root[data-scheme='dark'] .sc-flow .sc-goal {
-  border-color: #8079d4;
-  background: linear-gradient(145deg, #373569, #25274e 54%, #1d3050);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 13%), 0 8px 34px rgb(80 75 193 / 20%);
-}
 .sc-goal h4 { color: var(--sc-brief); font-size: 14px; gap: 10px; }
-.sc-goal strong { font-size: 17px; line-height: 1.35; letter-spacing: -.025em; text-wrap: pretty; }
+.sc-goal strong { font-size: 16px; line-height: 1.5; text-wrap: pretty; }
 .sc-goal > span { color: var(--ink-2); }
 .sc-goal code {
   padding-top: 11px;
@@ -223,16 +195,16 @@ dialog.sc-modal.sc-editing { width: min(640px, 94vw); }
 :root[data-scheme='dark'] .sc-modal [data-tool='codex'] { --sc-agent: #54dfbf; }
 :root[data-scheme='dark'] .sc-modal [data-tool='cursor'] { --sc-agent: #90b3ff; }
 .sc-node, .sc-request {
-  padding: 13px 14px;
+  padding: 12px;
   background: var(--sc-card);
-  border-radius: 12px;
+  border-radius: 8px;
   line-height: 1.45;
-  box-shadow: var(--card-shadow);
+
 }
 .sc-node {
   gap: 8px;
-  background-image: linear-gradient(125deg, color-mix(in srgb, var(--sc-agent) var(--sc-tint), transparent), transparent 85%);
-  border: 1px solid color-mix(in srgb, var(--sc-agent) 25%, var(--line));
+
+  border: 1px solid var(--line);
 }
 .sc-node:focus-within, .sc-node:hover { border-color: var(--sc-agent); }
 .sc-flow button:disabled { cursor: default; }
@@ -280,7 +252,7 @@ dialog.sc-modal.sc-editing { width: min(640px, 94vw); }
   --state: var(--accent);
   border: 1px solid var(--line);
   border-inline-start: 3px solid var(--state);
-  background-image: linear-gradient(108deg, color-mix(in srgb, var(--state) 6%, transparent), transparent);
+
 }
 .sc-request .sc-status { color: var(--state); }
 .sc-request .sc-contact { max-width: min(100%, 340px); }

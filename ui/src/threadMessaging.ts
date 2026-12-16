@@ -3,6 +3,32 @@
 
 import type { RecordMessage, ThreadDetail, ThreadMessage } from './api';
 
+export function replyRoute(d: Pick<ThreadDetail, 'session' | 'phase' | 'deliver'>) {
+  if (d.phase === 'approval' || d.session.closed || d.session.kind !== 'main') return 'native';
+  if (d.session.tool === 'codex' && d.deliver.codexQueue && d.deliver.queue.ok) return 'codex';
+  if (d.deliver.best === 'send' && d.deliver.send.ok) return 'send';
+  return d.deliver.queue.ok ? 'queue' : 'native';
+}
+
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'sentence' });
+
+/** A verbatim reading aid for a single question buried in prose. Never choose
+ * between multiple asks or reflow code, links, tables or structured Markdown. */
+export function questionFocus(text?: string) {
+  const original = text?.trim();
+  if (!original || original.length < 240 || original.length > 16000 ||
+      /[`*|<>\[\]]|https?:\/\/|^\s*(?:#|[-+] |\d+[.)] )/m.test(original) ||
+      original.match(/[?？]/g)?.length !== 1) return;
+  const sentences = Array.from(segmenter.segment(original), s => s.segment.trim()).filter(Boolean);
+  const index = sentences.findIndex(s => /[?？]$/.test(s));
+  if (index < 0 || sentences.length < 2 || sentences[index].length > 240) return;
+  const headline = sentences[index];
+  const supporting = sentences.filter((_, i) => i !== index);
+  const reason = supporting.find(s => /\b(?:because|requires?|still|blocked?|fails?|failed|depends|cannot|would|risk)\b/i.test(s));
+  const line = reason || sentences[index - 1] || supporting[0];
+  return { headline, line: line.length <= 200 ? line : '', paragraphs: sentences };
+}
+
 function represents(excerpt: string, full: string | undefined): boolean {
   if (!full) return false;
   const text = excerpt.trim();
@@ -20,7 +46,10 @@ export function previousThreadMessages(detail: Pick<ThreadDetail, 'messages' | '
     const at = messages.map((message) => message.who).lastIndexOf('you');
     const prompt = { who: 'you' as const, text: detail.lastAsk, at: detail.lastAskAt };
     if (at >= 0 && represents(messages[at].text, detail.lastAsk)) messages[at] = prompt;
-    else messages.push(prompt);
+    else if (at >= 0 && (represents(detail.lastAsk, messages[at].text) ||
+      (detail.lastAsk.length >= 2999 && messages[at].text.startsWith(detail.lastAsk.slice(0, 2900))))) {
+      messages[at] = { ...messages[at], at: detail.lastAskAt };
+    } else messages.push(prompt);
   }
   return messages;
 }

@@ -15,8 +15,7 @@
 .reader-line,
 .reader-options,
 .reader-quick,
-.reader-setting,
-.saved-service {
+.reader-setting {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -55,16 +54,6 @@
 .reader-setting span {
   flex: 1 1 240px;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.saved-service {
-  flex: 1 0 100%;
-  font-size: 13px;
-  border-block-start: 1px solid var(--line);
-  padding: 8px 0;
-}
-.saved-service span {
-  flex: 1 1 140px;
   overflow-wrap: anywhere;
 }
 .reader-layout {
@@ -281,9 +270,6 @@
 }
 .reader-options .draft-jump {
   color: var(--accent);
-}
-.saved-service span {
-  flex-basis: 100%;
 }
 @media (hover: hover) {
   .reader-row:not(:hover):not(:focus-within) .reader-quick {

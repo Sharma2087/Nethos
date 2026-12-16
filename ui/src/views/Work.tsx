@@ -1,94 +1,76 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import { projectCounts } from '../../../src/core/status';
+import { useMemo, useState } from 'react';
 import { useViewSection } from './ViewHelp';
-import { readReviewDays, threadReviewCache, threadReviewReminder } from '../threadReviewState';
-import { api } from '../api';
-import { useEffect, useState } from 'react';
-import type { ViewModel } from '../model';
-import type { CoordView } from '../api';
+import { inventoryRows, DEFAULT_FILTERS, type ViewModel } from '../model';
+import { localTargetHead } from '../../../src/core/commit-status';
+import { SHOWS, type Show } from '../format';
+import { toolLabel } from '../bits';
+import { Icon } from '../icons';
 import { BranchesView } from './Branches';
 import { CleanupList } from './Cleanup';
-import { SessionsView } from './Sessions';
 
 export type Track = (change: { sessions?: string[]; branches?: string[]; closed: boolean }) => void;
 
-/** Branches and threads, filtered to the work that is still open, and checkouts ready to tidy away. */
-export function WorkView({
-  v,
-  open,
-  track,
-  show,
-  notify,
-  openThread,
-  coord,
-}: {
+/** A repository inventory. Filters on the Overview thread list must never hide a branch here. */
+export function WorkView({ v, open, track, notify, plan, health }: {
   v: ViewModel;
   open: (b: string) => void;
   track: Track;
-  show: string;
   notify: (m: string) => void;
-  openThread: (id: string) => void;
-  /** Where each watched thread stands, from the coordinator. */
-  coord?: CoordView;
+  plan: () => void;
+  health: () => void;
 }) {
-  const repo = !!v.project.commonDir;
-  const [picked, setMode] = useState<'branches' | 'threads' | 'cleanup'>('branches');
+  const [cleanup, setCleanup] = useState(false);
+  const [show, filter] = useState<Show | 'included'>('open');
+  const [query, search] = useState('');
+  const [tool, choose] = useState('');
+  const [includeAgents, include] = useState(false);
   const [toClean, setToClean] = useState<number>();
-  // A project with no repository has threads only.
-  const mode = repo ? picked : 'threads';
-  useViewSection(mode === 'threads' ? 'workThreads' : mode);
-  const [aged,setAged] = useState<number>();
-  useEffect(() => {
-    let current = true;
-    setAged(undefined);
-    if (mode === 'cleanup') threadReviewCache.read(v.project.id, readReviewDays(v.project.id), api.coordReview)
-      .then(value => { if (current) setAged(threadReviewReminder(value)?.count ?? 0); }).catch(() => {});
-    return () => { current = false; };
-  }, [mode,v.project.id,coord?.generatedAt]);
-  const counts = projectCounts(v.project.sessionIds.map(id => v.byId.get(id)).filter(s => s?.kind === 'main' && !s.closed).map(s => s?.status), Date.now());
-  const stalled = v.rows.filter((r) => r.b.state === 'stalled');
-  return (
-    <>
-      <div className="subbar">
-        <div className="seg">
-          {repo && (
-            <button className={mode === 'branches' ? 'sel' : ''} onClick={() => setMode('branches')}>
-              Branches <span className="n">{v.rows.length}</span>
-            </button>
-          )}
-          <button className={mode === 'threads' ? 'sel' : ''} onClick={() => setMode('threads')}>
-            Threads <span className="n">{v.visible.length}</span>
-          </button>
-          {repo && (
-            <button className={mode === 'cleanup' ? 'sel' : ''} onClick={() => setMode('cleanup')} title="Checkouts to tidy away, and uncommitted work nobody is on">
-              Clean up {toClean !== undefined && <span className="n">{toClean}</span>}
-            </button>
-          )}
-        </div>
-        <span className="muted" style={{ fontSize: 12 }}>
-          {mode === 'cleanup'
-            ? 'Every checkout of this project, not just the filtered ones.'
-            : mode === 'threads' ? `${counts.working} working · ${counts.needsYou} need you`
-            : show === 'done'
-            ? 'Merged branches and everything you closed. Reopen brings an item back.'
-            : 'Merged work is hidden. Closing only stops tracking here; new activity brings it back.'}
-        </span>
-        <span className="spacer" />
-        {mode === 'branches' && show === 'stalled' && stalled.length > 1 && (
-          <button className="btn small" onClick={() => track({ branches: stalled.map((r) => r.b.name), closed: true })}>
-            Close all {stalled.length} stalled
-          </button>
-        )}
+  useViewSection(cleanup ? 'cleanup' : 'branches');
+  const sessions = useMemo(() => Array.from(v.byId.values()), [v.byId]);
+  const tools = useMemo(() => [...new Set(sessions.map(s => s.tool))], [sessions]);
+  const provider = tools.includes(tool) ? tool : '';
+  const target = localTargetHead(v.project);
+  const visible = useMemo(() => inventoryRows(v.project, v.byId, {
+    ...DEFAULT_FILTERS, show, q:query.trim(), everything:includeAgents,
+    ...(provider && {tools:[provider], explicitTools:true}),
+  }), [v.project, v.byId, provider, query, show, includeAgents]);
+  const conflicts = v.project.signals.filter(s => s.overlap?.merge === 'conflict');
+  return <section className="branch-inventory">
+    <header className="project-switch">
+      <button aria-pressed={!cleanup} onClick={()=>setCleanup(false)}>Branches</button>
+      <button aria-pressed={cleanup} onClick={()=>setCleanup(true)}>Clean up{toClean ? ' (' + toClean + ')' : ''}</button>
+      <span className="spacer" />
+      {!!conflicts.length && <button className="branch-issues" onClick={health}>
+        <Icon name="merge" size={14}/>{conflicts.length} conflicting {conflicts.length===1?'pair':'pairs'}
+      </button>}
+      <button onClick={plan}>Plan merge order<Icon name="chevronRight" size={14}/></button>
+    </header>
+    {cleanup ? <CleanupList project={v.project.id} notify={notify} loaded={setToClean} /> : <>
+      <div className="inventory-tools">
+        <select className="field" aria-label="Branch state" value={show} onChange={e=>filter(e.target.value as typeof show)}>
+          {SHOWS.filter(s=>s.id!=='done').map(s=><option key={s.id} value={s.id}>{s.id === 'ready' ? 'Idle candidates' : s.label}</option>)}
+          <option value="included" disabled={!target}>In {v.project.baseBranch || 'target'}</option>
+          <option value="done">Hidden or unavailable</option>
+        </select>
+        <input className="field" type="search" aria-label="Search branches" placeholder="Find a branch or thread…" value={query} onChange={e=>search(e.target.value)}/>
+        {!!tools.length && <>
+          <select className="field" aria-label="Branches by tool" value={provider} onChange={e=>choose(e.target.value)}>
+            <option value="">All tools</option>
+            {tools.map(t=><option key={t} value={t}>{toolLabel(t)}</option>)}
+          </select>
+          <label className="check"><input type="checkbox" checked={includeAgents} onChange={e=>include(e.target.checked)}/>Subagents</label>
+        </>}
+        {(query || show!=='open' || provider || includeAgents) && <button className="btn ghost small" onClick={()=>{filter('open');search('');choose('');include(false);}}>Reset</button>}
       </div>
-      {mode === 'branches' ? (
-        <BranchesView v={v} open={open} track={track} />
-      ) : mode === 'threads' ? (
-        <SessionsView v={v} open={open} track={track} openThread={openThread} coord={coord} />
-      ) : (
-        <>{aged !== undefined && <p className="muted small">{aged} older {aged === 1 ? 'thread' : 'threads'} · Review in Coordinate</p>}<CleanupList project={v.project.id} notify={notify} loaded={setToClean} /></>
-      )}
-    </>
-  );
+      <p className="inventory-hint">{visible.length} {visible.length===1?'branch':'branches'} · {show==='done'
+        ? 'Restore a hidden branch to follow it again.'
+        : !target ? 'Local target unavailable. Rescan to compare branches.'
+        : show==='included' ? <>All commits in <code>{v.project.baseBranch}</code>. Check for local edits.</>
+        : <>Local target <code>{v.project.baseBranch}</code></>}</p>
+      <BranchesView v={{...v, rows: visible}} open={open} track={track} />
+    </>}
+  </section>;
 }

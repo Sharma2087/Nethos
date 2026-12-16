@@ -9,8 +9,8 @@ import './tutorial.css';
 
 export function HelpMode({ tutorial, change }: { tutorial: boolean; change: (value: boolean) => void }) {
   return <div className="seg help-mode" role="group" aria-label="Help format">
-    <button type="button" aria-pressed={!tutorial} className={!tutorial ? 'sel' : ''} onClick={() => change(false)}>Reference</button>
-    <button type="button" aria-pressed={tutorial} className={tutorial ? 'sel' : ''} onClick={() => change(true)}>
+    <button type="button" aria-pressed={!tutorial} className={!tutorial ? 'sel' : ''} onClick={event => { event.currentTarget.focus(); change(false); }}>Reference</button>
+    <button type="button" aria-pressed={tutorial} className={tutorial ? 'sel' : ''} onClick={event => { event.currentTarget.focus(); change(true); }}>
       <Icon name="play" size={13}/> Tutorial
     </button>
   </div>;

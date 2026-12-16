@@ -57,7 +57,7 @@ export function reviewThread(project: Project, session: Session, evidence: Revie
 export function threadReview(project: Project, sessions: Session[], evidence: Map<string, ReviewEvidence>, requested: unknown, now = Date.now(), scanWindowDays?: number): ThreadReviewView {
   const days = reviewDays(requested);
   const ids = new Set(project.sessionIds);
-  const all = sessions.filter((session) => ids.has(session.id) && session.kind === 'main');
+  const all = sessions.filter((session) => ids.has(session.id) && session.kind === 'main' && session.tracking !== 'kept');
   const hidden = all.filter((session) => session.closed).length;
   const tracked = all.filter((session) => !session.closed);
   const candidates = tracked.filter((session) => !Number.isFinite(session.updatedAt) || session.updatedAt <= 0 || now - session.updatedAt >= days * DAY)

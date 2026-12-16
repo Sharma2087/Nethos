@@ -74,6 +74,8 @@ export interface FeatureView {
   estimates?: EstimateSummary;
   branches: string[];
   branchMatches?: { branch: string; reason: string }[];
+  /** Previously linked tips on the target, excluded from open work, forecasting and scheduling. */
+  includedBranches?: string[];
   tools: string[];
   dependsOn: { id: string; why: 'plan' | 'tracker' | 'tickets' | 'stacked'; evidence?: string[] }[];
   unresolvedDependencies?: string[];
@@ -110,6 +112,8 @@ export interface Pace {
 
 export interface MergeItem {
   branch: string;
+  /** Local tip used for the suggestion. */
+  head?: string;
   feature?: string;
   state: string;
   ahead?: number;
@@ -143,7 +147,6 @@ export interface Velocity {
   days: number[];
   tickets: number[];
   sp: number[];
-  landings: number[];
   commits: Record<string, number[]>;
   /** Tickets done per day over the last 28 full days: the forecast's input. */
   samples: number[];
@@ -152,8 +155,6 @@ export interface Velocity {
   done30: number;
   sp7: number;
   sp30: number;
-  landed7: number;
-  landed30: number;
   /** Unfinished tickets in Now and Next. */
   remaining: { tickets: number; sp: number };
   forecast?: Forecast;
@@ -213,7 +214,6 @@ export function writePlan(p: Project, plan: PlanFile): void {
 
 interface History {
   commits: { sha: string; at: number; tool: string; subject: string }[];
-  landings: { sha: string; at: number; subject: string }[];
 }
 
 const histCache = new Map<string, History>();
@@ -226,10 +226,7 @@ async function history(root: string, baseSha: string, heads: string[]): Promise<
   const hit = histCache.get(key);
   if (hit) return hit;
   const since = '--since=60.days';
-  const [all, merges] = await Promise.all([
-    git(root, ['log', since, '--format=%H%x1f%ct%x1f%s%x1f%(trailers:key=Co-Authored-By,valueonly,separator=%x2c)%x1e', baseSha, ...new Set(heads)], 60_000),
-    git(root, ['log', since, '--first-parent', '--merges', '--format=%H%x1f%ct%x1f%s%x1e', baseSha], 30_000),
-  ]);
+  const all = await git(root, ['log', since, '--format=%H%x1f%ct%x1f%s%x1f%(trailers:key=Co-Authored-By,valueonly,separator=%x2c)%x1e', baseSha, ...new Set(heads)], 60_000);
   const rows = (s: string) =>
     s
       .split('\x1e')
@@ -238,7 +235,6 @@ async function history(root: string, baseSha: string, heads: string[]): Promise<
       .map((r) => r.split('\x1f'));
   const h: History = {
     commits: rows(all.stdout).map(([sha, ct, subject, tr]) => ({ sha, at: Number(ct) * 1000, subject, tool: toolOf(tr ?? '') })),
-    landings: rows(merges.stdout).map(([sha, ct, subject]) => ({ sha, at: Number(ct) * 1000, subject })),
   };
   if (histCache.size > 20) histCache.clear();
   histCache.set(key, h);
@@ -268,7 +264,7 @@ export async function buildWork(project: Project, sessions: Map<string, Session>
 
   const [tracked, hist] = await Promise.all([
     collectTrackers({ project, baseSha, open, settings }, plan.trackers, refresh),
-    baseSha ? history(project.root, baseSha, open.map((b) => b.head!).filter(Boolean)) : Promise.resolve<History>({ commits: [], landings: [] }),
+    baseSha ? history(project.root, baseSha, open.map((b) => b.head!).filter(Boolean)) : Promise.resolve<History>({ commits: [] }),
   ]);
   // A completion observed during a source read belongs in today's history too.
   now ??= Date.now();
@@ -353,6 +349,16 @@ export async function buildWork(project: Project, sessions: Map<string, Session>
 
   // Which feature each open branch belongs to.
   const branchFeature = new Map<string, FeatureView>();
+  for (const b of project.branches) {
+    if (b.isBase || !b.exists || b.detached || b.state !== 'merged' || b.ahead !== 0 || b.noCommits) continue;
+    // Never attach historical branches just because a title or a conversation sounds similar.
+    const explicit = Object.hasOwn(plan.branches,b.name);
+    const named = features.filter(f => f.branchHint === b.name);
+    const keyed = new Set(branchTicketIds(b.name).map(id=>featureOfTicket.get(id)).filter(Boolean));
+    const f = explicit ? byId.get(plan.branches[b.name]) : named.length ? (named.length === 1 ? named[0] : undefined)
+      : keyed.size === 1 ? [...keyed][0] : undefined;
+    if (f) (f.includedBranches ??= []).push(b.name);
+  }
   for (const b of open) {
     const match = featureForBranch(b, features, featureOfTicket, plan, sessions);
     if (match) {
@@ -365,6 +371,9 @@ export async function buildWork(project: Project, sessions: Map<string, Session>
     }
   }
 
+  // Current sprint membership is a planning commitment, including work
+  // still To Do. It does not tell us that somebody has started the issue.
+  const rollingSprint = tracked.status.some(s => s.enabled && s.id === 'jira' && s.config.periods === 'current');
   // Per-feature numbers, status and lane.
   for (const f of features) {
     const population = populationOf([f]);
@@ -378,7 +387,9 @@ export async function buildWork(project: Project, sessions: Map<string, Session>
     const recent = liveStatus.has(f.id) ? f.tickets.some((t) => t.status === 'active' || t.status === 'review') : now - f.lastActivityAt < 14 * DAY;
     f.status = moving || (recent && f.counts.remaining) ? 'active' : f.counts.remaining || f.custom || openInTracker.has(f.id) ? 'backlog' : 'done';
     const p = plan.features[f.id];
-    f.lane = p?.lane ?? (f.status === 'active' ? 'now' : f.status === 'done' ? 'done' : 'later');
+    const inSprint = f.tracker === 'jira' && f.scopeComplete !== false && remaining.some(t =>
+      rollingSprint || t.jiraSprints?.some(s => s.state === 'active'));
+    f.lane = p?.lane ?? (inSprint || f.status === 'active' ? 'now' : f.status === 'done' ? 'done' : 'later');
     f.laneAuto = !p?.lane;
     f.note = p?.note;
     f.target = /^\d{4}-\d{2}-\d{2}$/.test(p?.target ?? '') ? p!.target : undefined;
@@ -456,7 +467,6 @@ export async function buildWork(project: Project, sessions: Map<string, Session>
     days: Array.from({ length: N }, (_, i) => { const day = new Date(today0); day.setDate(day.getDate() - (N - 1 - i)); return day.getTime(); }),
     tickets: Array(N).fill(0),
     sp: Array(N).fill(0),
-    landings: Array(N).fill(0),
     commits: {},
     samples: [],
     medianCycleDays: median(cycles),
@@ -464,8 +474,6 @@ export async function buildWork(project: Project, sessions: Map<string, Session>
     done30: 0,
     sp7: 0,
     sp30: 0,
-    landed7: 0,
-    landed30: 0,
     remaining: { tickets: 0, sp: 0 },
   };
   const allPopulation = populationOf(features.filter((f) => f.hasStatus));
@@ -475,10 +483,6 @@ export async function buildWork(project: Project, sessions: Map<string, Session>
     if (t.status !== 'done' || !t.doneAt || !Number.isFinite(t.doneAt) || t.doneAt > now) continue;
     const i = dayIndex(t.doneAt, today0, N);
     if (i >= 0 && i < N) vel.sp[i] += t.sp ?? 0;
-  }
-  for (const l of hist.landings) {
-    const i = dayIndex(l.at, today0, N);
-    if (i >= 0 && i < N) vel.landings[i]++;
   }
   for (const c of hist.commits) {
     const i = dayIndex(c.at, today0, N);
@@ -491,8 +495,6 @@ export async function buildWork(project: Project, sessions: Map<string, Session>
     done30: sum(vel.tickets, 0),
     sp7: sum(vel.sp, N - 7),
     sp30: sum(vel.sp, 0),
-    landed7: sum(vel.landings, N - 7),
-    landed30: sum(vel.landings, 0),
   });
   const planPace = populationPace(planned, vel.days, now);
   vel.samples = planPace.samples;
@@ -705,6 +707,7 @@ async function mergeOrder(
     const f = branchFeature.get(b.name);
     return {
       branch: b.name,
+      head: b.head,
       feature: f?.id,
       state: b.state,
       ahead: b.ahead,
@@ -727,7 +730,7 @@ async function mergeOrder(
   const base = project.baseBranch;
 
   // Real conflicts, merged in memory: with base as it is now, and between ready branches that share files.
-  const sb = baseSha && project.commonDir && (await mergeTreeWorks()) ? await sandbox(project.root, project.commonDir) : undefined;
+  const sb = baseSha && project.commonDir && (await mergeTreeWorks()) ? await sandbox(project.commonDir, baseSha) : undefined;
   try {
     if (sb) {
       const recent = [...ready, ...[...inProgress].sort((a, b) => b.lastActivityAt - a.lastActivityAt).slice(0, 40)];

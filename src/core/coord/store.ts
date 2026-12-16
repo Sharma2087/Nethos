@@ -91,6 +91,8 @@ export function readDecisions(p: Project): Decision[] {
     try {
       const decision = JSON.parse(line);
       if (decision?.via === 'crossover') decision.via = 'nethos';
+      // Older scans labelled every reply-shaped event as authored by the user.
+      if (decision.via !== 'nethos') delete decision.source;
       out.push(decision as Decision);
     } catch {
       /* torn line */
@@ -99,15 +101,20 @@ export function readDecisions(p: Project): Decision[] {
   return out;
 }
 
+/** A matching transcript line alone cannot establish who answered. */
+export function sentDecisions(p: Project): Decision[] {
+  return readDecisions(p).filter(d => d.via === 'nethos');
+}
+
 const stamp = (at: number) => new Date(at).toLocaleString('en-CA', { hour12: false }).replace(',', '').slice(0, 16);
 const quote = (t: string) => t.trim().split('\n').map((l) => `> ${l}`).join('\n');
-const VIA: Record<Decision['via'], string> = { tool: 'typed in the thread', draft: 'matches a Nethos draft', nethos: 'sent from Nethos' };
+const VIA: Record<Decision['via'], string> = { tool: 'seen in transcript, author unverified', draft: 'matches a Nethos draft', nethos: 'sent from Nethos' };
 
 /** The readable copy holds the newest of these; the .jsonl beside it has them all. */
 const READABLE = 200;
 
 export function renderDecisions(p: Pick<Project, 'name'>, list: Decision[]): string {
-  const out = [`# Decisions · ${p.name}`, '', 'Questions agents asked and the answers they got, newest first. Written by Nethos from the threads it watches.', ''];
+  const out = [`# Decisions · ${p.name}`, '', 'Replies sent through Nethos, newest first.', ''];
   if (list.length > READABLE) out.push(`The newest ${READABLE} of ${list.length}; the rest are in decisions.jsonl beside this file.`, '');
   for (const d of [...list].reverse().slice(0, READABLE)) {
     const where = [d.tool, d.branch && `\`${d.branch}\``, d.head && `at ${d.head.slice(0, 9)}`, d.feature && `feature: ${d.feature.title}`].filter(Boolean).join(' · ');
@@ -121,5 +128,5 @@ export function appendDecision(p: Project, d: Decision): void {
   ensure(p);
   const f = coordFiles(p);
   appendFileSync(f.log, JSON.stringify(d) + '\n');
-  writeFileSync(f.decisions, renderDecisions(p, readDecisions(p)));
+  writeFileSync(f.decisions, renderDecisions(p, sentDecisions(p)));
 }

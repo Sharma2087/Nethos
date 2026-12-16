@@ -230,9 +230,9 @@ export const api = {
   changeLink: (edit: import('../../src/core/project-links').LinkChange) => call<import('../../src/core/project-links').LinkView>('/api/project/thread-links', { method: 'PUT', body: JSON.stringify(edit) }),
   previewProject: (id: string, projects: ProjectDef[]) => call<{ threads: number; tools: Record<string, number>; primary: string | null; moves: { folder: string; from: string }[]; incomplete: string[] }>('/api/projects/preview', { method: 'POST', body: JSON.stringify({ id, projects }) }),
   saveProjects: (projects: ProjectDef[], expected?: ProjectDef[]) => call<{ projects: ProjectSummary[]; myProjects: ProjectDef[] }>('/api/projects', { method: 'PUT', body: JSON.stringify({ projects, expected }) }),
-  setBaseBranch: (project: string, baseBranch: string | null, expected: string | null) =>
-    call<{ baseBranch: string; baseBranchOverride?: string }>('/api/project/base-branch', {
-      method: 'PUT', body: JSON.stringify({ project, baseBranch, expected }),
+  setBaseBranch: (project: string, baseBranch: string | null, expected: string | null, scope: 'project' | 'session', expectedSession: string | null) =>
+    call<{ baseBranch: string; baseBranchOverride?: string; sessionBaseBranch?: string }>('/api/project/base-branch', {
+      method: 'PUT', body: JSON.stringify({ project, baseBranch, expected, scope, expectedSession }),
     }),
   saveSettings: (settings: Settings, expected?: Settings) => call<{ settings: Settings }>('/api/settings', {
     method: 'PUT', body: JSON.stringify(expected ? { settings, expected } : settings),
@@ -263,6 +263,10 @@ export const api = {
   trackerCreateOptions: (project: string, id: string, selection: TrackerCreateSelection = {}) =>
     trackerWorkspace<TrackerCreateOptions>(project, 'options', { id, selection }),
   trackerActivity: (project: string) => call<IssueActivity[]>(`/api/tracker/workspace/activity?project=${encodeURIComponent(project)}`),
+  jiraProgress: (project:string, thread:string, request:import('../../src/core/work/jira-progress-types').JiraProgressRequest) =>
+    trackerWorkspace<import('../../src/core/work/jira-progress-types').JiraProgressView>(project, 'jira-progress', {thread, request}),
+  jiraIssueDetail: (project: string, key: string, url: string) =>
+    trackerWorkspace<import('../../src/core/work/trackers/jira-detail').JiraIssueDetail>(project, 'jira-issue', { key, url }),
   trackerCreate: (project: string, id: string, requestId: string, input: TrackerTicketCreateInput, featureId?: string, transport: 'api' | 'mcp' = 'api') =>
     trackerWorkspace<IssueActivity>(project, 'create', { id, requestId, input, featureId, transport }),
   trackerVerify: (project: string, requestId: string) => trackerWorkspace<IssueActivity>(project, 'verify', { requestId }),
@@ -270,19 +274,27 @@ export const api = {
     trackerWorkspace<TicketMcpStatus>(project, 'mcp', { id, token, save, useTrackerToken }),
   savePlan: (project: string, plan: PlanFile) =>
     call<WorkView>(`/api/plan?project=${encodeURIComponent(project)}`, { method: 'PUT', body: JSON.stringify({ plan }) }),
+  healthSources: (projectId:string,branch:string,host:'claude'|'codex',refresh=false) =>
+    call<import('../../src/core/health/routes').Directory>('/api/health/source',{method:'POST',body:JSON.stringify({action:'list',projectId,branch,host,refresh})}),
+  chooseHealthSource: (projectId:string,branch:string,t:CiStatus['target'],source:string,host?:string,preview=false) =>
+    call<{ok:true; preview?: import('../../src/core/health/routes').HealthPreview}>('/api/health/source',{method:'POST',body:JSON.stringify({action:preview?'preview':'choose',projectId,branch,source,host,domain:t.host,repo:t.project,provider:t.provider,remote:t.remote})}),
   health: (project: string, force = false) => call<BaseHealth>(`/api/health?project=${encodeURIComponent(project)}${force ? '&force=1' : ''}`),
   landing: (project:string, action?:import('../../src/core/landing/store').LandingAction) =>
     call<import('../../src/core/landing/store').LandingView>(`/api/landing?project=${encodeURIComponent(project)}`,action ? {method:'POST',body:JSON.stringify(action)} : undefined),
   branchCi: (project: string) => call<BranchCi[]>(`/api/branch-ci?project=${encodeURIComponent(project)}`),
   saveCiToken: (projectId:string, host: string, repo:string, provider:string, token: string) => call<{ ok: boolean }>('/api/citoken', { method: 'POST', body: JSON.stringify({ projectId, host, repo, provider, token }) }),
+  trackThread: (change: import('../../src/core/types').ThreadTrackingChange) =>
+    call<{ ok: boolean }>('/api/thread/tracking', { method: 'PUT', body: JSON.stringify(change) }),
   track: (project: string, change: { sessions?: string[]; branches?: string[]; closed: boolean }) =>
     call<{ ok: boolean }>('/api/track', { method: 'POST', body: JSON.stringify({ project, ...change }) }),
   open: (path: string, app: 'finder' | 'reveal' | 'cursor' | 'terminal') =>
     call<{ ok: boolean }>('/api/open', { method: 'POST', body: JSON.stringify({ path, app }) }),
-  cleanup: (project: string, force = false) => call<CleanupView>(`/api/cleanup?project=${encodeURIComponent(project)}${force ? '&force=1' : ''}`),
+  cleanup: (project: string, force = false, branch?: string) => call<CleanupView>(`/api/cleanup?project=${encodeURIComponent(project)}${force ? '&force=1' : ''}${branch ? '&branch='+encodeURIComponent(branch) : ''}`),
   memoryUsage: () => call<MemoryView>('/api/memory/usage'),
   memoryTidy: () => call<MemoryView & { report: TidyReport }>('/api/memory/tidy', { method: 'POST' }),
   editReply,
+  threadSummary: (input: { project: string; thread: string; updatedAt: number; provider: string; model: string }, signal: AbortSignal) =>
+    call<{ line: string }>('/api/thread/summary', { method: 'POST', body: JSON.stringify(input), signal }),
   thread: (id: string) => call<ThreadDetail>(`/api/thread?id=${encodeURIComponent(id)}`,{headers:{'x-nethos-window':replyWindow()}}),
   widgets: (place?: string) => call<WidgetsView>(`/api/widgets${place ? `?place=${encodeURIComponent(place)}` : ''}`),
   widgetTools: (place: string, provider: WidgetHost, signal?: AbortSignal) =>
@@ -295,7 +307,7 @@ export const api = {
     call<WidgetResult>('/api/widgets/snapshot-preview', { method: 'POST', body: JSON.stringify({ spec, payload }), signal }),
   widgetStudio: (request:import('../../src/core/widgets/studio').StudioRequest,signal?:AbortSignal) =>
     call<import('../../src/core/widgets/studio').StudioView>('/api/widgets/studio',{method:'POST',body:JSON.stringify(request),signal}),
-  startDesign: (request: Pick<import('../../src/core/widgets/drafts').DesignJob,'id'|'ask'|'place'|'previous'|'expected'|'choice'|'sourceReceipt'> & {replaces?:string}) =>
+  startDesign: (request: import('../../src/core/widgets/drafts').DesignRequest) =>
     call<import('../../src/core/widgets/drafts').DesignJob>('/api/widgets/start-design',{method:'POST',body:JSON.stringify(request)}),
   design: (id:string,action:'watch'|'seen'|'background'|'discard') =>
     call<import('../../src/core/widgets/drafts').DesignJob>('/api/widgets/design',{method:'POST',body:JSON.stringify({id,action})}),
@@ -319,11 +331,17 @@ export const api = {
   threadMessage: (thread: string, text: string, choice: { model?: string; effort?: string; reviewGuard?: LoopDraftGuard; editor?:ReplyEditor } = {}) =>
     call<{ ok: boolean }>('/api/thread/message', { method: 'POST', body: JSON.stringify({ thread, text, ...choice }) }),
   threadQueue: (thread: string, text: string, reviewGuard?: LoopDraftGuard, editor?:ReplyEditor) => call<{ message: RecordMessage }>('/api/thread/queue', { method: 'POST', body: JSON.stringify({ thread, text, reviewGuard, editor }) }),
+  threadQueueCodex: (thread: string, target: string, text: string, reviewGuard?: LoopDraftGuard, editor?: ReplyEditor) =>
+    call<{ queued: true }>('/api/thread/codex-queue', { method: 'POST', body: JSON.stringify({ thread, target, text, reviewGuard, editor }) }),
   threadQueueCancel: (thread: string, id: string) => call<{ ok: boolean }>('/api/thread/queue/cancel', { method: 'POST', body: JSON.stringify({ thread, id }) }),
   evidence: (project: string, id: string) => call<import('../../src/core/coord/thread-evidence').ThreadEvidence>(`/api/thread/evidence?project=${encodeURIComponent(project)}&id=${encodeURIComponent(id)}`),
   peerReviews: (thread: string, identity: string, change?: {action: 'prepare'; id: string; reviewer: Reviewer; brief: string} | {action: 'attach'; id: string; findings: string}) =>
     call<PeerReview[]>(`/api/thread/reviews?${new URLSearchParams({thread, identity})}`, change ? {method: 'POST', body: JSON.stringify(change)} : {}),
   threadContext: (thread: string) => call<ThreadContextView>(`/api/thread/context?id=${encodeURIComponent(thread)}`),
+  threadBranches: (project:string, thread:string, signal:AbortSignal) =>
+    call<import('../../src/core/merge-priority').ThreadComparison | null>('/api/thread/branches?' + new URLSearchParams({project,thread}), {signal}),
+  mergePriority: (change:import('../../src/core/merge-priority').PriorityChange) =>
+    call<{priority?:import('../../src/core/merge-priority').MergePriority}>('/api/merge-priority', {method:'PUT', body:JSON.stringify(change)}),
   threadOpen: (thread: string, destination: string) => call<{ kind: ThreadDetail['destinations'][number]['kind']; message: string }>('/api/thread/open', { method: 'POST', body: JSON.stringify({ thread, destination }) }),
   coord: (project: string) => call<CoordView>(`/api/coord?project=${encodeURIComponent(project)}`),
   activeLoops: () => call<{id:string; name:string; needs:number; threads:number}[]>('/api/project-loop/active'),
@@ -347,11 +365,11 @@ export const api = {
     call<{workspace?:import('../../src/core/record/resolution').ResolutionStatus;remotes:string[];
       ci?:{sha:string;state:'passed'|'failed'|'running'|'unverified';at:number;remote:string}}>('/api/conflict/'+action,{method:'POST',body:JSON.stringify({pair,remote}),signal}),
   conflictPaths: (pair: ConflictPair, signal: AbortSignal) => call<string[]>('/api/conflict/paths',{method:'POST',body:JSON.stringify({pair}),signal}),
-  mergeReviewContext: (pair: ConflictPair, signal: AbortSignal) =>
-    call<{facts:ReviewContext;preferred:ReviewProvider}>('/api/conflict/review-context',{method:'POST',body:JSON.stringify({pair}),signal}),
-  reviewMerge: (pair:ConflictPair, provider:ReviewProvider, fingerprint:string, signal:AbortSignal, sharedId?:string) =>
-    call<{sharedId?:string;advice:MergeAdvice;fingerprint:string;provider:string;model?:string;checkedAt:number}>('/api/conflict/review',
-      {method:'POST',body:JSON.stringify({pair,provider,fingerprint,sharedId}),signal}),
+  mergeReviewContext: (pair: ConflictPair, signal: AbortSignal, selection?: number | string) =>
+    call<{facts:ReviewContext;preferred:ReviewProvider}>('/api/conflict/review-context',{method:'POST',body:JSON.stringify({pair,selection}),signal}),
+  reviewMerge: (pair:ConflictPair, provider:ReviewProvider, fingerprint:string, signal:AbortSignal, sharedId?:string, selection?:number) =>
+    call<{sharedId?:string;advice:MergeAdvice;rejected?:string[];repaired?:string[];fingerprint:string;provider:string;providerId:ReviewProvider;effort:string;model?:string;checkedAt:number}>('/api/conflict/review',
+      {method:'POST',body:JSON.stringify({pair,provider,fingerprint,sharedId,selection}),signal}),
   conflictFile: (pair: ConflictPair, path: string, signal: AbortSignal) => call<ConflictFile>('/api/conflict/file',{method:'POST',body:JSON.stringify({pair,path}),signal}),
   explainConflict: (pair: ConflictPair, path: string, side: number, fingerprint: string, signal: AbortSignal) =>
     call<FileExplanation | null>('/api/conflict/explain',{method:'POST',body:JSON.stringify({pair,path,side,fingerprint}),signal}),
@@ -369,6 +387,8 @@ export const api = {
   }),
   toolHub: (body: import('../../src/core/tool-hub/types').HubRequest, signal?: AbortSignal) =>
     call<import('../../src/core/tool-hub/types').HubView>('/api/tools/hub', { method: 'POST', body: JSON.stringify(body), signal }),
+  discoverServices: (host: 'claude' | 'codex') =>
+    call<import('../../src/core/tools-discovery').DetectedService[]>('/api/tools/discovery?host=' + host, { method: 'POST', body: '{}' }),
   tools: (refresh = false) => call<ToolsView>(`/api/tools${refresh ? '?refresh=1' : ''}`),
   toolRelevant: (projectId: string, key: string, relevant: boolean) =>
     call<{ hidden: Record<string, string[]> }>('/api/tools/relevance', { method: 'POST', body: JSON.stringify({ projectId, key, relevant }) }),
@@ -376,13 +396,15 @@ export const api = {
   follow: (project: string) => call<FollowView>(`/api/follow?project=${encodeURIComponent(project)}`),
   followCatalog: (project: string, refresh = false) => call<ReadCatalog>('/api/follow/catalog?project='+encodeURIComponent(project),{ method:'POST',body:JSON.stringify({refresh}) }),
   followWorkspaces: (project:string) => call<{id:string;name:string}[]>('/api/follow/workspaces?project='+encodeURIComponent(project),{method:'POST',body:'{}'}),
+  jiraOptions: (project:string,site:string,key:string) => call<import('../../src/core/follow/types').JiraOptions>('/api/follow/jira-options?project='+encodeURIComponent(project),{method:'POST',body:JSON.stringify({site,key})}),
+  jiraAccess: (project:string,id:string,at:number) => call<import('../../src/core/follow/types').JiraAccess>('/api/follow/jira-access?project='+encodeURIComponent(project),{method:'POST',body:JSON.stringify({id,at})}),
   followChannels: (project: string, prefix: string,team?:string) => call<{id:string;name:string;team:string}[]>('/api/follow/channels?project='+encodeURIComponent(project),{ method:'POST',body:JSON.stringify({prefix,team}) }),
   followPreview: (project: string, source: Partial<FollowSource>) => call<ReadPreview>('/api/follow/preview?project='+encodeURIComponent(project),{ method:'POST',body:JSON.stringify(source) }),
   followDetail: (project:string, ref:import('../../src/core/follow/types').ItemRef, thread:boolean, signal:AbortSignal) =>
     call<import('../../src/core/follow/types').ReaderDetail>('/api/follow/detail?project='+encodeURIComponent(project),{method:'POST',body:JSON.stringify({...ref,thread}),signal}),
   followAssist: (project:string, request:import('../../src/core/follow/types').InboxRequest, signal:AbortSignal) =>
     call<import('../../src/core/follow/types').InboxAnswer>('/api/follow/assist?project='+encodeURIComponent(project),{method:'POST',body:JSON.stringify(request),signal}),
-  followDo: (project: string, action: 'track' | 'drafts' | 'primary' | 'pin' | 'apply' | 'source' | 'remove' | 'check' | 'done' | 'keywords' | 'slack-token' | 'mcp' | 'mcp-remove' | 'mcp-test' | 'mcp-sign-in', body: Record<string, unknown>) =>
+  followDo: (project: string, action: 'jira-update' | 'track' | 'drafts' | 'primary' | 'pin' | 'apply' | 'source' | 'remove' | 'check' | 'done' | 'keywords' | 'slack-token' | 'mcp' | 'mcp-remove' | 'mcp-test' | 'mcp-sign-in', body: Record<string, unknown>) =>
     call<FollowView>(`/api/follow/${action}?project=${encodeURIComponent(project)}`, { method: 'POST', body: JSON.stringify(body) }),
   followTools: (project: string) => call<FoundTool[]>(`/api/follow/tools?project=${encodeURIComponent(project)}`, { method: 'POST', body: '{}' }),
 };

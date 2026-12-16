@@ -4,17 +4,21 @@ A clean rehearsal can still break the client. Under **Combined checks** record t
 
 ## Before you choose a landing order
 
-For one branch pair, open **Health → Review both branches → Intelligent integration**. **Watch** observes unfinished work. **Recommend** requests one evidence-based comparison. **Auto-integrate** can build and check a candidate for two finished goals in a private checkout. **Prepare integration checkout** remains the manual path for competing edits. Each checkout has its own commit. Use **Check combined CI** beside the checkout you actually tested. The landing plan and its existing approval rules stay separate. [Follow the worked example](intelligent-integration.md#walkthrough).
+For one branch pair, open **Health → Branch risks → Review → Watch or test these branches**. **Watch** observes unfinished work. **Recommend** requests one evidence-based comparison. **Auto-integrate** can build and check a candidate for two finished goals in a private checkout. **Prepare integration checkout** remains the manual path for competing edits. Each checkout has its own commit. Use **Check combined CI** beside the checkout you actually tested. The landing plan and its existing approval rules stay separate. [Follow the worked example](intelligent-integration.md#walkthrough).
 
 ## Track a release across agents and branches
 
-Open **Plan → Merge order**, or use **Review merge order** in **Coordinate → Workstreams**. Both lead to the same saved plan. Select the info button to the right of the tabs for the [Harbor tutorial](../ui/public/handbook/harbor-merge-help.png). Choose **Next** to inspect each step or **Reference** for the full directions. Open **Local branches and suggested order** below the plan to compare it with the local recommendation. The suggested positions in Workstreams use local dependencies. Editing a plan does not reorder anything in GitLab.
+Open **Plan → Merge order**, or use **Review merge order** in **Coordinate → Workstreams**. Both lead to the same saved plan. Select the info button to the right of the tabs for the [Harbor tutorial](../ui/public/handbook/harbor-merge-help.png). Choose **Next** to inspect each step or **Reference** for the full directions. Open **Local candidates** below the plan to compare it with the local recommendation. The suggested positions in Workstreams use local dependencies. Editing a plan does not reorder anything in GitLab.
 
-1. Choose **Set up plan** the first time or **Edit plan** later. Confirm the integration base in the project header. Production and the release goal are optional.
-2. For a local rehearsal, use **Add a branch**. To track GitLab, choose the exact project in **GitLab access** and click **Find open MRs**. For a private project, configure read access in **Health**. A remote named `gitlab` identifies a custom GitLab host. Use **Only MRs without a local branch** to find remote work when available. Open the MR link to review it in GitLab. A matching local branch is required to rehearse it.
-3. Choose **+ Add** beside each matching MR. Use the arrows to put prerequisites first. The × removes a branch from the plan and leaves the branch and MR intact. Close the results list to review your order.
+1. The first visit opens the editor. Choose **Set up plan** to reopen it or **Edit plan** to change a saved order. Confirm the integration base in the project header. Production and the release goal are optional.
+2. For a local rehearsal, use **Add a branch**. To track GitLab, choose the exact project in **GitLab access** and click **Find open MRs**. For a private project, configure direct read access in **Health**. A remote named `gitlab` identifies a custom GitLab host. Use **Only MRs without a local branch** to find remote work when available. Open the MR link to review it in GitLab. A matching local branch is required to rehearse it.
+3. Choose **+ Add** beside a matching MR or add matching non-drafts together. Nethos checks up to 16 selected local branches in one order. Use the arrows to put prerequisites first. The × removes a branch from the plan and leaves the branch and MR intact. Close the results list to review your order.
 4. Choose **Wait for base CI after each merge** if your target runs push pipelines. This is selected when you connect a new GitLab project. Leave it off when the target does not run those pipelines. **Save and check** rehearses the selected revisions. **Cancel** discards edits.
-5. Read **Next step**. The MR number opens GitLab. A branch name opens local details, a thread label opens its chat, and **Evidence** shows the recorded tips, pipeline and migration information. **Check now** refreshes the plan. After a merge, update your local base through your usual Git workflow.
+5. Read **Next step**. The MR number opens GitLab. A branch name opens local details, a thread label opens its chat, and **Details** shows the recorded tips, pipeline and migration information. **Check now** refreshes the plan. After a merge, update your local base through your usual Git workflow.
+
+6. When the order conflicts with a known prerequisite or the GitLab train, inspect the reason and local Git rehearsal. **Preview this order** only changes a draft. Save to check the new sequence and current pipelines again. A cycle or an outside train entry calls for a decision in GitLab or the project.
+7. **Ask about this plan** opens a draft question. For example, ask whether the API change should follow the schema update. If the answer proposes a complete numbered sequence, **Preview suggested order** opens a draft for the same revisions. It cannot add branches, move completed steps, replace unsaved edits or change CI settings. Review and save to run fresh checks.
+8. A conflict in a step involves the accumulated result through that step. The **With** rows use separate Git comparisons, including pairs after a blocked step. Choose **Review** for the exact pair. A prior passing local candidate still needs testing on the chosen target.
 
 ![Navigation from the project tabs to the saved Harbor release plan](../ui/public/handbook/harbor-navigation.png)
 
@@ -96,7 +100,7 @@ Use **Record review** to save a decision and compare subsequent changes. The lat
    remote says *not pushed*; one with no pipeline on its tip shows its last run, marked *older
    commit*.
 
-Where it shows: Plan → Merge order → Local branches and suggested order (conflict and CI tags on each row, the integration build card),
+Where it shows: Plan → Merge order → Local candidates (conflict and CI tags on each row, the integration build card),
 and Health → Branches waiting to merge (once a CI is connected).
 
 ### Example with dependent branches
@@ -120,35 +124,30 @@ A successful local comparison supplies no evidence about a remote pipeline.
 
 ## How Nethos talks to GitLab and GitHub
 
-| Way | What it means | Credentials | Verdict |
-|---|---|---|---|
-| **REST APIs directly (what Nethos does)** | Read-only HTTPS requests from Nethos's own process to the forge's host | A read-only token in the macOS Keychain (or `GITLAB_TOKEN` / `GITHUB_TOKEN`) | **Use this.** Exact answers, no model in the path, fast, nothing new to install. |
-| Official MCP servers (GitHub's `github-mcp-server`; GitLab's built-in `/api/v4/mcp`) | Tool servers meant for an AI agent to call; Nethos would be an MCP client | Still a token (or OAuth), now held by one more component | Same data as REST, with one more moving part. Tool names change between versions. Useful to your agents, not to Nethos. |
-| Claude Code or Codex reading CI for us | Ask an agent to fetch pipeline status through its own tools or MCP servers | Whatever the agent is configured with | Easiest if already set up, but CI data and logs pass through a model. Slower, costs tokens, answers vary, and the agent may have write tools (retry, cancel). |
+Open **Connected tools → Repositories → Manage in Health**, or expand a remote in **Health**. Confirm the host, full repository path and branch. Each repository in the project remembers its own source. Host discovery reads the connection catalogs. Selecting a host requests a check and saves that source only after the reader returns a usable response.
 
-**Recommendation: keep the direct REST path for anything Nethos decides or shows.** It
-already meets "never sent to an LLM":
+| Source | What the check does |
+|---|---|
+| Claude | Uses a matching HTTPS MCP connection in Claude Code. Sign in through Claude if asked. Each check starts one model turn and supplies the selected repository and branch. Nethos accepts only the matching tool result. |
+| Codex | Reads structured results from a compatible read-only MCP tool using an ephemeral Codex connection. |
+| Direct | Uses the provider API. Public projects can work without a token. For private access choose **Add token**. Nethos verifies the repository and checks run access before saving a host token to Keychain. |
+| Local Git only | Skips remote pipeline reads for this repository in Health. Local sync, history and branch comparisons still work. |
 
-- Tokens are read from the Keychain at the moment of a request and passed only to that forge's
-  `fetch`. They are never written to Nethos's data folder, never logged, and never in the digest
-  or prompts the Ask agent sees (`readCiToken` is only called from `health/`).
-- Requests go only to the host in the repo's remote. CI requests and tracker requests both refuse
-  to follow redirects, so a token can't be carried to another address.
-- Scopes are read-only: GitLab `read_api`, GitHub fine-grained *Actions: read* (plus *Issues:
-  read* for the GitHub tracker).
+The [GitLab pipeline tools](https://docs.gitlab.com/user/model_context_protocol/mcp_server_tools_ci/) and [GitHub Actions tools](https://github.com/github/github-mcp-server) depend on the server version and account permissions. A connected account alone cannot verify a commit. Health checks the host, path, branch, run link and full revision. An older run can appear under recent runs without counting toward this commit.
 
-**Where an agent does fit:** explaining a failure you choose to look at ("why does
-`test: backend` fail on this branch?"). That would be an on-demand Ask that sends the failing
-job's log excerpt to the model, never the token. It isn't built yet.
+**Check again** looks for new Claude and Codex connections and checks your selected sources. **Refresh connections** in a repository checks that row. Returning to Health after adding a plugin also refreshes discovery when a repository is open or needs setup.
 
-### Easier setup without giving up any of that
+* If Health finds a working Claude account connector and a separate signed-out plugin, choose **Use Claude** to check the connector. Nethos uses your Claude account for that check. A background scan never starts a model turn.
+* If a repository has no configured source and Codex is the only available reader, a manual refresh tests it without saving it. Choose **Use Codex** to remember it. **Push runs** covers push-triggered GitHub Actions for the local base commit. Pull request runs and other events are outside that check.
+* **Add GitHub** or **Add GitLab** opens setup for the matching remote. A repository lookup tool alone cannot read pipelines. For a 404, check the remote path and which repositories the connected account or GitHub app can access.
 
-- **Reuse an existing CLI login** (next): if `gh` is installed and signed in, `gh auth token`
-  hands Nethos the token gh already keeps in the Keychain, so there's nothing to paste. `glab`
-  has an equivalent.
-- **OAuth device flow** (later): a "Connect GitHub" or "Connect GitLab" button that opens the
-  forge's sign-in page and stores the resulting read-only token in the Keychain. This needs an
-  OAuth app registered for Nethos.
+Host results stay in memory for up to 15 minutes and expire when the branch or commit changes. A failed check leaves the selected source in place. Choose another source explicitly to switch.
+
+Direct tokens are scoped to the host. Environment tokens apply only to gitlab.com or github.com. For direct checks, use [GitLab read_api](https://docs.gitlab.com/security/tokens/access_token_scopes/) or [GitHub Actions read access](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-repository) for the selected repository. Other branch tips, combined CI and the GitLab landing plan use separate direct reads. Choosing a host for Health grants no permission to publish, approve or merge.
+
+Expand **Permissions** to check what Nethos verified. Your account, the enabled MCP tools or plugin and any token restrictions determine what each connection can read. Repository metadata, runs and job details can have different permissions. If Nethos can read a failing run but cannot compare its failed jobs, the run remains failed and readiness stays unverified. Check access in the selected source before retrying. Nethos does not try another source when the selected one refuses a check.
+
+**Publishing** requires a separate confirmation, Git push access and permission to create a draft through the signed-in GitLab CLI (glab) or GitHub CLI (gh). Check which account each uses. Closing a draft also requires confirmation and write access through that CLI. The host enforces repository permissions. A push can succeed even if draft creation fails. In that case, refresh the draft status before retrying.
 
 ## Not done yet
 
@@ -167,15 +166,19 @@ Expand **Original thread context** to read the initial request, a recent exchang
 
 ### Review whether two branches can land together
 
-In **Health → Branch risks**, choose **Review both branches** on a pair, or open it from **File comparison**. Nethos first rehearses the two displayed commits in an isolated Git repository and shows the result. Expand **Evidence included** or **Evidence and coverage gaps** to inspect the exact excerpts available for review.
+In **Health → Branch risks**, choose **Review with Claude Code** or **Review with Codex** to start a read-only review. Nethos checks both commits locally, then sends code and linked thread excerpts to the named reviewer. Each review requests high reasoning effort or your stronger setting and can use your provider allowance. **Cancel review** stops the request. **View review** reopens the result and checks that the evidence still matches.
 
-If this project has a [shared brief](shared-context.md), open **Preview brief**. Select **Include shared project context** to send that version as background. The reviewer must still support its findings with both revisions. A change to the included brief while the review runs requires a fresh comparison.
+To inspect the comparison locally first, expand the row and select a file. If no CLI reviewer is configured, **Review** also opens this view. Use the tree, file picker or arrows to compare one file at a time. **File changes** shows committed patches and **Conflicting lines** shows overlapping regions. Expand **Preview review inputs** to check the excerpts. You can select a reviewer and start the review from here. **Plan merge order** carries the branches into an editable draft for the selected target.
 
-Choose **Claude Code** or **Codex**, then **Start review**. The selected CLI starts a fresh review using the displayed evidence. Existing sessions stay in place. The result distinguishes a manageable conflict, an implementation that needs adjustment, a decision about requirements, and insufficient evidence. Expand a finding to see quotations from each branch. Use **Validate before landing** to plan the checks in your integration checkout or CI. A clean Git rehearsal establishes textual compatibility only.
+If this project has a [shared brief](shared-context.md), open **Preview brief** under **Preview review inputs**. Select **Include shared project context** to send that version as background. The reviewer must still support its findings with both revisions. A change to the included brief while the review runs requires a fresh comparison.
+
+The reviewer checks whether both behaviors can coexist, even when they touch the same function. Read the finding above the diff. It explains what to keep, what to change, which requirement needs a decision or what evidence is missing. **Evidence** shows the sources. **Both branches** shows the joint assessment. Use **Next decision** to jump to a file that needs a choice. **Suggested checks** lists proposed tests. The review runs none of them.
 
 For example, when both branches replace an inventory checksum, Nethos can also look up the same named pin in committed consumers and tests on each side, including unchanged files. Its evidence includes the file and line for each sampled reference. Inspect the underlying inventory changes, confirm the project's derivation procedure, and verify the checksum after reconciling the inputs. The two committed hash strings alone cannot identify the correct merged value.
 
-Reviews cover committed content. Nethos samples up to ten conflicting paths, sixteen changed paths total and four unambiguously linked threads per branch. It labels missing or partial evidence and qualifies the result when coverage is incomplete. A moved branch or changed evidence during generation requires a fresh review.
+Each review covers up to ten conflicting paths, sixteen changed paths total and four unambiguously linked threads per branch. Browsing files keeps an ongoing review on the original range. **Next unreviewed file** loads local evidence. Start another review explicitly for that group. Separate samples cannot establish compatibility across both branches. A moved branch or changed evidence during generation requires a fresh review.
+
+When the evidence covers the pair and the reviewer can preserve both behaviors, choose **Set up integration test…** to check eligibility and review the proposed checks. **Create branch and test locally** starts the [separate integration run](intelligent-integration.md) after you confirm. For partial reviews or unsupported changes, use **Resolve manually or hand off to a thread**.
 
 ### When a branch review stops
 
@@ -193,7 +196,7 @@ The active Nethos data folder holds `diagnostics/branch-reviews.jsonl` and one o
 
 ### From a compatibility review to tested code
 
-1. **Read the pair verdict and the selected file finding.** *Potentially complementary* means the sampled evidence supports keeping both behaviors. For example, two additions to a route registry can coexist when each handles a distinct key. Two additions for the same key can silently override each other. The line totals show the size of each edit. The cited code and recorded requirements explain the judgment.
+1. **Read the pair verdict and the selected file finding.** *Both behaviors look compatible* means the evidence supports keeping both behaviors within the stated scope. For example, two additions to a route registry can coexist when each handles a distinct key. Two additions for the same key can silently override each other. The cited code and recorded requirements explain the judgment.
 2. **Clarify intent at its source.** Choose **Ask original thread** beside the named account. Nethos opens an editable question in that exact conversation. If it already has a draft, you can open that draft. Use the delivery option offered by the thread. After a reply arrives, refresh the evidence and run the review again.
 3. **Prepare integration checkout** creates a self-contained Git checkout for this pair of commit IDs. Reopening the same merge order and commits reuses your progress. **Copy path** gives you the location for your terminal. On legacy installs that track Nethos itself, its integration checkout lives under the app’s Application Support directory. A conflict stays open in the index for inspection. **Draft resolution for…** prepares a message with the checkout path, both revisions, both behaviors and proposed regression checks. The original agent retains its working directory. Confirm it can access the separate checkout and have it resolve, test and commit there.
 4. **Refresh checkout** reports unresolved files, pending edits, or a clean commit that includes both reviewed revisions. Use your normal review process to make that commit available to CI. **Check combined CI** asks the selected GitHub or GitLab remote about that exact SHA. A green result records the observed successful runs and check time. A missing run, incomplete page or skipped check leaves verification open. Inspect CI coverage for both behaviors before landing.

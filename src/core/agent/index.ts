@@ -13,7 +13,7 @@ import { anthropicApiProvider } from './api';
 import { ago, buildDigest } from './digest';
 import { appendJournal, noteRevision, readProjectNotes, writeProjectNotes } from '../memory';
 import { matchesGeneratedText, noteKey } from '../hygiene';
-import { readDecisions } from '../coord/store';
+import { sentDecisions } from '../coord/store';
 import { clip } from '../util';
 import { HOME_ANSWER_STYLE } from './home-answer';
 import { askAcross } from './across';
@@ -349,7 +349,7 @@ export async function projectDigest(engine: Engine, project: Project, focusBranc
   // A quick answer takes the plan and base health only if they are at hand: a cold read of either can take seconds.
   const soon = <T,>(x: Promise<T | undefined>) => (waitMs ? Promise.race([x, new Promise<undefined>((r) => setTimeout(() => r(undefined), waitMs))]) : x);
   const [work, health] = await Promise.all([soon(engine.work(project.id).catch(() => undefined)), soon(engine.health(project.id).catch(() => undefined))]);
-  return buildDigest(snap, project, { question, includeLanding:includeProjectContext, includeShared:includeProjectContext, focusBranch, notes: readProjectNotes(project.slug), work, health, decisions: readDecisions(project) });
+  return buildDigest(snap, project, { question, includeLanding:includeProjectContext, includeShared:includeProjectContext, focusBranch, notes: readProjectNotes(project.slug), work, health, decisions: sentDecisions(project) });
 }
 
 export { buildDigest };

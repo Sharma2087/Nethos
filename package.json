@@ -8,6 +8,7 @@
   "private": true,
   "main": "dist/main.cjs",
   "scripts": {
+    "check:walkthrough": "node scripts/check-walkthrough.cjs",
     "build:node": "node scripts/build.mjs",
     "build:ui": "vite build && node scripts/check-guides.mjs",
     "build": "npm run build:node && npm run build:ui",

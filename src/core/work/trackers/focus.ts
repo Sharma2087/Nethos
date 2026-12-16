@@ -15,7 +15,8 @@ export function focusFields(jira: boolean): TrackerField[] {
   return [
     { key: 'ticketAccess', label: 'Ticket actions', options: [
       { value: 'read', label: 'Track only' }, { value: 'create', label: 'Track and create tickets' },
-    ], help: 'Creation needs permission from the tracker. Reads never create issues.' },
+      ...(jira ? [{ value:'manage', label:'Create and update tickets' }] : []),
+    ], help: jira ? 'Updates require the Jira API. Choose a thread to allow progress comments. Moving an issue to Done always asks first.' : 'Creation needs permission from the tracker. Reads never create issues.' },
     ...(jira ? [{ key: 'featureKeys', label: 'Epic or higher-level keys', placeholder: 'APP-10, APP-20', advanced: true }] : []),
     { key: 'issueMode', label: 'Issue selection', advanced: true, options: [
       { value: 'include', label: 'Only these issues' }, { value: 'exclude', label: 'All except these issues' },
@@ -46,7 +47,8 @@ export function readFocus(config: TrackerConfig, jira: boolean) {
 }
 
 export function cleanFocus(config: TrackerConfig, jira: boolean) {
-  if (config.ticketAccess !== undefined && !['read', 'create'].includes(String(config.ticketAccess))) throw new Error('Choose Track only or Track and create tickets.');
+  if (config.ticketAccess !== undefined && !['read', 'create'].includes(String(config.ticketAccess)) &&
+      !(jira && config.ticketAccess === 'manage')) throw new Error('Choose an available ticket action.');
   const { features, issues, periods, mode } = readFocus(config, jira);
   return { ...(jira ? { featureKeys: features.join(', ') } : {}), issueMode: mode, issueKeys: issues.join(', '), periods: periods.join(', ') };
 }

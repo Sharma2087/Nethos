@@ -10,7 +10,7 @@ A reviewer can spot two handlers competing for a default route. The owner first 
 
 ## Walk through a decision
 
-1. Open the project and choose **Coordinate → Project loop → Set up workflow**. Write a goal that distinguishes an acceptable outcome from a regression. For example, “Existing invoice and billing requests must continue to reach their handlers.” Add a completion check such as “Both clients and an untyped legacy request pass route tests.”
+1. Open the project and choose **Coordinate → Project loop → Set up workflow manually**. Write a goal that distinguishes an acceptable outcome from a regression. For example, “Existing invoice and billing requests must continue to reach their handlers.” Add a completion check such as “Both clients and an untyped legacy request pass route tests.”
 2. Select the conversations that own the work. A mapped Claude Code, Codex or Cursor thread can contribute evidence. Choose **Claude Code** or **Codex** under **Decision reviewer**. The provider receives the goal, checks, pinned context, relevant selected thread excerpts and sampled committed code. Saving a draft keeps the reviewer idle.
 3. Choose **Start preview** and its duration. Nethos checks the selected sessions at the project's scan cadence. With manual scanning enabled, **Rescan** brings in new observations. The normal observation loop is available with the reviewer set to **Off**.
 4. Open **Decision reviews**. The newest review expands first. Check the branch names and revision hashes, read the proposed answer or question, then expand **Supporting evidence**. An engineer can open a current branch to inspect its changes. An engineering manager can use the same card to see which product decision is holding up both branches.

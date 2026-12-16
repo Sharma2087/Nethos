@@ -9,6 +9,7 @@ import path from 'node:path';
 import { codexThreadContext } from './threadContext';
 import type { Session, SessionKind, Turn } from '../types';
 import type { ProjectHint, ScanReport, SessionSource, SourceContext } from './types';
+import { retainedClause } from './types';
 import { HOME, clip, clipEnds, clipText, parseJsonLines, readHeadTail, sqliteJson } from '../util';
 import { cleanPrompt, takeLast } from './claude';
 
@@ -66,7 +67,7 @@ function kindOf(r: ThreadRow): { kind: SessionKind; parentId?: string } {
 }
 
 /** Context Codex injects as user messages; not something you typed. */
-const INJECTED = /^\s*(# AGENTS\.md|<environment_context>|<user_instructions>|<permissions|<turn_aborted>|<collaboration_mode>)/;
+const INJECTED = /^\s*(# AGENTS\.md|<environment_context>|<user_instructions>|<permissions|<turn_aborted>|<collaboration_mode>|<subagent_notification>|Continue working toward the active thread goal\. Use the current goal_objective context\b)/;
 
 function questionReplies(raw: string): { question: string; answer: string }[] | undefined {
   const m = raw.match(/<send_user_message_question_reply>([\s\S]*?)<\/send_user_message_question_reply>/);
@@ -192,14 +193,27 @@ export const codexSource: SessionSource = {
     const cols = await sqliteJson<{ name: string }>(db, 'pragma table_info(threads)').catch(() => []);
     const hasEffort = cols.some((c) => c.name === 'reasoning_effort');
     const hasVersion = cols.some((c) => c.name === 'cli_version');
+    // Some versions keep the link only in the spawn table. Require exactly one
+    // parent, and prefer explicit per-thread metadata when both are present.
+    const edges = await sqliteJson<{ name: string }>(db, 'pragma table_info(thread_spawn_edges)').catch(() => []);
+    const spawn = ['parent_thread_id','child_thread_id'].every(key => edges.some(c => c.name === key));
+    const attached = cols.some(c => c.name === 'attached_thread_parent_id') ? 'attached_thread_parent_id' : 'null';
+    // Group once. Older stores have no index on child_thread_id, making a
+    // correlated lookup scan every spawn edge once per visible thread.
+    const links = spawn ? `left join (
+      select child_thread_id as spawn_child, min(parent_thread_id) as spawn_parent
+      from thread_spawn_edges group by child_thread_id
+      having count(distinct parent_thread_id) = 1
+    ) as links on links.spawn_child = threads.id` : '';
+    const parent = spawn ? `coalesce(nullif(${attached}, ''), links.spawn_parent)` : attached;
     const rows = await sqliteJson<ThreadRow>(
       db,
       `select id, rollout_path, cwd, substr(title,1,400) as title, name, git_branch,
               coalesce(created_at_ms, created_at*1000) as created_ms,
               coalesce(updated_at_ms, updated_at*1000) as updated_ms,
               source, thread_source, originator, substr(first_user_message,1,500) as first_msg,
-              model, tokens_used, agent_nickname as nickname, attached_thread_parent_id as attached_parent${hasEffort ? ', reasoning_effort' : ''}${hasVersion ? ', cli_version' : ''}
-       from threads where archived = 0 and updated_at >= ${sinceSec}`,
+              model, tokens_used, agent_nickname as nickname, ${parent} as attached_parent${hasEffort ? ', reasoning_effort' : ''}${hasVersion ? ', cli_version' : ''}
+       from threads ${links} where archived = 0 and (updated_at >= ${sinceSec}${retainedClause('id', ctx.retained)})`,
     );
     let locks = new Set<string>();
     let locksReadable = true;
@@ -217,7 +231,7 @@ export const codexSource: SessionSource = {
     lastReport = { found: rows.length, parsed: good.length, degraded, seenVersion: newest?.cli_version && /^[\w.+-]{1,40}$/.test(newest.cli_version) ? newest.cli_version : undefined };
     return good.map((r): Session => {
       const { kind, parentId } = kindOf(r);
-      const first = cleanPrompt(r.first_msg || '');
+      const first = r.first_msg && !INJECTED.test(r.first_msg) ? cleanPrompt(r.first_msg) : '';
       const title = r.name || (r.title && r.title !== r.first_msg ? r.title : '') || first || r.title || (r.nickname ? `Subagent ${r.nickname}` : 'Untitled thread');
       return {
         id: `codex:${r.id}`,
