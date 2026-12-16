@@ -203,6 +203,8 @@ const trackerWorkspace = <T,>(project: string, action: string, body: object) =>
   call<T>(`/api/tracker/workspace/${action}?project=${encodeURIComponent(project)}`, { method: 'POST', body: JSON.stringify(body) });
 
 export const api = {
+  runLoops: (action?: import('../../src/core/loops/run-types').RunAction) =>
+    call<import('../../src/core/loops/run-types').RunView>('/api/loop-runs', action ? { method: 'POST', body: JSON.stringify(action) } : {}),
   away: (request?: import('../../src/server/away').AwayRequest) =>
     call<import('../../src/server/away').AwayView>('/api/away', request ? {method:'POST',body:JSON.stringify(request)} : {}),
   integration: (request: import('../../src/core/integration/desk').Request) =>

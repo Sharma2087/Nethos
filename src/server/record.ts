@@ -10,6 +10,7 @@ import { logCall } from '../core/record/store';
 import { resolveProject } from '../core/record/resolve';
 import { isOpen, isReady } from '../core/lifecycle';
 import type { Engine } from '../core/engine';
+import type { LoopBoard } from '../core/loops/board';
 import type { Project, Snapshot } from '../core/types';
 import { RECORD_PREFIX } from './auth';
 
@@ -22,6 +23,7 @@ import { RECORD_PREFIX } from './auth';
 export interface RecordRoutes {
   engine: Engine;
   record: WorkRecord;
+  board?: LoopBoard;
   workflow: (project: Project, snapshot: Snapshot) => RecordWorkflow;
   /** Where the `nethos` script is, for the commands the Connect page shows. */
   bin: string;
@@ -109,7 +111,14 @@ export async function recordRoute(ctx: RecordRoutes, req: http.IncomingMessage, 
           }
           case 'context': {
             const result = await record.context({ cwd: q('cwd'), thread });
-            if (result.you && result.you.id === call.thread) call.mailboxProject = result.project?.id;
+            if (result.you && result.you.id === call.thread) {
+              call.mailboxProject = result.project?.id;
+              const snap = ctx.engine.snapshot;
+              if (via === 'mcp' && snap && ctx.board && snap.sessions.some(s => s.id === thread && s.projectId === call.mailboxProject)) {
+                const loopBoard = ctx.board.brief(snap, q('cwd'), thread);
+                if (loopBoard) return { ...result, loopBoard };
+              }
+            }
             return result;
           }
           case 'threads':
@@ -141,6 +150,17 @@ export async function recordRoute(ctx: RecordRoutes, req: http.IncomingMessage, 
         }
       } else if (req.method === 'POST') {
         switch (what) {
+          case 'loop-status': {
+            if (!ctx.board || via !== 'mcp' || !call.thread || typeof body.cwd !== 'string' || typeof body.thread !== 'string')
+              throw new RecordError('bad-request', 'Call my_context from an enrolled thread first.');
+            const snap = await ctx.engine.current();
+            try {
+              const project = ctx.board.update(snap, body.cwd, call.thread, body.boardId, body.text, body.done);
+              return { ...envelope(project), message: 'Updated your temporary status for this loop.' };
+            } catch (error) {
+              throw new RecordError('bad-request', (error as Error).message);
+            }
+          }
           case 'claim':
             return record.claim({ cwd: String(body.cwd ?? ''), thread, files: body.files, intent: body.intent });
           case 'note':

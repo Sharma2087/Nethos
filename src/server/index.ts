@@ -36,6 +36,9 @@ import { runPilotRehearsal, type PilotRehearsal } from '../core/loops/pilot-rehe
 import { reviewContext, reviewHandoff, reviewSuggestion } from '../core/loops/review';
 import { loopReport } from '../core/loops/summary';
 import { ProjectLoops } from '../core/loops/store';
+import { LoopBoard } from '../core/loops/board';
+import type { RunAction } from '../core/loops/run-types';
+import { threadRuns } from './thread-runs';
 import { LoopDecisions } from './loop-decisions';
 import { LoopPower, type IdleSleepBlocker } from './loop-power';
 import { pinReference } from '../core/loops/references';
@@ -105,7 +108,7 @@ export interface ServerHandle {
   /** How many things wait on you (agent questions and messages asking you), for the dock badge. */
   waiting(): Promise<number>;
   resume(): void;
-  close(): void;
+  close(): Promise<void>;
 }
 
 function json(res: http.ServerResponse, status: number, body: unknown): void {
@@ -219,7 +222,9 @@ export async function startServer(opts: {
   const token = opts.token || crypto.randomBytes(18).toString('base64url');
   // For the `nethos` command and the tool server: opens /api/record/ and nothing else (see auth.ts).
   const recordToken = crypto.randomBytes(18).toString('base64url');
+  const board = new LoopBoard();
   const records = {
+    board,
     engine, record, bin: path.join(__dirname, '..', 'bin', 'nethos'), version: pkg.version, startedAt,
     workflow: (project: Project, snapshot: Snapshot) =>
       recordWorkflow(project, loops.read(project.id, { persistExpiry: false }), threadsAt(project.id, snapshot), snapshot.sources),
@@ -288,6 +293,8 @@ export async function startServer(opts: {
       throw error;
     }
   }
+  const supervised = threadRuns(DATA_DIR,engine,coord,board,
+    (id,operation)=>deliverReply(id,undefined,undefined,operation),opts.idleSleepBlocker);
   // The last listing of Claude Code's tools, the listing under way, and whether something changed since (a sign-in, a server added).
   let toolsCache: { at: number; tools: ConnectedTool[]; error?: string } | undefined;
   let toolsRefreshing: Promise<void> | undefined;
@@ -1112,6 +1119,14 @@ export async function startServer(opts: {
       }
     }
 
+    if (p === '/api/loop-runs') {
+      if (req.method !== 'GET' && req.method !== 'POST') return json(res,405,{error:'Use GET or POST.'});
+      const action = req.method === 'POST' ? await readBody(req) : undefined;
+      if (closing) return json(res,409,{error:'Nethos is closing.'});
+      try {
+        return json(res,200,req.method==='GET' ? supervised.runs.view() : supervised.runs.act(action as unknown as RunAction));
+      } catch (e) { return json(res,400,{error:(e as Error).message}); }
+    }
     if (p === '/api/project-loop/review-reply' && req.method === 'POST') {
       try {
         const b = await readBody(req);
@@ -1638,6 +1653,7 @@ export async function startServer(opts: {
     },
     close: () => {
       closing = true;
+      const cleanup = supervised.close();
       away.stop();
       toolHub.close();
       clearInterval(watchTimer);
@@ -1656,6 +1672,7 @@ export async function startServer(opts: {
       removeRunFile(process.pid);
       follower.stop();
       server.close();
+      return cleanup;
     },
   };
 }

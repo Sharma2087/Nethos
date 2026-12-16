@@ -19,6 +19,7 @@ import { workflowBriefing } from '../workflowBriefing';
 import { acceptWorkflowResponse, verifiedEvidenceBranch } from '../workflowEvidence';
 import { meetingNoteDrafts } from '../../../src/core/loops/meeting-notes';
 import './project-loop.css';
+import { RunLoop } from './RunLoop';
 import { IntegrationDesk } from './IntegrationDesk';
 
 function draftOf(p: LoopPolicy): LoopDraft {
@@ -261,10 +262,11 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
   const branchCount = new Set(view?.policy.threads.map(t => t.branch).filter(Boolean)).size;
   return (
     <div className="project-loop">
+      {!editing && <RunLoop project={project.id} openThread={openThread}/>}
       <header className="loop-heading" data-preview={!!view?.policy.preview}>
         <div className="loop-heading-summary">
 
-          <div className="loop-heading-title"><h3>{editing ? 'Define the workflow' : 'Project loop'}</h3>
+          <div className="loop-heading-title"><h3>{editing ? 'Define the workflow' : 'Project preview'}</h3>
           <span className="loop-mode" data-mode={view?.policy.preview ? 'preview' : 'off'} role="status">
             {view?.policy.preview && retained ? 'Preview · waiting for updates' : view?.policy.preview
               ? view.policy.until
@@ -283,7 +285,7 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
             ? view.policy.preview
               ? view.manualScans ? 'Rescan to check selected threads for questions and changes.' : 'Nethos checks the selected threads on each scan while the app is open.'
               : 'Start a preview to watch these threads for questions and changes.'
-            : 'Watch several threads working toward one goal. Preview flags questions and changes for you to review. It sends no replies.'}</p>}
+            : 'Map dependencies and review branch conflicts together. Preview sends no replies.'}</p>}
           {view && !editing && (selectedCount
             ? <details className="loop-scope-count"><summary>{selectedCount} selected thread{selectedCount === 1 ? '' : 's'}{branchCount > 0 && ' · ' + branchCount + ' branch' + (branchCount === 1 ? '' : 'es')}</summary>
                 <ul aria-label="Saved workflow scope">{view.policy.threads.map(t => <li key={t.id}>
@@ -300,9 +302,9 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
               Pause preview
             </button>
           )}
-          {!editing && view && canStart && <button className="btn small primary" disabled={busy || retained}
+          {!editing && view && canStart && <button className="btn small" disabled={busy || retained}
             onClick={() => setStartRevision(view.policy.revision)}>Start preview…</button>}
-          {!editing && view && !view.policy.preview && <button type="button" className={view.policy.revision ? "btn small" : "btn small primary"} onClick={()=>{
+          {!editing && view && !view.policy.preview && <button type="button" className="btn small" onClick={()=>{
             guide(true);setDraft(draftOf(view.policy));setError('');
           }}>Set up with me</button>}
           {!editing && view && (
@@ -317,9 +319,6 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
             </button>
           )}
         </div>
-        {view && !view.policy.revision && !editing && <div className="loop-intro">
-          <p>Optional reviews use Claude or Codex to suggest answers and check branch conflicts.</p>
-        </div>}
       </header>
       {!editing && <IntegrationDesk key={project.id} project={project}/>}
       {error && (

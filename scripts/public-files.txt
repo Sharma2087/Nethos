@@ -61,6 +61,7 @@ docs/field-guide/images/jira-epic-review.jpg
 docs/field-guide/images/jira-workflow-colors.jpg
 docs/field-guide/images/linked-evidence.png
 docs/field-guide/images/loop-decision.png
+docs/field-guide/images/loop-setup.png
 docs/field-guide/images/new-project.jpg
 docs/field-guide/images/scope-preview.jpg
 docs/field-guide/images/shared-status-widget.jpg
@@ -80,6 +81,7 @@ docs/inbox-and-home.md
 docs/inbox-reader-narrow.jpg
 docs/intelligent-integration.md
 docs/jira-epic-tracking.md
+docs/loop-runs.md
 docs/merge-and-ci.md
 docs/project-memory-review.md
 docs/record-schema.md
@@ -182,6 +184,7 @@ src/core/landing/progress.ts
 src/core/landing/requests.ts
 src/core/landing/store.ts
 src/core/lifecycle.ts
+src/core/loops/board.ts
 src/core/loops/check-receipts.ts
 src/core/loops/codex-check.ts
 src/core/loops/decision-review.ts
@@ -192,7 +195,11 @@ src/core/loops/preview.ts
 src/core/loops/providers-check.ts
 src/core/loops/providers.ts
 src/core/loops/references.ts
+src/core/loops/resources.ts
 src/core/loops/review.ts
+src/core/loops/run-policy.ts
+src/core/loops/run-types.ts
+src/core/loops/runs.ts
 src/core/loops/setup.ts
 src/core/loops/store.ts
 src/core/loops/summary.ts
@@ -319,6 +326,7 @@ src/server/loop-decisions.ts
 src/server/loop-power.ts
 src/server/project-image.ts
 src/server/record.ts
+src/server/thread-runs.ts
 test/account-usage.test.ts
 test/across-chat.test.ts
 test/across.test.ts
@@ -406,12 +414,15 @@ test/landing-mrs.test.ts
 test/landing.test.ts
 test/ledger.test.ts
 test/linear.test.ts
+test/loop-board.test.ts
 test/loop-check-receipts.test.ts
 test/loop-decisions.test.ts
 test/loop-pilot.test.ts
 test/loop-power.test.ts
 test/loop-provider-check.test.ts
+test/loop-resources.test.ts
 test/loop-review-ui.test.ts
+test/loop-run-server.test.ts
 test/mcp.test.ts
 test/memory-review.test.ts
 test/merge-priority.test.ts
@@ -458,6 +469,7 @@ test/thread-destinations.test.ts
 test/thread-focus.test.ts
 test/thread-messaging.test.ts
 test/thread-review-state.test.ts
+test/thread-runs.test.ts
 test/thread-summaries.test.ts
 test/tmux-panes.test.ts
 test/tool-hub.test.ts
@@ -524,6 +536,7 @@ ui/public/handbook/home.jpg
 ui/public/handbook/inbox.jpg
 ui/public/handbook/integration-result.png
 ui/public/handbook/integration-setup.png
+ui/public/handbook/loop-timeline.png
 ui/public/handbook/notifications.jpg
 ui/public/handbook/overview.jpg
 ui/public/handbook/plan.jpg
@@ -683,6 +696,7 @@ ui/src/views/RemovedWidgets.tsx
 ui/src/views/ReplyImage.tsx
 ui/src/views/ReplyView.tsx
 ui/src/views/ReviewPoint.tsx
+ui/src/views/RunLoop.tsx
 ui/src/views/SampleWorkspace.css
 ui/src/views/SampleWorkspace.tsx
 ui/src/views/Sessions.tsx
@@ -746,6 +760,7 @@ ui/src/views/project-loop.css
 ui/src/views/project-memory.css
 ui/src/views/reader.css
 ui/src/views/reviewAssessment.ts
+ui/src/views/run-loop.css
 ui/src/views/shared-context.css
 ui/src/views/snapshot-image.css
 ui/src/views/thread-branches.css

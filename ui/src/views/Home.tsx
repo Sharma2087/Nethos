@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { RunLoop } from './RunLoop';
 import { ViewHelp } from './ViewHelp';
 import { RecentConversation } from './RecentConversation';
 import { BrandMark, sourceMark } from '../BrandMark';
@@ -1230,6 +1231,7 @@ export function HomeView({
 
   return <>
     {header(<>
+      {!editing && !!home.projects.length && <RunLoop openThread={openThread} />}
       {!editing && <button className="btn ghost small" aria-label="Ask across projects" title="Ask across projects" aria-expanded={!!ask} onClick={()=>setAsk(!ask)}>
         <Icon name="message" size={15}/> <span>Ask<span className="home-long"> across projects</span></span>
       </button>}

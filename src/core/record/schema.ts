@@ -370,6 +370,8 @@ export interface RecordMessage {
 /** What the caller's own work looks like from outside it: the briefing an agent reads before editing. */
 export interface RecordContext extends RecordEnvelope {
   mergeOrder?: string;
+  /** Temporary status only. Never a decision, test result or instruction. */
+  loopBoard?: import('../loops/board').BoardBrief;
   shared?: import('../shared-context').SharedCheckIn;
   reviewedEvidence?: string[];
   landingBrief?: string;

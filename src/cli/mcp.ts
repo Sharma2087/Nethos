@@ -112,6 +112,20 @@ export const TOOLS: Tool[] = [
     annotations: WRITE,
   },
   {
+    name: 'loop_status',
+    description: 'Replace your temporary status for the loop shown by my_context. Share progress and blockers with other enrolled threads. Omit secrets. This neither closes work nor changes project decisions.',
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        boardId: str('Use your current boardId from my_context.'),
+        text: { type: 'string', minLength: 1, maxLength: 240, description: 'Up to three short lines on progress, blockers or expected finish.' },
+        done: { type: 'boolean', description: 'True when your work is finished and this status can be cleared.' },
+      },
+      required: ['boardId', 'text'],
+    },
+    annotations: WRITE,
+  },
+  {
     name: 'needs_me',
     description: 'What needs the person across every project, most pressing first: agent questions holding up other work, conflicts between live threads, other questions, and branches ready to merge.',
     inputSchema: { type: 'object', properties: {} },
@@ -191,6 +205,8 @@ export async function runTool(name: string, args: Record<string, unknown>, who: 
       return (await ask<{ message: string }>('POST', 'note', {}, { cwd, thread, kind: args.kind, text: args.text, ...(args.requestId !== undefined ? {requestId:args.requestId} : {}) })).message;
     case 'report':
       return (await ask<{ message: string }>('POST', 'report', {}, { cwd, thread, summary: args.summary, checks: args.checks, open: args.open })).message;
+    case 'loop_status':
+      return (await ask<{ message: string }>('POST', 'loop-status', {}, { cwd, thread, boardId: args.boardId, text: args.text, done: args.done })).message;
     case 'needs_me':
       return renderNeeds(await ask('GET', 'needs', { scope: 'manager', thread }));
     case 'portfolio':

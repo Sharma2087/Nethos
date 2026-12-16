@@ -26,7 +26,7 @@ test('tool server: every tool says whether it reads or writes, and the worker sc
     assert.equal(t.inputSchema.type, 'object');
     assert.ok(t.description.length > 20 && t.description.length < 400, t.name);
   }
-  assert.deepEqual(toolsFor('worker').map((t) => t.name), ['my_context', 'inbox', 'who_is_on', 'overlaps', 'is_ready', 'decisions', 'what_landed', 'claim', 'note', 'report']);
+  assert.deepEqual(toolsFor('worker').map((t) => t.name), ['my_context', 'inbox', 'who_is_on', 'overlaps', 'is_ready', 'decisions', 'what_landed', 'claim', 'note', 'report', 'loop_status']);
   assert.deepEqual(toolsFor('manager').map((t) => t.name).slice(-3), ['needs_me', 'portfolio', 'track']);
   assert.ok(toolsFor('worker').every((t) => !('manager' in t)));
 });
@@ -63,7 +63,7 @@ test('tool server: the protocol, in process', async () => {
   assert.deepEqual([init.result.protocolVersion, init.result.serverInfo.name, init.result.serverInfo.version, Object.keys(init.result.capabilities)], ['2025-11-25', 'nethos', '9.9.9', ['tools']]);
   assert.equal(await rpc(undefined, 'notifications/initialized'), undefined, 'a notification gets no reply');
   assert.deepEqual((await rpc(2, 'ping')).result, {});
-  assert.equal((await rpc(3, 'tools/list')).result.tools.length, 10);
+  assert.equal((await rpc(3, 'tools/list')).result.tools.length, 11);
 
   // A long answer is cut to the cap and says so.
   const big = await rpc(4, 'tools/call', { name: 'my_context', arguments: {}, _meta: { 'x-codex-turn-metadata': { thread_id: 'thr_0123456789' } } });

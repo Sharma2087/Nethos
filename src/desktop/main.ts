@@ -182,4 +182,15 @@ app.on('activate', () => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
-app.on('quit', () => handle?.close());
+// Let the owned container finish cleanup before Electron closes the process.
+let quitting = false;
+app.on('before-quit', event => {
+  if (!handle) return;
+  event.preventDefault();
+  if (quitting) return;
+  quitting = true;
+  void handle.close().finally(() => {
+    handle = undefined;
+    app.quit();
+  });
+});
