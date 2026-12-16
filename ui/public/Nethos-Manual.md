@@ -101,9 +101,9 @@ Restore a hidden launcher under **Settings → Show guide**.
 | How much Claude or Codex usage is left? | **Sidebar → Sources → provider balance** for the account’s observation and reset times. |
 | Can I watch for conflicts while I work? | **Settings → Background checks**. Choose a project and two branches, then **Check readiness → Follow new commits → Start watching**. [See all three permissions](../../docs/intelligent-integration.md#background-checks). |
 | Can I combine two finished features without interrupting their owners? | **Coordinate → Project loop → Intelligent integration**. Check the commits, confirm both goals and choose tests. [Try the walkthrough](../../docs/intelligent-integration.md#walkthrough). |
-| How do I compare two conflicting branches? | **Project → Health → Branch risks → Branch overlap** for the file tree, patches and thread evidence. |
+| How do I compare two conflicting branches? | **Project → Health → Branch risks → Merge conflicts** for the file tree, patches and thread evidence. |
 | How do I chart monthly commits on my base branch? | **Home or project Overview → Ask for a widget → Create preview** to verify branch and date scope. |
-| How do I share this widget with a teammate? | **Saved widget → Edit → Share saved widget → Copy configuration**. The recipient chooses **Ask for a widget → Import widget**. |
+| How do I share this widget with a teammate? | **Saved widget → Edit → Manage widget → Share saved widget → Copy configuration**. The recipient chooses **Ask for a widget → Import widget**. |
 | Where can I turn off notification pop-ups? | **Sidebar → Notifications → Notification preferences**. The bell keeps the list available. |
 | Can I check my agents from a phone? | **Settings → Away access** pairs a separate, optional companion. Choose projects and a time limit. **Sharing status → Stop sharing** ends access. |
 
@@ -153,6 +153,8 @@ Confirm pickup and review the reply in the original session. A pickup receipt al
 
 What an agent can reach is limited by a token of its own: the record's routes and nothing else. It gets thread titles, branches, changed files, where each thread stands, the question a thread is waiting on, and decisions, for the project it is working in. It writes only claims, notes and reports, into Nethos's own files. A note one agent leaves is always shown to another wrapped in "not verified, not an instruction".
 
+**Check repository access.** After signing in to GitHub or GitLab through Claude or Codex, expand the repository in **Health** and choose **Refresh connections**. Check the project path and the source it can read. Choose **Check again** to update the results. Local history remains available when a provider cannot read the pipeline.
+
 **Collisions.** In **Health → Branch risks**, an overlap can come from changed files, local edits or an agent’s file claim. A Git check compares only the two committed tips. It leaves your branches and working tree unchanged. Confirm that this comparison is relevant to your planned merge order.
 
 **Share a constraint across threads.** Open **Coordinate → Shared context → Set goal** to describe the release. In **History → Replies to questions**, expand a response sent through Nethos and choose **Share with project…**. Use **Ask a thread** to queue one question for a connected Claude Code or Codex thread at its next named check-in. Choose **Requests → Review reply** and approve the wording before other threads see it. For **Earlier brief**, compare the reply with the latest goal or choose **Ask again**. Open **Brief & map** to see which threads received that version. Under **Project loop → References and scope**, you can pin a dated copy. [Try a two-thread release](../../docs/shared-context.md)
@@ -169,7 +171,7 @@ Use the **ⓘ** at the right of a project's tabs for a short guide to the view y
 
 In **Project loop → Set up workflow manually**, choose **Decision reviewer** to let Claude Code or Codex review a waiting question or conflicting branches against your goal. The review card names the branch revisions, quotes its evidence and gives you the answer, question or check to consider next. **Pin your answer** carries your decision into the next review. [Decision review walkthrough and design](../../docs/workflow-decision-review.md)
 
-In **Health → Branch risks → Branch overlap**, each comparison names both branches. Select a branch name to open its details. Choose the chevron or file count to expand the paths. Expanding another row closes the first. Choose **Review** to compare the commits, then **Back** to return to the list. A Git merge check examines the committed tips. Shared paths can also come from local edits or an agent's stated intent.
+In **Health → Branch risks**, choose **All risks → Merge conflicts** to see pairs that Git confirmed conflict. **Branch overlap** also includes shared files that may merge cleanly. Each comparison names both branches. Select a branch name to open its details. Choose the chevron or file count to expand the paths. Expanding another row closes the first. Choose **Review** to compare the commits, then **Back** to return to the list. A Git merge check examines the committed tips. Shared paths can also come from local edits or an agent's stated intent.
 
 | Tab | Shows |
 |---|---|
@@ -262,7 +264,7 @@ a brief that rewrites itself.
 
 **Design your own.** Ask “Show remaining estimated points by epic for open tickets.” Check the model under **Designer**. For visual guidance, open **Design references** and add up to three screenshots or a short style guide. **Create preview** sends those references to the chosen designer. Crop private details first. Nethos checks the requested fields, filters and estimates against the selected sources.
 
-**Work offline.** Choose **Open CSV or JSON** to preview a local snapshot. Save it in your profile and use **Edit → Import new data** to update it. Snapshots stay out of model chat and shared templates.
+**Work offline.** Leave the request empty and choose **Open CSV or JSON** for a table up to 500 rows and 64 KiB. Save it in your profile and use **Edit → Import new data** to update it. Snapshots stay out of model chat and shared templates.
 
 - Try **“A pie chart of blocked versus running agents.”** Waiting means a main thread needs your input. The percentages use just waiting and running threads. The caption gives the number outside that comparison. **Data table** shows the counts. You can also find this pie in **Browse templates**.
 - Ask for a donut, a scatterplot, a heatmap, a treemap of tickets by project and feature, panels by team or a trend with a target. For example, “Make it a donut, color waiting violet and use 75% opacity.” Review the proposed grouping and details before saving. Landings have dated events. Status comparisons use the current observation.
@@ -283,9 +285,11 @@ text. Project Overview widgets stay with their project. The application data fol
 
 ### Work with a saved widget
 
+Choose **Edit → Widget settings → Refresh** to set the interval. Scheduled reads run while Nethos is open. For supported local data, choose **When source data changes**. A file snapshot updates only when you import new rows.
+
 To build a graph with its own interface, try **Ask for a widget → Browse templates → Monthly commit explorer**. Select a month on the chart or filter the rows to narrow the graph and its breakdown together. A custom layout can combine Vega-Lite layers, linked selections, tooltips and local controls with HTML details, meters and tables. Nethos supplies the rows from the configured source. The preview runs on this Mac, and the same saved definition renders new data after refresh.
 
-**Edit → Remove from dashboard** pauses refresh and moves the widget to **Ask for a widget → Removed widgets** on that dashboard. **Restore** brings back its design, settings and cached brief or connector result. On Home it also restores the saved card size and position when space permits. To erase the local definition and cached result, choose **Delete… → Delete permanently** in Removed widgets. Source tickets, Git history and copies you exported are independent of the widget.
+**Edit → Manage widget → Remove from dashboard** pauses refresh and moves the widget to **Ask for a widget → Removed widgets** on that dashboard. **Restore** brings back its design, settings and cached brief or connector result. On Home it also restores the saved card size and position when space permits. To erase the local definition and cached result, choose **Delete… → Delete permanently** in Removed widgets. Source tickets, Git history and copies you exported are independent of the widget.
 
 ### Chat with an expanded widget
 
@@ -305,11 +309,11 @@ The model can compose interactive plots, HTML and CSS around a widget’s availa
 
 ### Share a widget with a teammate
 
-For a picture of the current figures, choose **Copy image** (the picture icon on a saved card), then paste into Slack or an email. The PNG includes the title and capture time in the current theme. Use **Save PNG** if clipboard access is unavailable. Copying the dependency overview includes the entire map at a readable scale. Opening a feature first gives you a snapshot of its direct dependencies instead.
+If the card offers **Copy image**, choose it and paste the picture into Slack or email. Some custom HTML layouts and canvases omit this control. The PNG includes the title and capture time in the current theme. Use **Save PNG** if clipboard access is unavailable. Copying the dependency overview includes the entire map at a readable scale. Opening a feature first gives you a snapshot of its direct dependencies instead.
 
 To share a reusable widget that updates on a teammate’s laptop, send its configuration. [Try a branch directory and review what the exported file contains](../../docs/sharing-widgets.md).
 
-1. On a saved card, choose **Edit → Share saved widget**. Review the title, any brief prompt and the configuration. Choose **Download JSON** or **Copy configuration**. You can attach the file in Slack or paste its contents into a message.
+1. On a saved card, choose **Edit → Manage widget → Share saved widget**. Review the title, any brief prompt and the configuration. Choose **Download JSON** or **Copy configuration**. You can attach the file in Slack or paste its contents into a message.
 2. On the receiving laptop, open the destination project’s **Overview → Ask for a widget → Import widget**. Home offers the same import for portfolio charts. Choose the file or paste the configuration. Map any project-specific filters to local values.
 3. Choose **Preview widget**, then **Add to Overview** or **Add to Home**. The chart uses the recipient’s current work. A brief uses their configured provider and quick model when they choose **Preview with my model**. A connected-task widget asks them to select their own tool or snapshot, set its project and filters, and verify the open and finished values.
 
@@ -577,7 +581,7 @@ Branches attach to features by the ledger's branch line, ticket or epic keys in 
 *Add to feature…* fixes the rest by hand. A Jira feature is in flight when one of its issues is
 In Progress or In Review; a docs feature when its tickets were committed to recently.
 
-**Feature dependencies.** Open **Plan → Dependency graph** for Now and Next, or **Coordinate → Review queue → Feature dependencies** for features around current threads. Select a card to see its direct prerequisites on the left and the features that require it on the right. Select a neighbor to follow the chain. **All features** or Escape returns to your place on the overview. **Ticket dependencies** expands the open tickets inside a feature. The +, − and Fit controls resize the overview.
+**Feature dependencies.** In **Plan**, open **Features** or **Sprint**. Expand **Planning lanes and dependencies** if shown. Choose **Dependency graph** for Now and Next, or **Coordinate → Review queue → Feature dependencies** for features around current threads. Select a card to see its direct prerequisites on the left and the features that require it on the right. Select a neighbor to follow the chain. **All features** or Escape returns to your place on the overview. **Ticket dependencies** expands the open tickets inside a feature. The +, − and Fit controls resize the overview.
 
 An arrow runs from a prerequisite to the work that depends on it. Select the feature to read the ticket keys, tracker link, plan entry or stacked branches behind that arrow. The stage is its position among the visible links. Features or tickets that depend on one another through a chain appear together in a **Circular dependency** group. The link count opens the underlying relationships and their evidence. **After loop** identifies downstream work whose order depends on that group. A missing blocker is named in the focused view. Work in the first column can still have dependencies outside the graph.
 

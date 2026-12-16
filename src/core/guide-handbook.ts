@@ -61,7 +61,7 @@ export const HANDBOOK: Record<GuideTopic, Article> = {
     name:'Threads', summary:'Answer the right agent, even when a parent thread has several conversations in progress.',
     steps:[
       'Start with Needs you or search by title, branch or tool. Expand a parent and select the subthread that asked the question.',
-      'Check the title, checkout and latest exchange. Parent thread takes you back to the wider discussion.',
+      'Check the checkout and latest exchange. For a subthread or approval, respond in the original app. Parent thread returns to the main conversation.',
       'Check the delivery label before replying. Send requests a turn. Queue in Codex is for the next turn. Queue for check-in waits for the agent to contact Nethos.',
     ],
     caption:'The selected conversation shows which agent and branch will receive the reply.',
@@ -69,27 +69,27 @@ export const HANDBOOK: Record<GuideTopic, Article> = {
   coordinate: {
     name:'Coordinate', summary:'Find the decision holding up another thread and share the answer with the agents that need it.',
     steps:[
-      'Choose Review queue and check why a question is waiting. Confirm a dependency only if another thread needs this answer.',
-      'Choose Review next to prioritize the question. Open its thread to reply. In Harbor, the API contract must be settled before mobile testing.',
+      'In Review queue, open the arrow beside a question. Choose Show dependencies to see who needs the answer.',
+      'Review next puts the question first. Choose Open thread to check the request and reply.',
       'In History, filter to Replies to questions. Open a sent reply and choose Share with project… to review the wording before other agents receive it.',
     ],
-    caption:'Coordinate groups the decisions and threads that need attention.',
+    caption:'Harbor needs one decision before mobile testing. Open the API thread to check which error format older clients expect.',
   },
   inbox: {
     name:'Inbox', summary:'Keep release messages beside the project and follow up in the original app.',
     steps:[
-      'Choose a service or open Manage sources → Add source. Check the project and Read through account.',
+      'For a new source, choose a service or open Manage sources → Add source. Check the project and the account under Read through.',
       'Narrow the channel or subject, then choose Preview read. Verify the dates and examples before Save source.',
       'Open a message. Track keeps it for follow-up. Done hides it until a newer update arrives. Mute hides future updates too. Use Done and muted to restore it.',
     ],
-    caption:'Harbor separates a Gmail release update from a Slack question. Select either source for its read status and controls.',
+    caption:'Waiting on you isolates Sam’s Slack question about Friday’s release. All also shows Morgan’s email with the release notes.',
   },
   plan: {
     name:'Plan', summary:'Find the issue holding up a release and trace it to the branch doing the work.',
     steps:[
-      'Choose Trackers → Add source once. For Jira, follow active sprints. Use Features for a repository plan or choose Add feature to group local branches.',
+      'Choose Trackers → Add source. Follow active sprints for Jira. Without a sprint, choose Features → Add feature to group local branches.',
       'In Sprint, select To do. Open a blocked story and follow its blocker, even when the blocker is In progress. Back returns to the filtered list.',
-      'Use Merge order to rehearse a branch sequence. Check Forecast separately for the assumptions behind a delivery estimate.',
+      'For the dependency graph, open Planning lanes and dependencies if it appears below the sprint. Use Merge order to check the branch sequence.',
     ],
     caption:'Harbor’s sprint has one completed issue. HARBOR-8 blocks the API rollout in HARBOR-7.',
   },
@@ -106,10 +106,10 @@ export const HANDBOOK: Record<GuideTopic, Article> = {
     name:'Health', summary:'Separate what landed on the target from what would conflict between two branches.',
     steps:[
       'Check the target, last fetch and local commit gap. Open View history to see which saved commits the count includes.',
-      'Under Branch risks, choose Branch overlap. Read the two branch names. Their conflict count compares these tips with each other.',
-      'Expand the file count and select a file to inspect it locally. A button labeled Review with a provider shares code and thread excerpts with that provider.',
+      'Under Branch risks, choose All risks → Merge conflicts when a pair conflicts. Branch overlap also includes files both branches changed cleanly.',
+      'Expand the pair and choose a file to compare the changes locally. Check Preview review inputs before sharing excerpts with a reviewer.',
     ],
-    caption:'Health summarizes the selected base branch and its available evidence.',
+    caption:'The API and mobile branches conflict in src/errors.ts. The merge commit above belongs to main’s history. Check Plan → Merge order to see how each branch would land.',
   },
   ask: {
     name:'Ask', summary:'Ask a question about the selected project, branch or thread and check the evidence behind the answer.',
@@ -125,9 +125,9 @@ export const HANDBOOK: Record<GuideTopic, Article> = {
     steps:[
       'Choose Ask for a widget on Home or Overview. Try Release blockers or Agent workload with sample data, or describe your own chart.',
       'Choose Create preview for a custom chart or preview an example with your own data. Expand Source data to check the project, date range and values.',
-      'Check the refresh setting before saving. Expand the widget and choose Chat to ask about the data or preview a change.',
+      'Check Widget settings → Refresh before saving. For a file snapshot, use Import new data when the rows change.',
     ],
-    caption:'The widget builder shows a request for monthly commits on main, the designer selection and Create preview.',
+    caption:'Release blockers shows nine blocked tickets. Sam owns the four in Billing. Choose Preview with my data to check your project.',
   },
   tools: {
     name:'Connected tools', summary:'See which services Claude and Codex already offer and choose what each project follows.',
@@ -183,6 +183,15 @@ export const guideTasks: GuideTask[] = [
     ],
   },
   {
+    topic:'health', title:'Refresh GitHub or GitLab checks', path:'Project → Health → GitHub or GitLab → Refresh connections',
+    match:/\b(?:github|gitlab)\b.*\b(?:refresh|connect\w*|sign[ -]?in|access|pipelines?|actions)\b|\b(?:refresh|connect\w*|sign[ -]?in|access)\b.*\b(?:github|gitlab)\b/i,
+    steps:[
+      'Expand the GitHub or GitLab row for the repository you want to check. Verify the host and project path.',
+      'After signing in through Claude or Codex, choose Refresh connections. Confirm the selected source can read this repository’s runs.',
+      'Choose Check again to update Health. If pipeline access is missing, you can still inspect local Git history and conflicts.',
+    ],
+  },
+  {
     topic:'tools', title:'Find a connection you already have', path:'Sidebar → Connected tools',
     match:/\b(?:connected tools|tool discovery|startup|check again|sprint tracking|cycle tracking|set up for home|(?:find|discover|detect|refresh|available)\w*\b.*\b(?:tools?|connections?|services?|connectors?))\b/i,
     why:'Nethos checks available Claude and Codex tool names at startup. You decide which project can use a saved source.',
@@ -199,7 +208,7 @@ export const guideTasks: GuideTask[] = [
     steps:[
       'Search by title, tool or branch. Search covers the scan window and kept threads. Expand a parent to see subthreads.',
       'On a main thread, open More actions and choose Keep in followed by the project name. Use automatic tracking restores the usual time window.',
-      'Stop tracking hides a thread in Nethos. It leaves work in the original tool running. Under Stopped tracking, choose Restore to bring it back.',
+      'Stop tracking hides a thread in Nethos. The agent keeps running and queued replies remain queued. Under Stopped tracking, choose Restore to bring it back.',
     ],
   },
   {
@@ -232,6 +241,10 @@ export const guideTasks: GuideTask[] = [
       'A merge commit count can include branch syncs. Open the request on its host for the current review and approval status.',
     ],
   },
+  {topic:'chats',title:'Update a Jira issue from a thread',path:'Project → Threads → Open thread → … → Jira updates',match:/\b(?:post|write|add|leave|send|automate)\b.*\b(?:jira\b.*\bcomment\w*|comment\w*\b.*\bjira)\b|\b(?:move|transition|close|finish|update|mark|comment on)\b.*\bjira\b|\bjira\b.*\b(?:updates?|transition|move to|mark as|post a comment|automatic comments?)\b/i,
+    steps:['Choose Create and update tickets under Ticket actions on the direct Jira API connection in Plan → Trackers. Sprint tracking through Codex is read-only.',
+      'Open a tracked feature thread. Choose Jira updates and verify the site, issue and branch. Post the preview once or turn on automatic comments for future milestones.',
+      'Stop tracking only keeps Jira unchanged. To finish the issue, check the named transition and confirm. For a workflow with required fields, open Jira.']},
   {
     topic:'plan', title:'Find the blocker behind a sprint story', path:'Project → Plan → Sprint',
     match:/\b(?:sprints?|jira)\b.*\b(?:filters?|status(?:es)?|comments?|descriptions?|blocked|blockers?|blocking|dependenc(?:ies|y)|assignees?|flags?|in progress|to do|done|story points?|sp)\b|\b(?:filters?|blocked|blockers?|blocking|comments?|descriptions?|dependenc(?:ies|y)|assignees?|story points?|in progress|to do|done)\b.*\b(?:sprints?|jira)\b/i,
@@ -342,6 +355,42 @@ export const guideTasks: GuideTask[] = [
       'Check Read through. Only Direct Slack needs a Slack token. For Codex, find a joined channel with or without # or paste its ID. For Claude Code, choose Find read-only tools and specify what to watch.',
       'With Gmail via Codex, combine From, To or Cc and Subject. Body filters inspect plain text in a smaller sample. Check the coverage under Preview read before selecting Save source.',
       'Select the source to retry a failed read or pin it to Overview. Last 2 days filters saved results. Mute and Done change this local view only.']},
+  {
+    topic:'widgets', title:'Design a widget from a screenshot', path:'Ask for a widget → Design references',
+    match:/\b(?:design references?|style notes|style guide|add screenshots?)\b|\b(?:use|from|attach|add|upload|import|inspired by|match)\b.*\b(?:screenshots?|reference images?)\b/i,
+    steps:[
+      'Describe the chart and the data it should use. Check the provider under Designer.',
+      'Choose Add screenshots for up to three images. Remove private details first. Enter Style notes or import a .md or .txt file.',
+      'Create preview shares these references with the selected designer for this request. Check Source data before saving. The images guide the layout only.',
+    ],
+  },
+  {
+    topic:'widgets', title:'Open a local table', path:'Ask for a widget → Open CSV or JSON',
+    match:/\b(?:csv|local table|file snapshot|import new data|json (?:table|rows|data))\b|\b(?:open|load|import)\b(?!.*\b(?:configuration|recipe|widget json)\b).*\bjson\b(?!.*\bwidget\b)/i,
+    steps:[
+      'Leave the request empty. Choose Open CSV or JSON and select a table up to 500 rows and 64 KiB.',
+      'Check the preview and save the snapshot on this device. Chat, sharing and scheduled refresh are unavailable for file snapshots.',
+      'To replace the rows, choose Edit → Import new data. Check the preview before saving.',
+    ],
+  },
+  {
+    topic:'widgets', title:'Check a chart against its rows', path:'Expand widget → Chat → Ask',
+    match:/\baudit\b.*\b(?:canvas|charts?|widgets?|dashboards?)\b|\b(?:canvas|charts?|widgets?)\b.*\baudit\b/i,
+    steps:[
+      'On an interactive canvas, choose Audit this chart to draft a question. In an existing chat, ask which rows support the totals.',
+      'Open Inspect outgoing context. Chart selections do not filter the rows sent to the provider. Use the chat filter, then choose Send.',
+      'Compare citations with Source data. A partial sample cannot verify the whole chart.',
+    ],
+  },
+  {
+    topic:'widgets', title:'Change when a widget refreshes', path:'Saved widget → Edit → Widget settings → Refresh',
+    match:/\b(?:widget|chart|dashboard)s?\b.*\b(?:refresh\w*|schedule\w*|auto[ -]?update\w*)\b|\b(?:refresh\w*|schedule\w*)\b.*\b(?:widgets?|charts?|dashboards?)\b/i,
+    steps:[
+      'Choose manual refresh or an available interval. For supported local data, choose When source data changes.',
+      'Save changes. Scheduled reads run while Nethos is open. Check the last update on the card when you return.',
+      'A connected tool needs permission for repeated reads. File snapshots only update when you import new data.',
+    ],
+  },
   {topic:'tools',title:'Connect a project account',path:'Sidebar → Connected tools → Advanced connections and agent permissions → Tools hub',figure:{file:'tools-hub.png',caption:'Choose a connection for the fictional Alpha project. Each saved read has its own permissions.'},match:/\b(?:tools? hub|add (?:a )?connection|connect (?:a |my )?(?:gmail|linear|mcp|account)|mailbox|pause (?:all )?reads|scheduled refresh)\b/i,
     steps:['Pick the project and choose Add connection. For Gmail, load your Google Desktop client JSON and continue with Google. For Linear, enter a personal read key. Claude Code and Codex can list existing reads. Custom MCP needs a trusted HTTPS endpoint.', 'Check the account. Only direct Gmail and Linear verify it. For an unverified tool, check the signed-in account in the host. Give each connection a distinct name and select one read.', 'Choose Save connection and try Read now. Open Permissions to allow Project widgets, Scheduled refresh or Pause all reads.', 'For a widget, open the project’s Overview → Ask for a widget → Use a connected tool → Tools hub → Find tools. Choose a source and preview the counts.']},
   {topic:'coordinate',title:'Share a decision across threads',why:'Share a short, reviewed rule so connected threads can use it at their next check-in.',figure:{file:'harbor-context.png',caption:'Two approved decisions guide the Harbor release. Claude and Codex have each checked in with this version.'},path:'Project → Coordinate → Shared context',match:/\b(?:shared context|project brief|shar(?:e|ing) (?:a |project |my )?decisions?|ask a thread|review reply|shared memory|share context|share (?:a )?goal)\b/i,
@@ -355,7 +404,7 @@ export const guideTasks: GuideTask[] = [
   {topic:'plan',title:'Check a disputed finding',figure:{file:'harbor-combined.png',caption:'The legacy client failed on a cleanly combined tree. The manual record applies to two steps.'},path:'Project → Plan → Merge order → Combined checks',match:/\b(?:counterexamples?|combined checks?|(?:older|old|legacy) and (?:newer|new) clients|refute|disprove|manual result)\b/i,
     steps:['If Decision reviews shows Try to disprove this, inspect its prediction. Save and check the branch order. Resolve any conflict before including that step.', 'In Combined checks, choose the last included step. Expand Verify checkout and match the full tree ID against your clean integration checkout. Run the same example on the base and combined version.', 'Enter both observations and choose Record manual result. If the evidence is incomplete, choose Unresolved. For an open finding, use Record rerun to reuse the input and baseline. Recheck earlier evidence on the new order and verify CI independently.']},
   {topic:'widgets',title:'Find blocked work or waiting branches',path:'Home or Overview → Ask for a widget',match:/\b(?:release blockers|agent workload|canvas widget|interactive dashboard)\b/i,
-    steps:['Try Release blockers and select Blocked to find ticket owners. Choose Agent workload and select Waiting to find the branches that need a reply.', 'Preview with your own data. Check Source data and the refresh setting. Local CSV and JSON snapshots need manual reimport.', 'Save the view to Home or Overview. In Edit, use Chart & HTML to choose the default view.']},
+    steps:['Try Release blockers and select Blocked to find ticket owners. Choose Agent workload and select Waiting to find the branches that need a reply.', 'Choose Preview with my data on Home or Preview with project data on Overview. Check Source data and the refresh setting. Local CSV and JSON snapshots need manual reimport.', 'Save the view to Home or Overview. In Edit, use Chart & HTML to choose the default view.']},
   {topic:'widgets',title:'Ask about a saved widget',figure:{file:'harbor-widget-chat.png',caption:'The two cited rows show mobile ahead of api by two commits.'},path:'Saved widget → Expand widget → Chat',match:/\b(?:widget chat|chat (?:with|about) (?:a |my |this )?(?:widget|chart)|ask (?:about|a question about) (?:a |my |this )?(?:widget|chart)|edit view|preview undo|redesign (?:a |my |this )?widget)\b/i,
     steps:['Choose Ask. Open the provider row to inspect the outgoing context. Use the chat filter to limit rows. Check the answer against the cited values.', 'In Edit view, ask for a searchable list with a live total. Choose Preview and test the filter. Compare saved shows the original.', 'Choose Show preview, then Apply or Discard. Versions → Preview undo lets you review the previous design with current data.']},
   {topic:'widgets',title:'Adjust a widget in place',figure:{file:'harbor-appearance.png',caption:'Two hex colors and Glass apply to the live preview. September is the saved opening month.'},path:'Saved widget → Edit → Appearance & interaction',match:/\b(?:glass|opacity|colou?rs?|palette|opening month|linked bars)\b/i,
@@ -366,11 +415,11 @@ export const guideTasks: GuideTask[] = [
     figure:{file:'harbor-epic.png',caption:'Two of the three sample tickets are still open. The completed ticket is excluded.'},
     steps:['Choose Open tickets by feature for the remaining ticket counts or Branch readiness to inspect missing checks.', 'Confirm the source and project. Check Plan → Trackers if ticket data is unavailable.', 'Open Breakdown and sort by count. Add the view to Home.']},
   {topic:'widgets',title:'Restore or delete a widget',path:'Home or project Overview → Ask for a widget → Removed widgets',match:/\b(?:restore|delete|remove|removed|recover)\b.*\bwidgets?\b|\bwidgets?\b.*\b(?:restore|delete|remove|removed|recover)\b/i,
-    steps:['Open Edit on the saved widget and choose Remove from dashboard to pause its refresh.', 'From the same dashboard open Ask for a widget → Removed widgets. Choose Restore to bring back the design and refresh settings.', 'To erase the local definition and its cached results, choose Delete… and confirm Delete permanently.']},
+    steps:['Choose Edit → Manage widget → Remove from dashboard to pause its refresh.', 'From the same dashboard open Ask for a widget → Removed widgets. Choose Restore to bring back the design and refresh settings.', 'To erase the local definition and its cached results, choose Delete… and confirm Delete permanently.']},
   {topic:'widgets',title:'Copy a chart as an image',path:'Widget or chart → Copy image',match:/\b(?:copy|paste|snapshot|screenshot|image|png)\b.*\b(?:chart|graph|widget|image|slack|email)\b|\b(?:chart|graph|widget)\b.*\b(?:snapshot|screenshot|image|png)\b/i,
-    steps:['Set the chart filters or selection you want to share.', 'Select Copy image on the chart. When Image copied appears, paste it into your message. For a live widget others can refresh, share its configuration instead.']},
-  {topic:'widgets',title:'Share or import a widget',path:'Saved widget → Edit → Share saved widget',match:/\b(?:shar\w*|import\w*|export\w*|reus\w*)\b.*\b(?:widgets?|recipe|charts?)\b|\b(?:widgets?|recipe)\b.*\b(?:team|shar\w*|import\w*|export\w*)\b/i,
-    steps:['Open the saved widget’s editor, then select Share saved widget → Copy configuration.', 'On the other Mac, open Home or the project’s Overview → Ask for a widget → Import widget. Paste the configuration and select Review configuration, or choose a JSON file.', 'Choose the local project and any required data source. Review the preview and add the widget to the dashboard.']},
+    steps:['Set the chart filters or selection you want to share.', 'Choose Copy image where available. After Image copied, paste it into your message. For a custom canvas without that control, share the widget configuration if available.']},
+  {topic:'widgets',title:'Share or import a widget',path:'Saved widget → Edit → Manage widget → Share saved widget',match:/\b(?:shar\w*|import\w*|export\w*|reus\w*)\b.*\b(?:widgets?|recipe|charts?)\b|\b(?:widgets?|recipe)\b.*\b(?:team|shar\w*|import\w*|export\w*)\b/i,
+    steps:['Under Manage widget choose Share saved widget → Copy configuration. File snapshots stay on this device.', 'On the other Mac, open Home or the project’s Overview → Ask for a widget → Import widget. Paste the configuration and select Review configuration, or choose a JSON file.', 'Choose the local project and any required data source. Review the preview and add the widget to the dashboard.']},
   {topic:'widgets',title:'Chart commits by month',path:'Home or project Overview → Ask for a widget',match:/\bcommits?\b.*\b(?:month\w*|chart|graph|count|widget)\b|\b(?:chart|graph|widget|monthly)\b.*\bcommits?\b/i,
     steps:['Select Ask for a widget. Ask for monthly commit counts and name the repository and branch you want to track.', 'Choose Create preview. Check the branch and date window. Hover over a month to see the commit count. Click to pin it and use the arrow keys to compare months.', 'Choose Add to Overview for the project or Add to Home for your dashboard.']},
   {topic:'coordinate',title:'Test two branches without interrupting either agent',figure:{file:'integration-result.png',caption:'The fictional importer and uploader tests each ran once on their own branch and once on the same combined commit. CI still needs to run.'},path:'Project → Coordinate → Project loop → Intelligent integration',match:/\b(?:intelligent integration|combin(?:e|ing) (?:two |both )?(?:finished |completed )(?:branches|features)|auto[ -]?integrat\w*|watch (?:both|two) branches|build and test locally|integration candidate)\b/i,
@@ -379,22 +428,18 @@ export const guideTasks: GuideTask[] = [
       'Expand What the reviewer receives. Check the excerpts and confirm completion if required. Build and test locally can make two fresh review calls. It creates a separate checkout only for changes it can combine. A tradeoff needs your decision.',
       'To wait for new work, choose Run once → After a new commit and Allow one run after a new commit. Within one hour, a project scan must find a new commit and passing reports on both branches. New excerpts go to your reviewer. Changing the base, owners or tests stops the rule.',
       'Look for two source results and two combined results. Expand Run details and findings to read the independent challenge. Show in Finder opens the checkout. Recheck inputs after changes. Use Check combined CI when the exact commit is available on a configured remote. Preview draft request shows the host and target. Publishing requires confirmation and can start CI. Close drafts from Plan → Merge order. Only the host can merge.']},
-  {topic:'health',title:'Review conflicting branches',path:'Project → Health → Branch risks → Branch overlap',match:/\bconflict\w*\b|\b(?:branch overlap|review both branches|branch review|branch compatibility)\b/i,
+  {topic:'health',title:'Review conflicting branches',path:'Project → Health → Branch risks → Merge conflicts',match:/\bconflict\w*\b|\b(?:branch overlap|review both branches|branch review|branch compatibility)\b/i,
     why:'The file count compares the two named branch tips. Use Plan → Merge order to check how each branch would land on the target.',
     steps:[
-      'Expand a conflicting file count and select a file for a local preview. Shared files alone do not prove a conflict.',
+      'Choose Merge conflicts from All risks. Expand the pair and select a file to preview it locally. Shared files alone do not prove a conflict.',
       'Check Preview review inputs. Review both branches with Claude Code or Codex only if you want to share excerpts. Review with a named provider starts that review immediately.',
       'Read the finding beside the file. Use Next decision or Next unreviewed file to check what remains. When a branch changes, rescan and reopen the pair.',
       'Set up integration test… checks readiness. Confirm separately to create a candidate and test both behaviors. Check combined CI against the same commit.',
     ]},
-  {topic:'plan',title:'Trace a feature dependency',path:'Project → Plan → Features → Dependency graph',match:/\b(?:dependenc(?:y|ies)|blockers?)\b.*\b(?:graph|features?|jira|linear)\b|\b(?:graph|features?|jira|linear)\b.*\b(?:dependenc(?:y|ies)|blockers?)\b/i,
-    steps:['Open Plan → Features and select Dependency graph. Select a feature to inspect its links and their sources.', 'Check the linked tickets and the direction of each dependency. Return to the feature overview to consider the full plan.']},
+  {topic:'plan',title:'Trace a feature dependency',path:'Project → Plan → Dependency graph',match:/\b(?:dependenc(?:y|ies)|blockers?)\b.*\b(?:graph|features?|jira|linear)\b|\b(?:graph|features?|jira|linear)\b.*\b(?:dependenc(?:y|ies)|blockers?)\b/i,
+    steps:['Open Features or Sprint. Expand Planning lanes and dependencies if shown. Choose Dependency graph and select a feature to inspect its links.', 'Check the linked tickets and the direction of each dependency. Return to the feature overview to consider the full plan.']},
   {topic:'plan',title:'Track a local ticket document',path:'Project → Plan → Trackers → Docs in the repo',match:/\b(?:markdown|ledgers?|local (?:jira|ticket|plan)|jira (?:doc|file)|design doc)\w*\b/i,
     steps:['Choose Add source or Edit scope, then Browse Markdown files. Select a committed file on the base branch.', 'Use a table with ID, Title, Story points and Status, or a heading such as ## Jira 1 — Add route with points and status beneath it. Link the design document in Markdown.', 'Choose Preview scope, expand a feature to check its tickets and files, then Apply to project. To stop tracking a file, deselect it or turn off this source.']},
-  {topic:'chats',title:'Update a Jira issue from a thread',path:'Project → Threads → Open thread → … → Jira updates',match:/\b(?:post|updat\w*|comment\w*|finish|clos\w*|done|progress)\b.*\bjira\b|\bjira\b.*\b(?:comment\w*|progress|updat\w*|finish|clos\w*|done)\b/i,
-    steps:['Choose Create and update tickets under Ticket actions on the direct Jira API connection in Plan → Trackers. Sprint tracking through Codex is read-only.',
-      'Open a tracked feature thread. Choose Jira updates and verify the site, issue and branch. Post the preview once or turn on automatic comments for future milestones.',
-      'Stop tracking only keeps Jira unchanged. To finish the issue, check the named transition and confirm. For a workflow with required fields, open Jira.']},
   {topic:'plan',title:'Track in Plan using Jira’s active sprints',path:'Project → Plan → Trackers → Add source → Jira',match:/\bsprints?\b|\b(?:track|select|choose|remove|exclude|follow|connect|discover|codex|claude)\w*\b.*\b(?:jira|epics?)\b|\bjira\b.*\b(?:track|select|choose|remove|exclude|follow|connect|discover|projects?|boards?|codex|claude)\w*\b/i,
     steps:['Choose Find projects in Codex to use your signed-in Atlassian connection for read-only tracking. Check the Jira project and choose a team board if needed.',
       'Check the issue count and choose Follow active sprints. Plan follows the next sprint automatically. Choose Refresh to check now.',
@@ -406,7 +451,7 @@ export const guideTasks: GuideTask[] = [
   {topic:'plan',title:'Check an epic’s estimates',path:'Project → Plan → Trackers',match:/\b(?:estimat\w*|forecast|story points?|epic\w*)\b/i,
     steps:['Open Trackers. Check the Jira or Linear scope and the last successful refresh.', 'Choose Refresh trackers when available, then open the feature to check its stories, completed work and remaining scope.', 'Open Forecast to see the estimate for the selected scope. Check the observed history before using the date.']},
   {topic:'chats',title:'Deliver a reply to the right thread',path:'Project → Threads → Select a conversation',match:/\b(?:queue|check-in|deliver a reply|reply to a (?:thread|chat))\b/i,
-    steps:['Check the tool, thread title and latest question.', 'Send requests a turn in an eligible idle thread. Queue in Codex submits a follow-up for the next turn. Queue for check-in waits for the agent to contact Nethos.', 'If the action names an app or checkout, open it and select the conversation by title. Look for the agent’s reply to confirm what it did.']},
+    steps:['Check the tool, thread title and latest question.', 'Send requests a turn in an eligible idle thread. Queue in Codex submits a follow-up for the next turn. Queue for check-in waits for the agent to contact Nethos.', 'Use the original app for approvals and subthreads. If the action names a checkout, open it and select the conversation by title. Look for the agent’s reply to confirm what it did.']},
   {topic:'ask',title:'Ask for a diagram or table',path:'Project → Ask',match:/\b(?:system diagram|sequence diagram|diagram with|table with|sample pie)\b/i,
     steps:['Open Ask and check the indicated project or thread scope.', 'Describe the diagram, table or chart you want. For invented values, request a labeled example.', 'While the answer is running, the working guide appears. When the answer arrives, inspect the visual and use Copy image where offered.']},
   {topic:'plan',title:'Find help for merge order',path:'Project → Plan → Merge order → Info',figure:{file:'harbor-merge-help.png',caption:'Merge order highlights Save and check in the Harbor tutorial. Select Plan at the top to go up one level.'},match:/\b(?:merge order help|help (?:for|with) (?:the )?merge order)\b/i,
@@ -428,7 +473,7 @@ export const guideTasks: GuideTask[] = [
   {topic:'settings',title:'Replay the walkthrough',path:'Sidebar → Guide → Take a walkthrough',match:/\b(?:walkthrough|welcome|intro|tour|robot)\b/i,
     steps:['Choose Guide → Take a walkthrough for a short tour of Threads, Decisions and Help.', 'Choose Try sample workspace to practice in Harbor. The circled i beside the project tabs opens a tutorial for the current view.', 'If Guide is hidden, open Settings and choose Show guide.']},
 ];
-const requestedDestination = (question:string) => question.match(/\bfrom\b.+?\bto\s+(.+)/i)?.[1] ?? question;
+const requestedDestination = (question:string) => question.match(/\bfrom (?:here|(?:the )?(?:home|overview|threads|chats|coordinate|inbox|plan|work|branches|health|ask|settings|connected tools)(?: tab| page)?)\s+to\s+(.+)/i)?.[1] ?? question;
 export function guideTask(question:string, article?:GuideTopic) {
   const target = requestedDestination(question);
   return guideTasks.find(task => (!article || task.topic === article) && task.match.test(target));
@@ -483,7 +528,7 @@ export function handbookAnswer(question: string, screen: string, article?: Guide
 function askDirections(question:string, screen:string) {
   if (!/\b(?:how (?:do|can|to)|where (?:can|do|is|are)|show me (?:how|where)|take me to)\b/i.test(question)) return;
   const target = requestedDestination(question);
-  const namedTab = target !== question && /^(?:the )?(?:home|overview|chats|threads|coordinate|inbox|plan|work|health|ask|settings|connected tools)\b/i.test(target);
+  const namedTab = target !== question && /^(?:the )?(?:home|overview|chats|threads|coordinate|inbox|plan|work|branches|health|ask|settings|connected tools)\b/i.test(target);
   const productFeature = /\b(?:nethos|crossover|agent guide|shared context|share (?:a )?decision|ask a thread|guide and ask|copy decisions|local handbook|widgets?|handbook|tutorials?|walkthrough|project loop|notifications?|subscription (?:usage|allowance)|(?:claude|codex) (?:usage|limits?|balance)|review both branches|merge order|merge requests?|MRs?|merge train|post-merge pipeline|base CI|context and notes|connected tools|info icon|sprint tracking|follow (?:the |my |our )?(?:active |current )?(?:jira )?sprints?|filter (?:our |the |my )?(?:jira |sprint )issues)\b/i.test(question);
   if (namedTab || productFeature) return handbookAnswer(question,screen);
 }

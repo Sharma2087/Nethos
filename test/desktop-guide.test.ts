@@ -336,3 +336,39 @@ test('the guide distinguishes service discovery from grants, priority from merge
     assert.ok(answer.answer.includes(control), question);
   }
 });
+
+test('handbook directions distinguish design input, saved data, sharing and chart checks', async () => {
+  const { handbookAnswer } = await import('../src/core/guide-handbook');
+  for (const [question, control] of [
+    ['Use a screenshot to design a widget', 'Add screenshots'],
+    ['How can I copy a widget as an image?', 'Copy image'],
+    ['Import CSV into a widget', 'Open CSV or JSON'],
+    ['Import a shared widget configuration from JSON', 'Copy configuration'],
+    ['How do I audit this chart?', 'Audit this chart'],
+    ['How do I set up scheduled refresh for a widget?', 'Widget settings → Refresh'],
+    ['How do I remove a widget?', 'Manage widget → Remove from dashboard'],
+  ]) {
+    const reply = handbookAnswer(question, 'home');
+    assert.equal(reply.destination, 'widgets', question);
+    assert.ok(reply.answer.includes(control), question);
+  }
+});
+
+test('guide separates Jira actions from browsing, and project checks from tool setup', async () => {
+  const { handbookAnswer, askGuideReference } = await import('../src/core/guide-handbook');
+  for (const question of ['Post a Jira comment', 'Move Jira to Done', 'Move a Jira issue from In progress to Done']) {
+    const reply = handbookAnswer(question, 'plan');
+    assert.equal(reply.destination, 'chats', question);
+    assert.match(reply.answer, /Jira updates/);
+    assert.match(reply.answer, /Stop tracking only/);
+  }
+  assert.match(handbookAnswer('Show Done issues in Jira', 'home').answer, /Plan → Sprint/);
+  assert.equal(askGuideReference('How do I get from Plan to Branches?', 'home'), 'work');
+  assert.equal(askGuideReference('How do I get from Plan to Work?', 'home'), 'work');
+  for (const host of ['GitLab', 'GitHub']) {
+    const reply = handbookAnswer('How do I refresh ' + host + ' connections?', 'tools');
+    assert.equal(reply.destination, 'health');
+    assert.match(reply.answer, /Refresh connections/);
+  }
+  assert.match(handbookAnswer('How can I compare conflicting branches?', 'home').answer, /Merge conflicts/);
+});
