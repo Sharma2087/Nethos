@@ -60,7 +60,7 @@ app.whenReady().then(async () => {
     const local=r.url.startsWith(origin+'/') || r.url.startsWith('data:') || r.url.startsWith('blob:'+origin);
     if(!local) failures.push('Unexpected request outside the test server');
     const action = /^\/api\/(?:guide\/ask|ask|jira|reply|mcp|thread|follow\/jira|project-loop\/review-reply)\b/.test(new URL(r.url).pathname);
-    if (action) failures.push('Sample attempted a live action');
+    if (action) failures.push('Unexpected request: '+r.method+' '+new URL(r.url).pathname);
     reply({cancel:!local || action});
   });
   web.on('console-message',details=>{
@@ -225,12 +225,23 @@ app.whenReady().then(async () => {
   await click('.guide-launch');
   await button('Try sample workspace','.guide-choices');
   await visible('.sample-workspace');
+  // The sample must keep focus and leave the underlying workspace untouched.
+  await run(()=>document.querySelector('.sample-steps button').focus());
+  for (const key of ['k', '\\']) {
+    await run(key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,metaKey:true,bubbles:true})),key);
+    await wait(120);
+    assert.ok(await run(()=>document.querySelector('.sample-workspace').contains(document.activeElement)), 'Focus left the sample');
+    assert.ok(await run(()=>!document.querySelector('.app.side-collapsed')), 'Shortcut folded the real sidebar');
+  }
   await button('Open waiting question','.sample-workspace');
   await button('Queue sample answer','.sample-workspace');
+  assert.ok(await run(()=>document.activeElement.textContent.includes('Simulate check-in')));
   await button('Cancel sample queue','.sample-workspace');
+  assert.ok(await run(()=>document.activeElement.textContent.includes('Queue sample answer')));
   await has('.sample-receipt','draft is kept');
   await button('Queue sample answer','.sample-workspace');
   await button('Simulate check-in','.sample-workspace');
+  assert.ok(await run(()=>document.activeElement.matches('.sample-receipt')));
   await has('.sample-receipt','Returned at check-in');
   await button('Home','.sample-steps');
   await has('.sample-priority','Answer picked up');
@@ -263,6 +274,7 @@ app.whenReady().then(async () => {
   await has(info+' .help-example','HARBOR-7');
   await checkSize(info+', '+info+' .lesson-frame');
   await key('Escape');
+  await visible('.sample-overlay:modal');
   await click('.sample-switch');
   await has('.sample-plan-totals','7 of 12');
   await button('Linear','.sample-source-choices');
@@ -362,7 +374,8 @@ app.whenReady().then(async () => {
   await click('[data-guide="tools"]');
   await click('.view-info[aria-label="About Connected tools"]');
   await has(info+' .view-help-location','Connected tools');
-  await has(info+' .help-action','Preview a read');
+  await has(info+' .help-action','Set up for Home');
+  await has(info+' .help-action','Preview read');
   await key('Escape');
   await click('[data-guide="home"]');
   await win.loadURL(server.url);
@@ -407,6 +420,7 @@ app.whenReady().then(async () => {
   await key('Escape');
   console.log('Interactive widget examples passed');
   await require('./check-shared-context.cjs')({dir, nativeTheme, run, until, visible, click, has, key, checkSize, capture});
+  await require('./check-project-views.cjs')({win, nativeTheme, run, until, visible, click, has, key, checkSize, capture});
   assert.deepEqual(failures,[]);
   console.log('Walkthrough passed');
 }).catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{server?.close();app.exit(process.exitCode||0);});

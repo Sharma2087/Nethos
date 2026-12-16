@@ -73,6 +73,7 @@ export const HANDBOOK: Record<GuideTopic, Article> = {
     steps:[
       'In Review queue, open the arrow beside a question. Choose Show dependencies to see who needs the answer.',
       'Review next puts the question first. Choose Open thread to check the request and reply.',
+      'Set aside defers the current question. Loops skip it. Expand Set aside and choose Restore to review to bring it back. Messages already queued stay queued.',
       'Choose Project loop → Open loops to watch questions or set exact replies. A reviewer can hold a reply for your decision.',
       'In History, filter to Replies to questions. Open a sent reply and choose Share with project… to review the wording before other agents receive it.',
     ],
@@ -90,8 +91,8 @@ export const HANDBOOK: Record<GuideTopic, Article> = {
   plan: {
     name:'Plan', summary:'Find the issue holding up a release and trace it to the branch doing the work.',
     steps:[
-      'Choose Trackers → Add source → Jira. Follow active sprints once. Plan checks the current sprint on refresh. Use Features → Add feature to group local branches without Jira.',
-      'In Sprint, select To do. Open a blocked story and follow its blocker, even when the blocker is In progress. Back returns to the filtered list.',
+      'Choose Trackers → Add source → Jira → Find projects in Codex. Verify the project and choose Follow active sprints. Without a Jira sprint, use Features → Add feature to group local branches.',
+      'In Sprint, select To do. Open a blocked story and follow its blocker, even when the blocker is In progress. Back returns to the story with your filter intact.',
       'For the dependency graph, open Planning lanes and dependencies if it appears below the sprint. Use Merge order to check the branch sequence.',
     ],
     caption:'Harbor’s sprint has one completed issue. HARBOR-8 blocks the API rollout in HARBOR-7.',
@@ -117,9 +118,9 @@ export const HANDBOOK: Record<GuideTopic, Article> = {
   ask: {
     name:'Ask', summary:'Ask a question about the selected project, branch or thread and check the evidence behind the answer.',
     steps:[
-      'Check the scope. For Harbor, try “Which test covers the older client error format?”',
+      'Choose a branch from Whole project in the message box. Longer lists let you search by name. You can also start with Ask about branch in the branch drawer.',
       'Choose Quick for a digest or Deep for more evidence. Review the provider and included context before sending.',
-      'Compare the answer with the ticket and current patch. For reusable information, open Context and notes → Review memory updates.',
+      'Compare the answer with the ticket and current patch. In Context and notes, choose Review memory updates if available, or Edit notes.',
     ],
     caption:'Harbor’s sample answer links the rollout blocker to the Codex thread and explains why the release has no forecast.',
   },
@@ -130,7 +131,7 @@ export const HANDBOOK: Record<GuideTopic, Article> = {
       'For your own design, describe the data and what selecting a row should do. Choose Create preview. Check the project, dates and values in Source data.',
       'Set Widget settings → Refresh, then add the view to your dashboard. The design survives a restart. For a file snapshot, use Import new data when the rows change.',
     ],
-    caption:'Release blockers shows nine blocked tickets. Sam owns the four in Billing. Choose Preview with my data to check your project.',
+    caption:'Release blockers shows nine blocked tickets. Sam owns the four in Billing. Choose Preview with my data on Home or Preview with project data on Overview.',
   },
   tools: {
     name:'Connected tools', summary:'See which services Claude and Codex already offer and choose what each project follows.',
@@ -398,6 +399,7 @@ export const guideTasks: GuideTask[] = [
   {topic:'inbox',title:'Follow a Slack channel or filter mail',path:'Project → Inbox',match:/\b(?:slack|filter (?:my )?(?:mail|email|gmail)|inbox sources?|mute (?:a )?thread|pin (?:an? )?inbox)\b/i,
     steps:['Choose the project, then Choose channels or Gmail or Outlook. For another source choose Manage sources → Add source.',
       'Check Read through. Only Direct Slack needs a Slack token. For Codex, find a joined channel with or without # or paste its ID. For Claude Code, choose Find read-only tools and specify what to watch.',
+      'Direct Slack shares one Keychain token across projects. In Manage sources, choose Edit → Replace Slack token. Check and replace verifies the new value first.',
       'With Gmail via Codex, combine From, To or Cc and Subject. Body filters inspect plain text in a smaller sample. Check the coverage under Preview read before selecting Save source.',
       'Select the source to retry a failed read or pin it to Overview. Last 2 days filters saved results. Mute and Done change this local view only.']},
   {

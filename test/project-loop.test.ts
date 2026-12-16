@@ -47,6 +47,9 @@ test('preview remembers exact rules and evidence, deduplicates repeated observat
   const scope = scopeChoices([enroll(p, t)])[0];
   const first = store.save(p, [t], health, { ...draft, scopes: [{ ...scope, goal: 'On the API branch only' }] }, []);
   assert.equal(first.rows[0].candidate, 'Legacy');
+  const [closed] = decideLoop(first.policy, p, [{...t, requestClosed:true}], health);
+  assert.equal(closed.state, 'watching');
+  assert.equal(closed.candidate, undefined);
   assert.match(first.rows[0].goal!, /API branch/);
   assert.deepEqual(store.observe(p, [t], health), first);
   assert.deepEqual(new ProjectLoops(root).read(p.id), first);

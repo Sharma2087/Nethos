@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { Engine } from './engine';
 import type { Coordinator } from './coord';
 import { EVERYWHERE, type Follower, type FollowSource, type SourceStatus } from './follow';
-import { STATUS_LIMITS, workingAt } from './status';
+import { STATUS_LIMITS, threadCoverage, workingAt } from './status';
 import { confirmedRequest, waitingStatus } from './coord/request-state';
 import { sessionHierarchy } from './session-hierarchy';
 import { knownHealth } from './health';
@@ -423,7 +423,7 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
     needs,
     branches: branches.slice(0, 200),
     sources,
-    threadCoverage: enabled.some(source => source.ok) ? undefined : snap.sources.length && !enabled.length ? 'off' : 'unavailable',
+    threadCoverage: threadCoverage(snap.sources),
     trouble: enabled
       .filter((s) => (!s.ok && /format may have changed|^sqlite3 /i.test(s.detail)) || s.degraded?.length)
       .map(s => s.ok ? `${s.label} couldn’t refresh ${s.degraded!.join(' or ')}.`

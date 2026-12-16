@@ -32,6 +32,9 @@
   line-height: 1.5;
 }
 .coord-workspace .coord-sec { margin-bottom: 16px; }
+.coord-aside summary { cursor: pointer; padding-block: 8px; color: var(--ink-2); font-size: 13px; }
+.coord-aside .request-header { align-items: center; }
+.coord-aside .request-open { grid-template-columns: auto minmax(0,1fr); }
 .coord-workspace .project-thread-links { margin-block: 16px 0; }
 .coord-queue > :first-child { padding-block: 8px; }
 .coord-queue > :first-child .request-copy strong {

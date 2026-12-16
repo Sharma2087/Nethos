@@ -19,6 +19,7 @@ import { isOpen } from '../lifecycle';
 import { DAY, HOUR, HOME, clip, clipEnds } from '../util';
 import type { CoordEvent, CoordSettings, CoordView, Decision, InboxItem, Phase, ThreadDetail, ThreadMessage, ThreadView, ThreadReviewView } from './types';
 import { asksYou, parseExcerpt, phaseOf, questionText } from './phase';
+import { canRestoreRequest } from './request-state';
 import { appendDecision, coordFiles, readDecisions, sentDecisions, readGuidance, readState, writeGuidance, writeState, type CoordState } from './store';
 import { draftReply } from './draft';
 import { deliveryChoices, mailboxActivity, canSend, sendReply, codexQueueTarget, codexQueueBinary, enqueueCodex, checkReplyCheckout, replyIdentity, type ReplyChoice } from './deliver';
@@ -387,7 +388,10 @@ export class Coordinator extends EventEmitter {
     // A tracking change or a missing source is not evidence that the agent moved on.
     // Keep the original exchange for a future observation, outside the active inbox.
     const seen = new Set(sessions.map((s) => s.id));
-    state.items = state.items.filter((it) => OPEN_ITEM(it) || now - (it.closedAt ?? it.at) < KEEP_CLOSED);
+    // A prompt can stay open longer than the history window. Do not recreate
+    // that same dismissed question as a new request on the following scan.
+    const currentItems = new Set(views.map(t => t.item));
+    state.items = state.items.filter((it) => OPEN_ITEM(it) || currentItems.has(it.id) || now - (it.closedAt ?? it.at) < KEEP_CLOSED);
     for (const id of Object.keys(state.threads)) if (!seen.has(id)) delete state.threads[id];
 
     this.trackFeatures(state, work, views, first, now);
@@ -522,12 +526,14 @@ export class Coordinator extends EventEmitter {
     for (const t of threads) {
       delete t.pinnedForReview;
       delete t.awaitingReceipt;
+      delete t.requestClosed;
       for(const w of t.waitsOn) delete w.pendingItem;
     }
     for (const item of state.items) {
       const t=byId.get(item.threadId);
       if (!t || item.id!==t.item) continue;
-      if (item.status!=='open') {t.awaitingReceipt=true;continue;}
+      if (item.status === 'handed') { t.awaitingReceipt = true; continue; }
+      if (item.status !== 'open') { t.requestClosed = true; continue; }
       if (item.reviewPin) t.pinnedForReview=true;
       const link=item.prerequisite;
       const target=link && byId.get(link.thread);
@@ -581,10 +587,18 @@ export class Coordinator extends EventEmitter {
 
   /** You copied the answer to paste in the tool, or set the item aside. */
   async resolve(projectId: string, itemId: string, action: 'handed' | 'dismissed' | 'reopen', answer?: string, beforeChange?: (snapshot:Snapshot) => void): Promise<void> {
-    const { p, state, item, snap } = await this.find(projectId, itemId);
+    const { p, state, item, snap, session } = await this.find(projectId, itemId);
     if (!item) return;
     beforeChange?.(this.engine.snapshot ?? snap);
-    if (action === 'handed') this.checkCurrentItem(p,item);
+    if (action === 'reopen' || action === 'dismissed') {
+      const turn = this.threads.get(p.id)?.find(t => t.id === item.threadId);
+      if (!turn || !currentThread(session, turn, p.id) || turn.item !== item.id ||
+          (action === 'reopen' ? !canRestoreRequest({ ...turn, status: session?.status ?? turn.status }, Date.now(), item)
+            : item.status !== 'open')) {
+        throw new Error('The request changed. Refresh the review queue.');
+      }
+    } else if (action === 'handed') this.checkCurrentItem(p,item);
+    else throw new Error('Unknown review action.');
     delete item.requestedAt;
     if (action === 'handed') Object.assign(item, { status: 'handed', answer });
     else if (action === 'dismissed') Object.assign(item, { status: 'dismissed', closedAt: Date.now() });

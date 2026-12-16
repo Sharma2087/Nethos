@@ -2,6 +2,8 @@
 
 Under **Coordinate → Review queue**, a pin takes priority, then a confirmed pending decision, then a feature dependency. Higher dependent counts lead within a tier, followed by older questions and a stable identity. **Review next** affects review order. It cannot approve or deliver an answer. See [how Harbor picks the next question](harbor-walkthrough.md#2-review-the-right-question).
 
+**Set aside** removes the current question from the review queue and keeps loops from answering that prompt. The conversation stays open. To return to the question, expand **Set aside** and choose **Restore to review**. You can still receive later questions. Use **Delivery history** to check or cancel messages you previously queued.
+
 ## Reply without leaving Threads
 
 Choosing an answer fills the draft. The main button and **⌘Enter** use the same delivery method. Opening the original app is a separate action in the header.

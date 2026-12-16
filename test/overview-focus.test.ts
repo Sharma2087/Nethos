@@ -100,6 +100,39 @@ test('Overview never revives resolved, contradicted, mismatched, or stale reques
   assert.equal(overviewActivity([e.session], undefined, now).rows[0]?.entry.request, undefined);
 });
 
+test('Overview, thread list and reader distinguish set aside, copy, turn request and check-in queue', () => {
+  const e = sample('recipient');
+  const check = (label: string, group: string) => {
+    const coord = view(e);
+    const focus = overviewActivity([e.session], coord, now);
+    const row = projectSessions([e.session], coord, '', now)[0];
+    assert.equal(row.group, group);
+    assert.equal(row.status, label);
+    assert.equal(focus.rows[0].status.label, label);
+    const reader = { session: e.session, phase: e.thread.phase, item: e.item, scannedAt: now,
+      deliver: { queued: e.thread.queued ? [{ status: 'queued' }] : [] } } as ThreadDetail;
+    assert.equal(readerStatus(reader, now).label, label);
+    const html = renderToStaticMarkup(createElement(ActivityList, { focus, open: () => {} }));
+    assert.ok(html.includes(label));
+    assert.doesNotMatch(html, /Awaiting pickup/);
+  };
+  e.item.status = 'dismissed';
+  e.thread.requestClosed = true;
+  check('Set aside', 'Recent');
+  e.item.status = 'handed';
+  e.thread.requestClosed = false;
+  e.thread.awaitingReceipt = true;
+  check('Reply copied', 'Paused');
+  e.item.requestedAt = now;
+  check('Turn requested', 'Paused');
+  e.thread.queued = 1;
+  e.item.status = 'dismissed';
+  e.thread.awaitingReceipt = false;
+  check('Queued for check-in', 'Paused');
+  e.item.status = 'open';
+  assert.equal(projectSessions([e.session], view(e), '', now)[0].group, 'Needs you');
+});
+
 test('Inferred text is labeled, and never outranks an explicit question or approval', () => {
   const a = sample('recent'), b = sample('other', 800);
   a.thread.question = undefined;

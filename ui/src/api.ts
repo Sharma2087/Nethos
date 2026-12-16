@@ -406,7 +406,7 @@ export const api = {
     call<import('../../src/core/follow/types').ReaderDetail>('/api/follow/detail?project='+encodeURIComponent(project),{method:'POST',body:JSON.stringify({...ref,thread}),signal}),
   followAssist: (project:string, request:import('../../src/core/follow/types').InboxRequest, signal:AbortSignal) =>
     call<import('../../src/core/follow/types').InboxAnswer>('/api/follow/assist?project='+encodeURIComponent(project),{method:'POST',body:JSON.stringify(request),signal}),
-  followDo: (project: string, action: 'jira-update' | 'track' | 'drafts' | 'primary' | 'pin' | 'apply' | 'source' | 'remove' | 'check' | 'done' | 'keywords' | 'slack-token' | 'mcp' | 'mcp-remove' | 'mcp-test' | 'mcp-sign-in', body: Record<string, unknown>) =>
+  followDo: (project: string, action: 'jira-update' | 'track' | 'drafts' | 'primary' | 'pin' | 'apply' | 'source' | 'remove' | 'check' | 'done' | 'keywords' | 'slack-token' | 'slack-token-remove' | 'mcp' | 'mcp-remove' | 'mcp-test' | 'mcp-sign-in', body: Record<string, unknown>) =>
     call<FollowView>(`/api/follow/${action}?project=${encodeURIComponent(project)}`, { method: 'POST', body: JSON.stringify(body) }),
   followTools: (project: string) => call<FoundTool[]>(`/api/follow/tools?project=${encodeURIComponent(project)}`, { method: 'POST', body: '{}' }),
 };

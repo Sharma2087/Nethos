@@ -104,6 +104,10 @@ Start in the project’s **Inbox**. Pick **Choose channels**, **Gmail or Outlook
 
 ![The Harbor Inbox with the selected message beside the list](../ui/public/handbook/inbox.jpg)
 
+### Change Direct Slack access
+
+Nethos uses one Keychain token for Direct Slack across projects. Open **Manage sources → Edit → Replace Slack token**. Enter the new token and choose **Check and replace**. Cancelling or failing the check leaves the existing token in place. **Source details → Remove Slack token** asks before removing access across projects. If you use `SLACK_USER_TOKEN`, that environment setting takes precedence. Slack through Claude Code or Codex keeps its own sign-in.
+
 ### Read, track and reply
 
 The first Slack view in a project becomes **Primary**. **Channel** starts another view with that connection and, for Codex, the selected workspace. Choose a different Slack source and select **Make primary** to change it. In **Connected tools**, a saved project view has **Open in Inbox** and **Add to Home** or **Show on Home**.

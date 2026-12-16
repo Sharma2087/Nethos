@@ -224,7 +224,7 @@ export function TutorialScene({ lesson, step }: { lesson: Tutorial; step: number
       <>{row(api,'3 ahead')}{row('Base','main')}</>,
       <>{row(<code>src/errors.ts</code>,'Keep message')}{row(<code>tests/legacy.ts</code>,'Test v1 response')}</>,
       id === 'work' ? note('Codex · API migration',question) : note('Ask · feature/api-compat',sample));
-    case 'ask': return frame(row('Project scope',api),note('You',sample),
+    case 'ask': return frame(row('Whole project → Branch',api),note('You',sample),
       <>{note('Answer','Mobile needs the old error format.')}{row('HARBOR-8',api)}</>);
     case 'widgets': return frame(
       <>{row('Branch directory','Ahead of main')}{row(api,3)}{row(mobile,2)}</>,

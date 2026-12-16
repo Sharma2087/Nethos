@@ -34,10 +34,9 @@ function sessionRows(sessions: Session[], coord: CoordView | undefined, term: st
     const { thread } = entry;
     const evidence = activityStatus(entry, now);
     const days = coord?.settings?.lookbackDays || 3;
-    const pending = thread?.awaitingReceipt || !!thread?.queued;
     const group = activityGroup(entry, evidence.kind, now, days);
     const status = group === 'Needs you' ? entry.request?.kind === 'asked' ? 'Question' : 'Approval'
-      : group === 'Paused' ? pending ? 'Awaiting pickup' : evidence.kind === 'stopped' ? 'Interrupted' : evidence.label
+      : group === 'Paused' ? evidence.kind === 'stopped' ? 'Interrupted' : evidence.label
       : evidence.kind === 'unknown' ? '' : evidence.label;
     const client = sessionClient(session);
     const location = thread?.feature?.title || session.branch;

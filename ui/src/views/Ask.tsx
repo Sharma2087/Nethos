@@ -15,7 +15,7 @@ import { useModelCatalog } from '../useModelCatalog';
 import { Markdown } from '../markdown';
 import { EvidenceDetails } from './ThreadEvidence';
 import { AskProgress } from '../AskProgress';
-import { ASK_PICKS_KEY, askDefaultLabels, contextPickProblem, effortLabel, parseAskPicks, type AskPicks } from '../askChoices';
+import { ASK_PICKS_KEY, askBranchChoices, askDefaultLabels, contextPickProblem, effortLabel, parseAskPicks, type AskPicks } from '../askChoices';
 import { projectChat, threadChat, type AskMode, type ProjectAskTurn } from '../projectChat';
 import { previewOrder, planContext, type PlanContext } from './LandingPlan';
 import { suggestedSteps, currentObservation, sameInputs, threadAdviceExpired, needsBaseReview } from '../../../src/core/landing/progress';
@@ -58,6 +58,31 @@ interface AskProps {
 
 export function AskView(props: AskProps) {
   return <AskWorkspace key={JSON.stringify([props.project.id, props.thread?.id,props.thread?.loopRevision,props.branch,props.initialPlan?.key,props.initialPlan?.revision])} {...props} />;
+}
+
+function BranchOptions({ project, branch, setBranch, busy, close }: Pick<AskProps, 'project' | 'branch' | 'setBranch'> & {
+  busy: boolean; close: () => void;
+}) {
+  const [filter, setFilter] = useState('');
+  const { names, total, query, searchable } = useMemo(() => askBranchChoices(project.branches, filter), [project.branches, filter]);
+  function choose(name?: string) {
+    if (busy) return;
+    close();
+    setBranch(name);
+  }
+  return <>
+    {searchable ? <input autoFocus type="search" className="field small" aria-label="Search open branches"
+      placeholder={`Search ${total} open branches`} value={filter} onChange={e => setFilter(e.target.value)}
+      onKeyDown={e => {
+        if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+        e.preventDefault();
+        if (query && names.length === 1) choose(names[0]);
+      }}/> : <div className="composer-pop-title">Focus on</div>}
+    {!query && <ComposerOption on={!branch} disabled={busy} onClick={() => choose()}>Whole project</ComposerOption>}
+    {!query && branch && !names.includes(branch) && <ComposerOption on onClick={close}>{branch}</ComposerOption>}
+    {names.map(name => <ComposerOption key={name} on={name === branch} disabled={busy} onClick={() => choose(name)}>{name}</ComposerOption>)}
+    {!names.length && <div className="composer-pop-note" role="status">{query ? 'No matching open branches.' : 'No open branches.'}</div>}
+  </>;
 }
 
 function AskWorkspace({ inbox, project, initialPlan, returnToPlan, consumeQuestion, branch, setBranch, notify, editNotes, pin, thread, openThread, clearThread, projects, openProject }: AskProps) {
@@ -158,6 +183,7 @@ function AskWorkspace({ inbox, project, initialPlan, returnToPlan, consumeQuesti
       collision.a.branch + ' and ' + collision.b.branch + '?', prompt:'Review the conflict between ' +
       JSON.stringify(collision.a.branch) + ' and ' + JSON.stringify(collision.b.branch) + ' for ' +
       JSON.stringify(project.baseBranch) + '. What would preserve both changes and which tests should I verify? Flag missing evidence.'};
+    if (branch && item.icon === 'merge') return {...item, label:'What should I check before merging?', prompt:item.branch};
     return {...item,prompt:branch ? item.branch : item.project};
   });
   const inputLabel = thread ? 'Ask about this thread' : `Ask about ${branch || project.name}`;
@@ -240,7 +266,6 @@ function AskWorkspace({ inbox, project, initialPlan, returnToPlan, consumeQuesti
         ? <ModelPicker key={provider} showContext contextWindow={pick.contextWindow} catalog={models} error={modelsError} retry={retryModels} model={pick.model} effort={pick.effort} onChange={setPick} keep={defaults} disabled={busy} />
         : <div className="composer-pop-note">The API model is set in Settings.</div>}
   </>;
-  const branches = project.branches.filter((b) => !b.isBase && b.exists && b.state !== 'merged' && b.state !== 'closed').sort((a, b) => b.lastActivityAt - a.lastActivityAt).slice(0, 14);
   const others = (projects ?? []).filter((p) => p.id !== project.id);
 
   return <div className={`ask ask-workspace${thread ? ' ask-thread' : ''}`}>
@@ -345,13 +370,7 @@ function AskWorkspace({ inbox, project, initialPlan, returnToPlan, consumeQuesti
               </ComposerMenu>
             : <span className="composer-chip-static"><Icon name="folder" size={14} /><span className="t">{project.name}</span></span>}
           {!initialPlan && project.commonDir && <ComposerMenu title="Branch" label={<><Icon name="branch" size={14} /><span className="composer-chip-text">{branch || 'Whole project'}</span></>}>
-            {(close) => <>
-              <div className="composer-pop-title">Focus on</div>
-              <ComposerOption on={!branch} disabled={busy} onClick={() => { setBranch(undefined); close(); }}>Whole project</ComposerOption>
-              {branch && !branches.some((b) => b.name === branch) && <ComposerOption on onClick={close}>{branch}</ComposerOption>}
-              {branches.map((b) => <ComposerOption key={b.name} on={b.name === branch} disabled={busy} onClick={() => { setBranch(b.name); close(); }}>{b.name}</ComposerOption>)}
-              {!branches.length && <div className="composer-pop-note">No open branches.</div>}
-            </>}
+            {close => <BranchOptions project={project} branch={branch} setBranch={setBranch} busy={busy} close={close} />}
           </ComposerMenu>}
           {!initialPlan && inbox && (inbox.items.length+inbox.related.length)>0 && <ComposerMenu title="Insert saved Inbox evidence" label="Inbox">
             {close=><>
@@ -384,7 +403,7 @@ function AskWorkspace({ inbox, project, initialPlan, returnToPlan, consumeQuesti
     {!thread && <details className="ask-context">
       <summary>Context and notes <span className="muted">{branch || 'Whole project'}{digest ? ` · about ${digest.approxTokens.toLocaleString()} tokens` : ''}{updateCount > 0 && ` · ${updateCount} memory update${updateCount === 1 ? '' : 's'}`}</span></summary>
       <div className="ask-context-body">
-        <div><strong>Scope</strong><p className="muted">{branch || 'Whole project. Open a branch and choose “Ask about this branch” to focus.'}</p>{branch && <button className="btn small ghost" disabled={busy} onClick={() => setBranch(undefined)}>Whole project</button>}
+        <div><strong>Scope</strong><p className="muted">{branch || (initialPlan ? 'Project and merge plan snapshot' : project.commonDir ? 'Use the Whole project menu in the message box to focus on a branch.' : 'Whole project')}</p>{branch && <button className="btn small ghost" disabled={busy} onClick={() => setBranch(undefined)}>Whole project</button>}
           <details><summary>View the project digest</summary>{digest ? <div className="digest">{digest.text}</div> : <p className="muted">The digest is not available yet.</p>}</details>
           {current && <p className="muted small">{current.ok ? current.description : current.detail}</p>}
         </div>

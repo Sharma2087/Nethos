@@ -257,14 +257,18 @@ export function SourceForm({
   const [everyMin, setEveryMin] = useState(String(first?.everyMin ?? (kind === 'claude' ? 30 : 10)));
   const [lookback, setLookback] = useState(String(first?.lookbackDays ?? 3));
   const [token, setToken] = useState('');
+  const [replacing, setReplacing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
 
+  const replaceToken = kind === 'slack' && view.slack.from === 'keychain' && replacing;
   const pendingToken = kind === 'slack' && !view.slack.saved && !!token.trim();
   const checkToken = async () => {
     const next = await api.followDo(project.id, 'slack-token', { token: token.trim() });
     setView(next);
+    review(undefined);
     setToken('');
+    setReplacing(false);
   };
   const directPreset = !!preset?.slackMode;
   const draft: Partial<FollowSource> = {
@@ -329,14 +333,14 @@ export function SourceForm({
         onClickCapture={e=>{if(!choice && (e.target as HTMLElement).closest('button')) setChoice(kind);}}>
       <div className="read-choices">
         <label className="tf"><span className="field-identity"><BrandMark name={service || 'mcp'} size={15}/>Service</span><select className="field" value={service} onChange={e=>{
-          chooseService(e.target.value); setChoice(''); setScope(undefined); setLabel(''); setWatch(''); setChannels(''); setSlackMode('channels'); setTools([]); setToken(''); setErr(undefined); review(undefined); setAuto(false);
+          chooseService(e.target.value); setChoice(''); setScope(undefined); setLabel(''); setWatch(''); setChannels(''); setSlackMode('channels'); setTools([]); setReplacing(false); setToken(''); setErr(undefined); review(undefined); setAuto(false);
         }}>
           {!emailOnly && <option value="">Other connected tool</option>}
           {!emailOnly && <option value="slack">Slack</option>}
           <option value="gmail">Gmail</option><option value="outlook">Outlook · Microsoft 365</option>
           {!emailOnly && <><option value="jira">Jira · Atlassian</option><option value="linear">Linear</option><option value="notion">Notion</option><option value="drive">Google Drive</option></>}
         </select></label>
-        <label className="tf"><span className="field-identity"><BrandMark name={kind} size={15}/>Read through</span><select className="field" value={kind} onChange={e=>{ setChoice(e.target.value as FollowSource['kind']); if(directPreset && label===preset?.label)setLabel(''); setToken(''); setErr(undefined); review(undefined); setAuto(false); }}>
+        <label className="tf"><span className="field-identity"><BrandMark name={kind} size={15}/>Read through</span><select className="field" value={kind} onChange={e=>{ setChoice(e.target.value as FollowSource['kind']); if(directPreset && label===preset?.label)setLabel(''); setReplacing(false); setToken(''); setErr(undefined); review(undefined); setAuto(false); }}>
           {(canCodex || kind==='codex') && <option value="codex">Codex · {canCodex?'Available':'Check connection'}</option>}
           <option value="claude">Claude Code{!view.claude.available?' · Unavailable':''}</option>
           {service==='slack' && <option value="slack">Direct Slack · {view.slack.saved?'Token saved':'Requires a token'}</option>}
@@ -347,7 +351,7 @@ export function SourceForm({
       {(kind==='codex' && !canCodex && !!(catalog.error || catalog.data) || catalog.error && ['jira','slack','gmail'].includes(service) && !choice) && <p className="tf-help">{catalog.error || 'This Codex read is unavailable.'} <button className="link" onClick={catalog.retry}>Check again</button></p>}
       <div className="muted ff-sub">
         {jira ? 'Preview and refresh are read-only. Saved issues stay on this Mac.' : kind==='codex' ? 'Preview reads once. Saved summaries stay on this Mac. Refresh manually for updates. Opening a message may fetch its text and replies.' : channelSource
-          ? 'Direct access uses a Slack token stored in your Keychain.'
+          ? (view.slack.from === 'env' ? 'Direct Slack uses SLACK_USER_TOKEN.' : 'Direct Slack shares one Keychain token across projects.')
           : 'Each read sends your instructions and selected results through Claude. Choose only the reads this view needs.'}
       </div>
       <div className={jira?'tracker-form jira-form':'tracker-form'}>
@@ -372,21 +376,25 @@ export function SourceForm({
             ) : (
               <span className="tf tf-help">Needs the search:read scope on your token, on top of the ones below.</span>
             )}
-            {!view.slack.saved && (
-              <label className="tf full">
-                <span className="tf-label">Slack user token</span>
+            {view.slack.from === 'keychain' && !replacing && <div className="tf full">
+              <button type="button" className="btn small" onClick={() => { review(undefined); setReplacing(true); }}>Replace Slack token</button>
+            </div>}
+            {(!view.slack.saved || replaceToken) && (
+              <div className="tf full">
+                <span className="tf-label">{replaceToken ? 'New token for all projects' : 'Slack token'}</span>
                 <span className="fc-input">
-                  <input className="field" type="password" value={token} placeholder="xoxp-…" onChange={(e) => setToken(e.target.value)} style={{ flex: 1 }} />
-                  <button className="btn small" disabled={!token.trim() || busy} onClick={saveToken}>
-                    Check and save
+                  <input className="field" type="password" aria-label={replaceToken ? 'New Slack token for all projects' : 'Slack token'} autoComplete="off" value={token} placeholder="xoxp-…" onChange={(e) => setToken(e.target.value)} style={{ flex: 1 }} />
+                  <button className={replaceToken ? 'btn small primary' : 'btn small'} disabled={!token.trim() || busy} onClick={saveToken}>
+                    {replaceToken ? 'Check and replace' : 'Check and save'}
                   </button>
+                  {replaceToken && <button className="btn small ghost" onClick={() => { setToken(''); setErr(undefined); setReplacing(false); }}>Cancel</button>}
                 </span>
                 <details className="tf-help">
                   <summary>Kept in your macOS Keychain and only sent to slack.com. How to get one</summary>
                   Make a Slack app for your workspace at api.slack.com/apps, add the user scopes channels:history, groups:history, channels:read, groups:read and users:read (and search:read for mentions anywhere),
                   install it, and paste its User OAuth Token.
                 </details>
-              </label>
+              </div>
             )}
           </>
         ) : (
@@ -427,10 +435,10 @@ export function SourceForm({
       </fieldset>
       {valid && <PreviewRows preview={valid}/>}
       <div className="tracker-actions">
-        <button className="btn small primary" onClick={save} disabled={busy || !!jiraIncomplete || !(Number(lookback)>=1 && Number(lookback)<=30) || (kind === 'codex' ? !canCodex || (current.service==='slack' && !current.channel) : kind === 'slack' ? (!view.slack.saved && !pendingToken) || slackMode === 'channels' && !channels.trim() : !tools.length || !view.claude.available)}>
+        {!replaceToken && <button className="btn small primary" onClick={save} disabled={busy || !!jiraIncomplete || !(Number(lookback)>=1 && Number(lookback)<=30) || (kind === 'codex' ? !canCodex || (current.service==='slack' && !current.channel) : kind === 'slack' ? (!view.slack.saved && !pendingToken) || slackMode === 'channels' && !channels.trim() : !tools.length || !view.claude.available)}>
           {busy ? <Spinner /> : saveLabel}
-        </button>
-        {err && <span className="tracker-result bad">{err}</span>}
+        </button>}
+        {err && <span className="tracker-result bad" role="alert">{err}</span>}
       </div>
     </div>
   </>;
@@ -683,7 +691,7 @@ function ProjectInbox({ project, initialSource, initialMessage, view, setView: p
               {makePrimary(s)}
               <button className="btn small" onClick={()=>togglePin(s)}>{view.pins?.includes(s.id)?'Unpin':'Pin to Overview'}</button>
               {!s.manual && <button className="btn small" onClick={() => act(() => api.followDo(project.id, 'source', { ...s, enabled: !s.enabled }))}>{s.enabled ? 'Pause' : 'Resume'}</button>}
-              {s.kind === 'slack' && view.slack.from === 'keychain' && <button className="btn small" onClick={() => act(() => api.followDo(project.id, 'slack-token', { token: '' }), 'Slack token removed. Paste a new one in Edit.')}>Replace token</button>}
+              {s.kind === 'slack' && view.slack.from === 'keychain' && <button className="btn small" onClick={() => window.confirm('Remove the shared Slack token from Keychain? Direct Slack reads in all projects will stop until you add another token.') && act(() => api.followDo(project.id, 'slack-token-remove', {}), 'Shared Slack token removed.')}>Remove Slack token</button>}
               <button className="btn small ghost" onClick={() => window.confirm(`Stop following ${s.label}? Its items and done marks go too.`) && act(() => api.followDo(project.id, 'remove', { id: s.id }), `Stopped following ${s.label}`)}>Remove</button>
             </>}/>)}</div> :
             <div className="inbox-routes add-inbox-source">

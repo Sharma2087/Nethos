@@ -164,6 +164,8 @@ export class LoopRuns {
         // The coordinator marks a handed-off item while the transcript catches up.
         // That is the same delivery, not another question for the owner.
         if (pending && !pending.confirmed && o.awaitingReceipt && o.turn===pending.turn) continue;
+        // A user setting a prompt aside also silences reminders for this turn.
+        if (o.requestClosed) continue;
         const phase = o.member.phase;
         const state = o.issue || (phase==='asked' ? o.turn : phase);
         if (this.seen.get(key) !== state) {

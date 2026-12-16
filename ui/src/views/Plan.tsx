@@ -137,7 +137,7 @@ function VelocityStrip({ work, projectName }: { work: WorkView; projectName: str
           <div className="value">{partial ? '—' : v.remaining.tickets}</div>
           <div className="foot">{partial ? 'Source refresh incomplete' : v.remainingEstimates?.remaining !== undefined ? `${v.remainingEstimates.remaining} estimate units` : 'Estimates incomplete or from different scales'}</div>
         </div>
-        <div className="kpi section-surface tone-indigo">
+        <div className="kpi">
           <div className="label">Forecast for Now + Next</div>
           <div className="value" style={{ fontSize: 20 }}>
             {partial ? 'Awaiting refresh' : planned ? forecastText(v.forecast) : 'No plan yet'}
@@ -309,9 +309,13 @@ const ROADMAP_HINT: Record<RoadmapMode, string> = {
   graph: 'Now and Next. Select a feature to explore its prerequisites and the work that depends on it.',
 };
 
-function Roadmap({ work, savePlan, openFeature, openBranch, projectName }: { work: WorkView; projectName: string; savePlan: (p: PlanFile) => void; openFeature: (id: string) => void; openBranch: (b: string) => void }) {
+function Roadmap({ work, savePlan, openFeature, openBranch, projectName, planningOpen }: { work: WorkView; projectName: string; savePlan: (p: PlanFile) => void; openFeature: (id: string) => void; openBranch: (b: string) => void; planningOpen?: boolean }) {
   const [mode, setMode] = useState<RoadmapMode>('lanes');
-  useViewSection(sprintSource(work.trackers) ? 'sprint' : mode);
+  // A folded roadmap stays mounted to preserve edits. Its hidden tabs shouldn't own the help button.
+  const sprint = sprintSource(work.trackers);
+  const planningActive = planningOpen ?? (mode !== 'lanes');
+  const showSprintHelp = sprint && (!work.features.length || !planningActive);
+  useViewSection(showSprintHelp ? 'sprint' : work.features.length ? mode : undefined);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ now: true, next: true });
   const source = sourceLabel(work);
   const [newTitle, setNewTitle] = useState('');
@@ -378,7 +382,7 @@ function Roadmap({ work, savePlan, openFeature, openBranch, projectName }: { wor
                 <span className="chev">{open ? '▾' : '▸'}</span>
                 {LANE_LABEL[lane]}
                 {fs.length > 1 && <span className="pill">{fs.length}</span>}
-                <span className="muted">{lane === 'now' && sprintSource(work.trackers) ? 'current work' : LANE_HINT[lane]}</span>
+                <span className="muted">{lane === 'now' && sprint ? 'current work' : LANE_HINT[lane]}</span>
               </button>
               {open && fs.map((f) => (
                 <FeatureRow key={f.id} f={f} byId={byId} move={lane === 'done' || fs.length < 2 ? undefined : (d) => move(f, d)} setLane={(l) => setLane(f, l)} open={() => openFeature(f.id)} source={source(f)} />
@@ -707,6 +711,7 @@ export function PlanView(props:PlanProps) {
 }
 
 function PlanReports({project,work,setupTracker,failed,savePlan,setWork,openFeature,openBranch,track,explore,mode,setMode}:PlanProps & {work:WorkView}) {
+  const [planningOpen, setPlanningOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string>();
   const receive = useRef(setWork);
@@ -761,7 +766,8 @@ function PlanReports({project,work,setupTracker,failed,savePlan,setWork,openFeat
   const otherSources = on.filter(t => t !== sprint && (t.features || remote.includes(t) || t.error || t.complete === false));
   const otherRemote = remote.filter(t => t !== sprint);
   const onlySprint = sprint && !otherSources.length && !work.features.some(f => f.tracker !== 'jira' && f.tracker !== 'plan');
-  const roadmap = mode === 'roadmap' && <Roadmap projectName={project.name} work={work} savePlan={savePlan} openFeature={openFeature} openBranch={openBranch} />;
+  const roadmap = mode === 'roadmap' && <Roadmap projectName={project.name} work={work} savePlan={savePlan} openFeature={openFeature} openBranch={openBranch}
+    planningOpen={onlySprint ? planningOpen : undefined} />;
   const completeReads = otherRemote.map((t) => t.lastCompleteAt ?? (t.complete !== false && !t.error ? t.fetchedAt : undefined));
   const lastRead = completeReads.length && completeReads.every((at): at is number => !!at) ? Math.min(...completeReads) : undefined;
   return (
@@ -786,7 +792,7 @@ function PlanReports({project,work,setupTracker,failed,savePlan,setWork,openFeat
       {mode==='forecast' && (found.length>0 || work.features.length>0) && <VelocityStrip projectName={project.name} work={work} />}
       {mode === 'roadmap' && !work.features.length && !remote.length && <GetStarted project={project} work={work} setWork={setWork} setup={() => setMode('trackers')} explore={explore} />}
       {mode==='roadmap' && (remote.length>0 || found.length>0) && ticketActivity}
-      {onlySprint ? <details className="jsprint-plan">
+      {onlySprint ? <details className="jsprint-plan" open={planningOpen} onToggle={e => setPlanningOpen(e.currentTarget.open)}>
         <summary>Planning lanes and dependencies</summary>{roadmap}
       </details> : roadmap}
       {mode==='roadmap' && !remote.length && !found.length && ticketActivity}

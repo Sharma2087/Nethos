@@ -11,6 +11,7 @@ import { applyLifecycle } from '../src/core/lifecycle';
 import { DEFAULT_SETTINGS } from '../src/core/settings';
 import type { Branch, Project, Session, WorktreeStatus } from '../src/core/types';
 import { buildView, DEFAULT_FILTERS, inventoryRows } from '../ui/src/model';
+import { askBranchChoices } from '../ui/src/askChoices';
 import { BranchesView } from '../ui/src/views/Branches';
 
 const now = Date.UTC(2026, 11, 15);
@@ -40,6 +41,24 @@ function inventory(project: Project, show: 'open' | 'done' | 'included', q = '')
   const rows = inventoryRows(project,v.byId,{...DEFAULT_FILTERS,show,q});
   return renderToStaticMarkup(createElement(BranchesView,{v:{...v,rows},open(){},track(){}}));
 }
+
+test('Ask finds older open branches without including closed, merged, missing or target branches', () => {
+  const recent = Array.from({length:14}, (_,i) => branch('feature/' + i, {lastActivityAt:now + i}));
+  const { branches } = repo(...recent,
+    branch('merged',{state:'merged'}), branch('closed',{state:'closed'}), branch('missing',{exists:false}));
+  const small = askBranchChoices(branches, '');
+  assert.equal(small.searchable, false);
+  assert.equal(small.total, 14);
+  assert.equal(small.names[0], 'feature/13');
+  branches.push(branch('release/Older-API', {lastActivityAt:now - 1000}));
+  const all = askBranchChoices(branches, '');
+  assert.equal(all.searchable, true);
+  assert.equal(all.names.length, 15);
+  assert.equal(all.names.at(-1), 'release/Older-API');
+  assert.deepEqual(askBranchChoices(branches, ' Older-aPi ').names, ['release/Older-API']);
+  assert.deepEqual(askBranchChoices(branches, 'missing').names, []);
+  assert.equal(branches[0].name, 'main');
+});
 
 test('an included tip creates no behind warning unless the checkout still has edits', () => {
   const clean = branch('clean', {activity:'live', inclusion:{merge:'c'.repeat(40),carrier:'release'}});

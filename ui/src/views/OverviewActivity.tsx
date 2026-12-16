@@ -89,8 +89,7 @@ export function ActivityList({ focus, open, projectId, project, focusDays, detai
       const similar = (focus.names.get(session.tool + ':' + session.title) ?? 0) > 1;
       const time = latest.get(session.id) ?? request?.at ?? session.updatedAt;
       const childTime = recent && time > session.updatedAt;
-      const queued = (entry.thread?.awaitingReceipt || entry.thread?.queued) && status.kind !== 'running' && status.kind !== 'waiting';
-      const showStatus = queued || active || !recent || (status.kind !== 'finished' && status.kind !== 'idle');
+      const showStatus = active || !recent || (status.kind !== 'finished' && status.kind !== 'idle');
       const b = linked(session);
       const landed = project && b?.ahead === 0 ? commitStatus(project,b) : undefined;
       const first = !landed && project?.mergePriority?.thread === session.id;
@@ -130,7 +129,7 @@ export function ActivityList({ focus, open, projectId, project, focusDays, detai
               </ThreadLine>
             </span>
             <span className="activity-state-stack">
-              {showStatus && <span className="activity-status" data-state={status.kind} title={status.detail}>{queued ? 'Awaiting pickup' : status.label}</span>}
+              {showStatus && <span className="activity-status" data-state={status.kind} title={status.detail}>{status.label}</span>}
               {count && <small className="agent-id">{count}</small>}
             </span>
             <span className="activity-time" title={(childTime ? 'Latest subthread activity · ' : '') + new Date(time).toLocaleString()}>{ago(time)}</span>

@@ -178,6 +178,8 @@ export function decideLoop(policy: LoopPolicy, project: Project, threads: Thread
           ? 'Last observed thread. Provider data missing: ' + source.degraded.join(', ') + '.'
           : 'A complete provider scan is needed to evaluate this thread.',
       };
+    if (t.requestClosed) return { ...result, state: 'watching', label: 'Out of review',
+      reason: 'This request is closed in Nethos. Monitoring continues for the next turn.' };
     if (t.awaitingReceipt || t.status?.strength==='stale' || t.status?.status==='unknown')
       return {...result,label:'Check in tool',reason:'Confirm the latest thread state before another review.'};
     const keys = scopeChoices([current]).map((s) => s.key);

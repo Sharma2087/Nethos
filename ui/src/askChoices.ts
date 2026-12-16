@@ -1,12 +1,22 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import type { ModelOption, ToolModels } from './api';
+import type { Branch, ModelOption, ToolModels } from './api';
 import { supportsContextWindow } from '../../src/core/modelContext';
 
 export interface AskPick { model: string; effort: string; contextWindow?: number }
 export type AskPicks = Record<string, AskPick>;
 export const ASK_PICKS_KEY = 'nethos-ask-models';
+
+/** Search the entire set of eligible branches, including older work. */
+export function askBranchChoices(branches: readonly Branch[], text: string) {
+  const open = branches.filter(b => !b.isBase && b.exists && b.state !== 'merged' && b.state !== 'closed');
+  const searchable = open.length > 14;
+  const query = searchable ? text.trim().toLowerCase() : '';
+  const matches = query ? open.filter(b => b.name.toLowerCase().includes(query)) : open;
+  const names = matches.sort((a, b) => b.lastActivityAt - a.lastActivityAt).map(b => b.name);
+  return { names, total: open.length, query, searchable };
+}
 
 /** Stored choices are optional and may come from an older window or a failed write. */
 export function parseAskPicks(raw: string | null | undefined): AskPicks {

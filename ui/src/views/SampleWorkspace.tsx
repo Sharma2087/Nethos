@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ModelPicker } from '../ModelPicker';
 import type { AskPick } from '../askChoices';
 import { AskProgress } from '../AskProgress';
@@ -58,9 +58,11 @@ export function SampleWorkspace({ close, finish, initialStep = 'home', initialTh
   const [pick, setPick] = useState<AskPick>({ model: '', effort: '' });
   const [run, setRun] = useState<SampleRun>();
   const sequence = useRef(0);
-  const dialog = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const closeRef = useRef(close); closeRef.current = close;
+  const nextAction = useRef<HTMLButtonElement>(null);
+  const receiptText = useRef<HTMLDivElement>(null);
+  const followReply = useRef(false);
   const release = useMemo(() => sampleRelease(source), [source]);
   const stepIndex = STEPS.findIndex(item => item.id === step);
   const current = STEPS[stepIndex];
@@ -77,26 +79,22 @@ export function SampleWorkspace({ close, finish, initialStep = 'home', initialTh
       ...row, ...status, state: 'watching' as const, question: undefined,
     }) };
   }, [workflow, receipts.compat]);
-  useEffect(() => {
-    const previous = document.activeElement;
-    dialog.current?.focus();
-    const key = (event: KeyboardEvent) => {
-      if (event.target instanceof Element && event.target.closest('dialog[open]')) return;
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeRef.current(); }
-      if (event.key !== 'Tab') return;
-      const nodes = [...(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), textarea:not(:disabled), input:not(:disabled), summary, [tabindex="0"]') ?? [])].filter((node) => node.getClientRects().length);
-      const first = nodes[0], last = nodes[nodes.length - 1];
-      if (!first) { event.preventDefault(); return; }
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog.current || document.activeElement === heading.current)) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && (document.activeElement === last || !dialog.current?.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
-    };
-    document.addEventListener('keydown', key, true);
-    return () => { document.removeEventListener('keydown', key, true); if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
+  useLayoutEffect(() => {
+    // Native modality keeps the real workspace inert and lets nested help
+    // and workflow dialogs handle their own Escape and focus restoration.
+    const node = dialog.current;
+    node?.showModal();
+    return () => node?.close();
   }, []);
   useEffect(() => {
     heading.current?.focus({preventScroll:true});
     dialog.current?.querySelector('.sample-body')?.scrollTo(0,0);
-  }, [step,threadId]);
+  }, [step]);
+  useLayoutEffect(() => {
+    if (!followReply.current) return;
+    followReply.current = false;
+    (nextAction.current ?? receiptText.current)?.focus();
+  }, [receipt]);
   useEffect(() => {
     if (!run?.pending) return;
     const id = run.id;
@@ -115,6 +113,7 @@ export function SampleWorkspace({ close, finish, initialStep = 'home', initialTh
     setStep('coordinate');
   };
   const act = (action: 'queue' | 'check-in' | 'cancel') => {
+    followReply.current = true;
     setReceipts(previous => ({...previous, [thread.id]:sampleReceipt(previous[thread.id], action)}));
     setRun(undefined);
     setReview(undefined);
@@ -139,8 +138,10 @@ export function SampleWorkspace({ close, finish, initialStep = 'home', initialTh
   const finishTour = (target: Destination) => { close(); finish?.(target); };
   const ask = () => { if (run?.pending) return; setShowOptions(false); const now = performance.now(); setRun({ id: ++sequence.current, phase: 'preparing', pending: true, startedAt: now, lastActivityAt: now, answer: '' }); };
 
-  return <div className="sample-overlay" onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
-    <div className="sample-workspace" ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="sample-title">
+  return <dialog className="sample-overlay" ref={dialog} aria-labelledby="sample-title"
+    onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); close(); } }}
+    onClick={event => { if (event.target === event.currentTarget) close(); }}>
+    <div className="sample-workspace">
       <header className="sample-header">
         <h2 id="sample-title">Sample workspace</h2>
         <span className="muted">Fictional projects · Offline</span>
@@ -175,8 +176,15 @@ export function SampleWorkspace({ close, finish, initialStep = 'home', initialTh
           </div><p className="sample-question">{thread.id === 'contract' && testsFinished ? 'The legacy client contract tests passed. The branch still needs its review check.' : thread.question}</p>
             {thread.action === 'review' ? <div className="sample-evidence"><strong>Review evidence</strong><p><code>tests/retry.test.ts</code> appears in both <code>migration/retry-tests</code> and <code>review/retry-tests</code>. Compare the assertions. Editing the same file alone doesn’t prove a conflict.</p><button className="btn small" onClick={() => setOpened((previous) => ({ ...previous, [thread.id]: true }))}>Simulate opening the review</button>{opened[thread.id] && <p role="status">Sample review opened. No repository was opened.</p>}</div> : <>
               {thread.action === 'queue' && <label className="sample-message-label">Your sample message<textarea className="field" rows={3} maxLength={2000} value={draft} disabled={receipt === 'queued' || receipt === 'returned'} onChange={(event) => setDrafts((previous) => ({ ...previous, [thread.id]: event.target.value }))} /></label>}
-              <div className="sample-message-actions">{thread.action === 'queue' ? <><button className="btn primary" hidden={receipt==='queued'||receipt==='returned'} disabled={!draft.trim() || draft.split('\n').length > 40 || receipt === 'queued' || receipt === 'returned'} onClick={() => act('queue')}>Queue sample answer</button>{receipt === 'queued' && <><button className="btn primary" onClick={() => act('check-in')}>Simulate check-in</button><button className="btn ghost" onClick={() => act('cancel')}>Cancel sample queue</button></>}</> : <button className="btn primary" onClick={() => setOpened((previous) => ({ ...previous, [thread.id]: true }))}>Open sample checkout</button>}</div>
-              <div className="sample-receipt" role="status">{receipt === 'queued' ? 'Queued. Simulate a check-in to see Codex pick up the reply.' : receipt === 'returned' ? 'Returned at check-in. Check the next turn to see what Codex did.' : receipt === 'canceled' ? 'Sample queue canceled. Your draft is kept.' : opened[thread.id] ? 'Sample checkout selected. Find this conversation by title in the original tool.' : thread.action === 'queue' ? 'Edit the draft and try the queue. No real message will be sent.' : ''}</div>
+              <div className="sample-message-actions">
+                {thread.action !== 'queue'
+                  ? <button className="btn primary" onClick={() => setOpened((previous) => ({ ...previous, [thread.id]: true }))}>Open sample checkout</button>
+                  : receipt === 'queued' ? <>
+                    <button ref={nextAction} className="btn primary" onClick={() => act('check-in')}>Simulate check-in</button>
+                    <button className="btn ghost" onClick={() => act('cancel')}>Cancel sample queue</button>
+                  </> : receipt !== 'returned' && <button ref={nextAction} className="btn primary" disabled={!draft.trim() || draft.split('\n').length > 40} onClick={() => act('queue')}>Queue sample answer</button>}
+              </div>
+              <div ref={receiptText} tabIndex={-1} className="sample-receipt" role="status">{receipt === 'queued' ? 'Queued. Simulate a check-in to see Codex pick up the reply.' : receipt === 'returned' ? 'Returned at check-in. Check the next turn to see what Codex did.' : receipt === 'canceled' ? 'Sample queue canceled. Your draft is kept.' : opened[thread.id] ? 'Sample checkout selected. Find this conversation by title in the original tool.' : thread.action === 'queue' ? 'Edit the draft and try the queue. No real message will be sent.' : ''}</div>
             </>}
           </section>
         </div>}
@@ -246,7 +254,7 @@ export function SampleWorkspace({ close, finish, initialStep = 'home', initialTh
         </>}
       </footer>}
     </div>
-  </div>;
+  </dialog>;
 }
 
 

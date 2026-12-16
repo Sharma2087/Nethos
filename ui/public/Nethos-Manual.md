@@ -195,11 +195,11 @@ In **Health → Branch risks**, choose **All risks → Merge conflicts** to see 
 | **Branches** | Compare changes with the target and open a branch to inspect its tests and linked threads. **Hide** stops tracking until new activity. **Hidden or unavailable** lets you restore it. See [Clean up](#clean-up) for checkouts. |
 | **Health** | Is the base branch healthy: CI pipelines, local sync, recent landings and reverts, and branch risks (drift). See [Base health](#base-health). |
 | **Inbox** | Filter saved Slack, email or issue activity by source and time. Select a source to see its freshness, edit or pin it. |
-| **Ask** | Chat with an agent about the project or one branch. *Edit notes* opens the project's memory note. |
+| **Ask** | To focus on a repository branch, open **Whole project** in the message box. With 15 or more open branches, search by name and press Enter on a single match. Expand **Context and notes** to inspect the digest or edit project notes. |
 
 Click any branch for its detail drawer: sessions (with their recent messages), each checkout
 with uncommitted files and *Open in Cursor / Terminal / Finder*, commits not yet in base,
-most-changed files, and an **Ask about this branch** button. Click any feature for its drawer:
+most-changed files, and an **Ask about branch** button. Click any feature for its drawer:
 progress, what's left (tickets, expected dates and their basis, trend, open follow-ups), the
 ledger's resume pointer, dependencies, branches, ticket order and tickets.
 
@@ -392,11 +392,13 @@ minutes, and *Recheck* runs it again.
 
 ## Project threads
 
+If scanning is off or unavailable, choose **Review sources** to open **Settings → Scanning**. Check which readers are enabled and the last scan result. After saving, let the scan finish before judging what needs attention.
+
 Open **Threads** to see work grouped by conversation. Start under **Needs you**. Expand a parent to inspect its children. From a child, **Parent thread** returns to the broader discussion. A recorded link identifies the parent. Claude side chats appear beneath their parent when that link is available. Similar titles alone cannot establish the relationship.
 
 **Find a quiet thread.** Search by title, tool, branch or recorded client. Search covers the current scan and kept threads. In a main thread, choose **More actions → Keep in** followed by the project name. Use **Use automatic tracking** to let it age out again.
 
-**Set work aside.** Choose **More actions → Stop tracking**. The thread stays in its original tool and queued messages may still arrive. Choose **Undo** or open **Stopped tracking → Restore** to bring it back. You can also [review older threads](#coordinate) in Coordinate.
+**Stop tracking a conversation.** Choose **More actions → Stop tracking**. The thread stays in its original tool and queued messages may still arrive. Choose **Undo** or open **Stopped tracking → Restore** to bring it back. You can also [review older threads](#coordinate) in Coordinate.
 
 Threads can display the same charts, cards, diagrams and tables described under [Asking](#asking) when the recorded reply includes their source.
 
@@ -424,6 +426,8 @@ are doing. The draft comes back with a confidence, its sources, and **Your call*
 don't settle it (scope calls, anything destructive, conflicting decisions). Open the thread to see its available reply actions. Approvals are
 answered in the tool itself.
 
+**Set aside one question.** In **Coordinate → Review queue**, expand a request and choose **Set aside**. Loops skip that question while the original prompt stays open. New requests can still appear. To bring the question back, expand **Set aside** and choose **Restore to review**. Check **Delivery history** separately for messages already queued.
+
 **History** shows recorded activity. Select **Replies to questions** to review answers sent through Nethos. Open the source conversation before choosing **Share with project…**. Check the proposed wording and audience in Shared context.
 
 **Watch threads while you’re away.** Open **Home → Loops** or **Coordinate → Project loop → Open loops**. Choose a goal, recipients and an end time. **Monitor** records questions. **Suggest answers** asks your chosen reviewer for advice. **Reply by rule** lets Nethos send an exact reply you wrote after a review and any required test. Turn on **Coordinate → Rules → Send replies from Nethos** first. A new loop can include questions that are already open.
@@ -432,7 +436,7 @@ Choose **Review loop** and check each recipient. Keep Nethos open and the Mac aw
 
 **Project loop** is optional. Open Threads for a single conversation or Coordinate → Review queue for the project queue. When several sessions share a deliverable, choose **Coordinate → Project loop → Set up workflow manually**. Enter a goal and a review check. Under **Show threads**, choose a feature from Plan or a branch and checkout, inspect the matches and select them together or individually. **Save without starting** keeps a draft workflow on this Mac. **Start preview** observes your selected sessions for the time you choose.
 
-For an overnight workflow, open **Coordinate → Project loop → Start preview** in the Mac app. Choose an end time and select **Keep this Mac awake during preview**. The header shows **Keeping Mac awake** once the desktop holds the system's idle-sleep assertion. The display can sleep. Keep Nethos running and the laptop lid raised. Each project can opt in separately. Pausing or reaching the last participating preview’s deadline releases the assertion. Quitting also releases it. Reopening restores eligible previews and waking the Mac refreshes project observations. Claude Code, Codex and Cursor still run their own sessions and handle their own approvals.
+For overnight observation, choose **Start preview** in the Mac app. To send replies by rule, use **Open loops**. Choose an end time and select **Keep this Mac awake during preview**. The header shows **Keeping Mac awake** once the desktop holds the system's idle-sleep assertion. The display can sleep. Keep Nethos running and the laptop lid raised. Each project can opt in separately. Pausing or reaching the last participating preview’s deadline releases the assertion. Quitting also releases it. Reopening restores eligible previews and waking the Mac refreshes project observations. Claude Code, Codex and Cursor still run their own sessions and handle their own approvals.
 
 During a preview, **Map** shows the goal, references and participants. **List** shows every enrolled session with current questions and approvals first. Both views open the same thread and review evidence. If a thread moves, choose **Review scope change**, compare the saved and observed locations, then **Use observed scope** and save. Review any affected scope-specific goals and answer rules. Approvals stay with the native coding tool.
 
@@ -448,6 +452,8 @@ features completing and branches merging.
 **Coordinate → Review old threads** lets you choose an age within the scanned period and see
 which old threads have landed, which still have work, and which need a decision. Hiding an
 eligible thread from tracking is reversible in the app and keeps the original session and branch.
+
+**Direct Slack** uses one saved token across projects. In **Manage sources → Edit**, choose **Replace Slack token**, enter the new value and choose **Check and replace**. Nethos checks it before replacing the saved token. **Source details → Remove Slack token** stops direct reads across projects after confirmation. A connection through Codex or Claude uses its own sign-in.
 
 In an empty **Inbox**, select **Choose channels**, **Gmail or Outlook** or **Jira or Linear**. If a project already has a source, open **Manage sources** first. Choose **Add source** for another project view. **Back to Inbox** returns to your conversation. A shared inbox can be connected and have zero matches. Check **Project matching rules** for names, ticket keys and keywords. Check **Read through**. For Slack through Codex, use **Find channels** with or without `#` or paste a channel ID. For Gmail through Codex, try a subject, recipient alias or body phrase. **Preview read** shows coverage and examples. **Save source** keeps the view.
 
@@ -472,11 +478,12 @@ Start with the source your team already maintains. Follow a Jira sprint, a Linea
 | **Jira** | Codex for active sprints or Jira API for advanced tracking | Jira project, with more grouping options via API | epic or Other work, with custom types via API | story, task or bug, with lowest work items available via API | its resolution/category-change date |
 | **Docs in the repo** | none (on by default) | the folder under `docs/` | a ledger file (`BILLING_V1_JIRA_BREAKDOWN.md`) | a table row or `###` heading | the ledger's commit column, else the last commit naming it |
 
-Turn trackers on and set them up under **Plan → Trackers**; more than one can be on at once.
-Choose a provider, discover the projects or teams you can access, and preview the exact scope
-before applying it. Until one finds something, Plan opens with *Where does your work live?*,
-which shows what the zero-setup task lists would find before you turn them on. Plan shows when
-it last read each connected source and offers an immediate refresh.
+In an empty plan, choose **Plan by feature → Choose a tracker**. If Nethos finds checklists,
+you can also choose **Use repository checklists**. Use **Plan → Trackers** to add more sources
+and check the last complete read. Preview the selected projects and teams before applying the scope.
+
+The first tab is **Sprint** when you track Jira sprints and **Features** otherwise. In **Sprint**,
+look below the issues for the feature list. Expand **Planning lanes and dependencies** if shown.
 
 ### Track just the work you need
 
@@ -633,11 +640,10 @@ track** below that or once the date has passed with tickets left. A feature with
 says so rather than guessing. Health shows on the feature row, the Now chips on Overview, and the
 drawer, with the reason in words. A Now feature with nothing done and no branch is marked *not started*.
 
-**Progress over time.** Plan opens with a burn-up: tickets done against tickets in scope, day by day,
-for Now + Next or for every feature. Done is rebuilt for past days from when each ticket was finished;
-scope can't be, so Nethos records it once a day (`data/history/<project>.json`, 400 days kept) and
-the dashed scope line starts on the first recorded day. Scope growth then shows as the line rising,
-instead of hiding inside a flat percentage.
+**Progress over time.** In **Plan → Forecast**, the **Progress** chart compares completed tickets with tickets in scope, day by day,
+for Now + Next or for every feature. Nethos rebuilds past totals from ticket completion dates.
+It records scope once a day in `data/history/<project>.json` and keeps 400 days. The dashed line
+starts on the first recorded day and rises when more tickets enter scope.
 
 **Velocity and forecast.** Counts and completion history use the same unique tickets in the
 selected scope. Now+Next and a selected-feature what-if use that scope’s capacity, rather than
@@ -698,13 +704,11 @@ A failing check takes priority over a running check. A missing CI result leaves 
 
 ## Asking
 
-A project's **Ask** tab and Home's ask box share one composer: a single box, with its controls along the bottom edge.
+In **Ask**, start with **Which decisions need my input?** or choose **Ideas** to draft a question. Edit the draft before sending.
 
-- **Left, what the question is about:** the project (pick another to move there), the branch to focus on or the whole project, and **Ideas**. Choose an idea to fill the composer, edit the question, then press Enter to ask. On an empty Ask page, **Find blockers**, **Review changes** and **Plan a merge** suggest questions for the selected project or branch.
-- **Right, how it is answered:** Quick or Deep, then one button that names what is connected, for example "Claude Code · Opus 5.5 · High". It opens a panel to choose the provider (Claude Code, Codex, or the Anthropic API, with the reason when one is unavailable) and, for Deep, the model, effort and context window.
-- Enter sends; Shift+Enter makes a new line; the round button becomes Stop while an answer is running.
-
-On Home the project button chooses which projects a Deep question reads.
+- **Choose the scope.** In a Git project, open **Whole project** to pick a branch. Search by name in longer lists. You can also open a branch in **Branches** and choose **Ask about branch**. On Home, the project button selects the projects for a Deep question.
+- **Choose the model.** Select **Quick** or **Deep**, then open the provider button to see available connections. For Deep, you can choose the model, effort and context window when supported.
+- **Send with Enter.** Shift+Enter adds a line. The send button becomes **Stop** while the answer runs.
 
 Ask can combine a system diagram, a table and an interactive chart in one reply. Try **“Show me a random pie chart”** for a labeled example, or **“Chart the observed ticket counts by status and include the figures in a table”** for project data. You can also ask for cards with expandable details. A chart can include a selector or a brush when the model supplies one. **Copy image** captures the chart’s current view.
 

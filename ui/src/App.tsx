@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { BrandMark } from './BrandMark';
-import { currentWorking, workingAt } from '../../src/core/status';
+import { currentWorking, threadCoverage, workingAt } from '../../src/core/status';
 import { threadsForReview } from './coordinateThreads';
 import { useStatusClock } from './StatusChip';
 import { NotificationCenter } from './NotificationCenter';
@@ -18,6 +18,7 @@ import { MergePlanContext, ReviewProviderContext, useReviewProvider } from './vi
 import type { ConflictPair } from '../../src/core/record/conflict-review';
 import { ProjectBase } from './BaseBranchSelect';
 import { ProjectReads, type Comparison } from './projectReads';
+import { sidebarProjects } from './projectFolders';
 import { branchShows, buildView, DEFAULT_FILTERS, projectTools, resolveTools, type Filters } from './model';
 import { Spinner, toolLabel } from './bits';
 import { OverviewView } from './views/Overview';
@@ -277,8 +278,8 @@ export function App() {
   useEffect(() => {
     if (tab !== 'plan' || planSetup !== 'trackers' || homeOpen || toolsOpen) setTrackerTarget(undefined);
   }, [tab, planSetup, homeOpen, toolsOpen]);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const reviewProvider = useReviewProvider(settingsOpen);
+  const [settingsOpen, setSettingsOpen] = useState<boolean | 'sources'>(false);
+  const reviewProvider = useReviewProvider(!!settingsOpen);
   const [awayOpen,setAwayOpen] = useState(false);
   const away = useAway(awayOpen);
   const sharing = away.view && away.view.phase !== 'off';
@@ -461,21 +462,24 @@ export function App() {
     }
   }, [collapsed]);
   useEffect(() => {
+    if (sampleOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (document.querySelector('dialog:modal, .welcome-tour[open], .guide-handbook[open], .settings-dialog[open], .project-memory[open], .view-help-dialog[open]') || (e.target instanceof Element && e.target.closest('.guide-panel, .guide-handbook'))) return;
-      if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
-        e.preventDefault();
+      if (e.defaultPrevented || e.isComposing || !(e.metaKey || e.ctrlKey)) return;
+      if (e.key !== '\\' && e.key.toLowerCase() !== 'k') return;
+      // A sample can open from the tour or the project. Keep shortcuts out of
+      // the real workspace while the sample loads and while a dialog owns focus.
+      if (document.querySelector('dialog:modal, .sample-overlay') || (e.target instanceof Element && e.target.closest('.guide-panel, .guide-handbook'))) return;
+      e.preventDefault();
+      if (e.key === '\\') {
         setCollapsed((c) => !c);
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
+      } else {
         setCollapsed(false);
         setTimeout(() => searchRef.current?.focus(), 0);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [sampleOpen]);
   useEffect(()=>{
     if(!projectId || !data) return;
     try { localStorage.setItem('nethos-view:'+projectId, JSON.stringify({tab,mode:planSetup})); } catch { /* optional navigation memory */ }
@@ -759,22 +763,21 @@ export function App() {
       onEnter={enterWorkspace} onRetry={() => { setError(undefined); void load(); }} />;
   }
 
-  // Yours always show, in your order; repositories no project covers show while active.
-  const mine = overview.projects.filter((p) => p.def);
-  const leads = overview.projects.filter((p) => !p.group && !p.def);
-  const visibleProjects = leads.filter((p) => showQuiet || p.counts.active > 0 || p.id === projectId);
-  const quiet = leads.length - visibleProjects.length;
+  const { mine, visibleProjects, quiet, childrenOf } = sidebarProjects(overview.projects, projectId, showQuiet);
+  const sidebarProject = homeOpen || toolsOpen ? undefined : projectId;
+  const currentProject = (p: ProjectSummary) => p.id === sidebarProject;
+  const railProjects = [...mine, ...visibleProjects].flatMap(p => [p, ...childrenOf(p).filter(currentProject)]);
   const quietToggle =
     quiet > 0 || showQuiet ? (
-      <button className="btn ghost small" onClick={() => setShowQuiet(!showQuiet)}>
+      <button className="btn ghost small" aria-expanded={showQuiet} onClick={() => setShowQuiet(!showQuiet)}>
         {showQuiet ? 'Hide quiet' : `+${quiet} quiet`}
       </button>
     ) : null;
   // A folded section still shows the project that is open, so the selection never disappears.
-  const holdsOpen = (p: ProjectSummary) => !homeOpen && !toolsOpen && (p.id === projectId || overview!.projects.some((c) => c.group === p.name && c.id === projectId));
+  const holdsOpen = (p: ProjectSummary) => currentProject(p) || childrenOf(p).some(currentProject);
   const projButton = (p: ProjectSummary) => (
     <div key={p.id}>
-      <button className={`proj${p.id === projectId && !homeOpen && !toolsOpen ? ' sel' : ''}`} onClick={() => selectProject(p.id)} title={p.root}>
+      <button className={`proj${currentProject(p) ? ' sel' : ''}`} aria-current={currentProject(p) ? 'page' : undefined} onClick={() => selectProject(p.id)} title={p.root}>
         <span className="dot" style={{ background: dotColor(p) }} />
         <span className="name">{p.name}</span>
         {p.counts.active > 0 && (
@@ -783,16 +786,14 @@ export function App() {
           </span>
         )}
       </button>
-      {overview.projects
-        .filter((c) => c.group === p.name && (showQuiet || c.counts.active > 0 || c.id === projectId))
-        .map((c) => (
-          <button key={c.id} className={`proj child${c.id === projectId && !homeOpen && !toolsOpen ? ' sel' : ''}`} onClick={() => selectProject(c.id)} title={`Another clone of ${p.name}: ${c.root}`}>
-            <span className="name">
-              {c.name} <span className="sub">clone</span>
-            </span>
-            {c.counts.active > 0 && <span className="count">{c.counts.active}</span>}
-          </button>
-        ))}
+      {childrenOf(p).map((c) => (
+        <button key={c.id} className={`proj child${currentProject(c) ? ' sel' : ''}`} aria-current={currentProject(c) ? 'page' : undefined} onClick={() => selectProject(c.id)} title={`Another clone of ${p.name}: ${c.root}`}>
+          <span className="name">
+            {c.name} <span className="sub">clone</span>
+          </span>
+          {c.counts.active > 0 && <span className="count">{c.counts.active}</span>}
+        </button>
+      ))}
     </div>
   );
   const riskCount = project?.signals.filter((s) => s.severity === 'risk').length ?? 0;
@@ -807,6 +808,11 @@ export function App() {
     { id: 'health', label: 'Health', pill: changingBase ? undefined : health?.verdict === 'failing' ? 'failing' : riskCount || undefined, risk: !changingBase && (health?.verdict === 'failing' || riskCount > 0) },
     { id: 'ask', label: 'Ask' },
   ];
+  const coverage = threadCoverage(overview.sources);
+  const scanNotice = coverage && <div className="scan-notice" role="status">
+    <span>{coverage === 'off' ? 'Agent scanning is off.' : 'Agent activity is unavailable.'}</span>
+    <button className="btn small" onClick={() => setSettingsOpen('sources')}>Review sources</button>
+  </div>;
   const tabs = allTabs.filter((t) => repo || (t.id !== 'health' && t.id !== 'work'));
   const showFilters = tab === 'overview' && filtersOpen;
   const filterActive = filters.show!==DEFAULT_FILTERS.show || !allSelected || !!filters.q || filters.everything;
@@ -873,16 +879,16 @@ export function App() {
               <Icon name="search" />
             </button>
             <div className="rail-sep" />
-            <button data-guide="home" className={`rail-btn${homeOpen && !toolsOpen ? ' sel' : ''}`} onClick={goHome} {...tipFor('Home')}>
+            <button data-guide="home" className={`rail-btn${homeOpen && !toolsOpen ? ' sel' : ''}`} aria-current={homeOpen && !toolsOpen ? 'page' : undefined} onClick={goHome} {...tipFor('Home')}>
               <Icon name="home" />
               {waitingAll > 0 && <span className="rail-badge">{waitingAll}</span>}
             </button>
-            <button data-guide="tools" className={`rail-btn${toolsOpen ? ' sel' : ''}`} onClick={() => setToolsOpen(true)} {...tipFor('Connected tools')}>
+            <button data-guide="tools" className={`rail-btn${toolsOpen ? ' sel' : ''}`} aria-current={toolsOpen ? 'page' : undefined} onClick={() => setToolsOpen(true)} {...tipFor('Connected tools')}>
               <Icon name="plug" />
             </button>
             <div className="rail-sep" />
-            {[...mine, ...visibleProjects].map((p) => (
-              <button key={p.id} className={`rail-btn rail-proj${p.id === projectId && !homeOpen && !toolsOpen ? ' sel' : ''}`} onClick={() => selectProject(p.id)} {...tipFor(p.name)}>
+            {railProjects.map((p) => (
+              <button key={p.id} className={`rail-btn rail-proj${currentProject(p) ? ' sel' : ''}`} aria-current={currentProject(p) ? 'page' : undefined} onClick={() => selectProject(p.id)} {...tipFor(p.group ? `${p.name}, clone of ${p.group}` : p.name)}>
                 {initials(p.name)}
                 {(currentWorking(p, clock) > 0 || p.counts.active > 0) && <span className="rail-dot" style={{ background: currentWorking(p, Date.now()) ? 'var(--live)' : 'var(--accent)' }} />}
               </button>
@@ -933,6 +939,7 @@ export function App() {
               aria-label="Search projects"
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
                 if (e.key === 'Escape') {
                   setQuery('');
                   e.currentTarget.blur();
@@ -944,7 +951,7 @@ export function App() {
               }}
             />
             {query ? (
-              <button className="side-search-clear" onClick={() => setQuery('')} aria-label="Clear the search">
+              <button className="side-search-clear" onClick={() => { setQuery(''); searchRef.current?.focus(); }} aria-label="Clear the search">
                 ✕
               </button>
             ) : (
@@ -960,7 +967,8 @@ export function App() {
                 {matches.map((p) => (
                   <button
                     key={p.id}
-                    className={`proj${p.id === projectId && !homeOpen && !toolsOpen ? ' sel' : ''}`}
+                    className={`proj${currentProject(p) ? ' sel' : ''}`}
+                    aria-current={currentProject(p) ? 'page' : undefined}
                     onClick={() => {
                       selectProject(p.id);
                       setQuery('');
@@ -976,12 +984,12 @@ export function App() {
             ) : (
               <>
                 <div className="side-label">Main</div>
-                <button data-guide="home" className={`proj home-link${homeOpen && !toolsOpen ? ' sel' : ''}`} onClick={goHome}>
+                <button data-guide="home" className={`proj home-link${homeOpen && !toolsOpen ? ' sel' : ''}`} aria-current={homeOpen && !toolsOpen ? 'page' : undefined} onClick={goHome}>
                   <Icon name="home" className="home-icon" />
                   <span className="name">Home</span>
                   {waitingAll > 0 && <span className="count alert">{waitingAll}</span>}
                 </button>
-                <button data-guide="tools" className={`proj home-link${toolsOpen ? ' sel' : ''}`} onClick={() => setToolsOpen(true)} title={toolsTitle}>
+                <button data-guide="tools" className={`proj home-link${toolsOpen ? ' sel' : ''}`} aria-current={toolsOpen ? 'page' : undefined} onClick={() => setToolsOpen(true)} title={toolsTitle}>
                   <Icon name="plug" className="home-icon" />
                   <span className="name">Connected tools</span>
                   {!openedDirectory && discovered.length > 0 && <span className="count">{discovered.length} found</span>}
@@ -1008,7 +1016,7 @@ export function App() {
 
                 <SideSection id="sources" label="Sources" count={overview.sources.length} pinned={<>
                   {overview.sources.some(s => !!s.degraded?.length || (!s.ok && /format may have changed|^sqlite3 /i.test(s.detail))) &&
-                    <button className="source link-btn side-note warn-text" onClick={() => setSettingsOpen(true)}>Review incomplete scan</button>}
+                    <button className="source link-btn side-note warn-text" onClick={() => setSettingsOpen('sources')}>Review incomplete scan</button>}
                   {!!overview.unassigned.length && <button className="source muted link-btn side-note" onClick={() => setEditor({})}>Map {overview.unassigned.length} unassigned {overview.unassigned.length === 1 ? 'thread' : 'threads'}</button>}
                 </>}>
                 {overview.sources.map((s) => (
@@ -1113,7 +1121,7 @@ export function App() {
             done={markDone}
             notify={notify}
             explore={() => setSampleOpen('home')}
-            openSettings={() => setSettingsOpen(true)}
+            openSettings={() => setSettingsOpen('sources')}
             previewJob={previewJob?.place ? undefined : previewJob} clearPreview={() => setPreviewJob(undefined)}
             editRequest={homeEdit}
             openThread={readFullThread}
@@ -1200,7 +1208,7 @@ export function App() {
               {tab === 'overview' && since && Date.now() - since >= 10 * 60_000 && (
                 <SinceStrip since={since} work={work} health={health} coord={coord} goto={(t) => setTab(t as Tab)} dismiss={() => setSince(undefined)} />
               )}
-              {tab==='overview' && setupOffer===project.id && <section className="card workflow-setup">
+              {tab==='overview' && !coverage && setupOffer===project.id && <section className="card workflow-setup">
                 <strong>Would you like help setting up coding agents and a review workflow?</strong>
                 <div className="loop-actions">
                   <button className="btn primary small" onClick={()=>{offerSetup('');requestSetup(project.id);setLoopTarget(project.id);setTab('coord');}}>Open guided setup</button>
@@ -1208,7 +1216,7 @@ export function App() {
                   <button className="btn small ghost" onClick={()=>{offerSetup('');setTab('chats');}}>Keep using my threads</button>
                 </div>
               </section>}
-                <OverviewView key={project.id}
+                <OverviewView key={project.id} scanNotice={scanNotice}
                 resetFilters={filterActive ? () => setFilters(DEFAULT_FILTERS) : undefined}
                 inbox={follow} openInbox={(id,message)=>{focusInbox({project:project.id,id,message});setTab('inbox');}} previewJob={previewJob?.place === project.id ? previewJob : undefined} clearPreview={() => setPreviewJob(undefined)} v={view} filters={filters} open={setDrawer} openFeature={setFeature} goto={(t) => {
                       if(t==='coord')showWaitingThreads(project.id);
@@ -1218,7 +1226,7 @@ export function App() {
                     }} health={health} work={work} coord={coordFailed ? undefined : coord} coordFailed={coordFailed} windowDays={overview?.windowDays} openThread={openOverviewChat} notify={notify} widgetAsk={widgetAsk?.projectId === project.id ? widgetAsk.ask : undefined} clearWidgetAsk={() => setWidgetAsk(undefined)} />
               </div>}
             <div key={tab} className={tab === 'chats' ? 'content chats-content' : 'content'} style={tab === 'overview' ? {display:'none'} : tab === 'ask' ? { overflow: 'hidden', paddingBottom: 18 } : undefined}>
-              {tab === 'chats' && data && <ProjectChats key={project.id} sessions={data.sessions} coord={coordFailed ? undefined : coord}
+              {tab === 'chats' && data && <ProjectChats key={project.id} scanNotice={scanNotice} sessions={data.sessions} coord={coordFailed ? undefined : coord}
                 projectSnapshot={changingBase ? undefined : project} windowDays={overview.windowDays}
                 backToOverview={fromOverview === project.id ? () => setTab('overview') : undefined}
                 selected={chatByProject[project.id]} select={id => setChatByProject(previous => ({ ...previous, [project.id]: id }))}
@@ -1226,7 +1234,7 @@ export function App() {
                 askAbout={askFromThread} openOriginal={readFullThread} track={track} />}
               {tab === 'coord' &&
                 (coord ? (
-                  <CoordinateView
+                  <CoordinateView scanNotice={scanNotice}
                     sources={overview.sources}
                     exploreWorkflow={() => setSampleOpen('workflow')}
                     openFeatures={()=>{setPlanSetup('roadmap');setTab('plan');}}
@@ -1366,7 +1374,7 @@ export function App() {
       {editor && <ProjectEditor overview={overview} start={editor} close={() => { workflowAfterMapping.current = false; setEditor(undefined); }} saved={projectsSaved} />}
       {awayOpen && <AwayDialog state={away} projects={overview.projects} close={()=>setAwayOpen(false)}/>}
       {settingsOpen && (
-        <SettingsModal
+        <SettingsModal focusSources={settingsOpen==='sources'}
           openAway={()=>setAwayOpen(true)}
           openGuide={kind => { setSettingsOpen(false); setGuideRequest(previous => ({ seq: (previous?.seq ?? 0) + 1, kind })); }}
           overview={overview}

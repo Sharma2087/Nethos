@@ -526,7 +526,7 @@ function FeatureLanes({ v, work, open, openFeature, windowLabel }: { v: ViewMode
 
 const LANES_BY = 'nethos-lanes-by';
 
-export function OverviewView({ inbox,openInbox, resetFilters,
+export function OverviewView({ scanNotice, inbox,openInbox, resetFilters,
   v,
   filters,
   open,
@@ -542,6 +542,7 @@ export function OverviewView({ inbox,openInbox, resetFilters,
   widgetAsk,
   clearWidgetAsk, previewJob, clearPreview,
 }: {
+  scanNotice?: React.ReactNode;
   resetFilters?: () => void;
   inbox?: import('../api').FollowView;
   openInbox?:(id?:string,message?:string)=>void;
@@ -677,10 +678,11 @@ export function OverviewView({ inbox,openInbox, resetFilters,
         <MergedRecap v={v} filters={filters} open={open} windowDays={windowDays} resetFilters={resetFilters} />
       ) : (
         <>
+          {scanNotice}
           {byFeature && work ? <>
             <div className="activity-title"><h3>By feature</h3>{viewSwitch}</div>
             <FeatureLanes v={v} work={work} open={open} openFeature={openFeature} windowLabel={windowLabel} />
-          </> : <ActivityList focus={focus} project={v.project} open={openThread ?? (() => {})}
+          </> : scanNotice && !v.project.sessionIds.length ? null : <ActivityList focus={focus} project={v.project} open={openThread ?? (() => {})}
             resetFilters={resetFilters} viewSwitch={viewSwitch} detail={threadDetail}
             projectId={v.project.id} focusDays={filters.show === 'open' && !filters.q ? coord?.settings?.lookbackDays || 3 : undefined}
           />}

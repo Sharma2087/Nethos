@@ -39,7 +39,7 @@ def ask():
     y = step(y, 1, "Ask about one conversation",
              "Choose <b>Ask about this thread</b>. Check the title and tool, then ask “What decision is holding this up?” Choose <b>Back to thread</b> to reply in that conversation.")
     y = step(y, 2, "Choose how much to inspect",
-             "In <b>Ask</b>, choose a branch and select <b>Find blockers</b> to draft a question. Edit before sending. "
+             "In <b>Ask</b>, open <b>Whole project</b> and choose a branch. Search by name in longer lists. Use <b>Ideas</b> to draft a question. "
              "<b>Quick</b> uses the digest and notes. <b>Deep</b> can read history and transcripts with a supported provider. On Home, select Deep to choose individual projects.")
     y = group(y, "Keep a recurring question on your dashboard",
               "Choose <b>Ask for a widget</b> on Home or Overview. Type a request or edit an example. Select <b>Create preview</b> and check the branch and dates. For connected tools, see " + see("tool-widget"))
@@ -67,7 +67,7 @@ def run():
     y = group(y, "Require a test if it matters",
               "Select <b>Require a passing Docker test</b>. Supply a trusted local image pinned by digest, then enter the executable path and one argument per line. Nethos checks disk and memory, then runs one isolated test at a time against committed files without network access. A failed check holds the reply.")
     note(y, "Check the scope before starting",
-         "Rules apply to every selected thread, including open questions. Choose <b>Review loop → Start automatic replies</b> only if the answer fits all of them. Each run allows up to 12 reviews and six reply attempts. A reply can resume work with the agent’s existing permissions.")
+         "Rules cover selected threads, including open questions. Loops skip questions you set aside. Choose <b>Review loop → Start automatic replies</b> only if the answer fits all of them. Each run allows up to 12 reviews and six reply attempts. A reply can resume work with the agent’s existing permissions.")
     foot(page)
 
 
@@ -121,7 +121,7 @@ def triage():
               "Expand <b>Supporting evidence</b> for the goal, thread excerpts and Git changes. Choose <b>Pin your answer</b> to inform the next review, or <b>Open thread</b> to follow up. " + see("loop"))
     y = shot(y, "loop-decision.png", "In the fictional Harbor project, two branches change the default route. The reviewer asks which behavior to preserve.")
     y = group(y, "A queued message has no reply",
-              "Open <b>Delivery history</b> in the thread to check pickup. Read the latest reply before retrying. " + see("reply"))
+              "Check <b>Delivery history</b> for pickup before retrying. <b>Set aside</b> defers a question without cancelling queued messages. Choose <b>Coordinate → Review queue → Set aside → Restore to review</b> to return it. " + see("reply"))
     y = group(y, "An estimate looks wrong or has no date",
               "Refresh the feature’s tracker in <b>Plan</b>. Check the last complete read, included tickets and missing estimates. With little dated history, report the remaining work and target separately. " + see("estimate"))
     y = group(y, "The project is crowded with quiet threads",

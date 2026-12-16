@@ -8,7 +8,7 @@ import path from 'node:path';
 import type { Engine } from '../engine';
 import type { Project } from '../types';
 import { DATA_DIR } from '../settings';
-import { readSecret, saveSecret } from '../keychain';
+import { readSecret, removeSecret, saveSecret } from '../keychain';
 import { DAY, HOME, MINUTE } from '../util';
 import { claudeBinary } from '../agent/cli';
 import { sharedBrief } from '../shared-context';
@@ -498,9 +498,16 @@ export class Follower extends EventEmitter {
 
   async saveSlackToken(projectId: string, token: string): Promise<FollowView> {
     const t = token.trim();
-    if (t && !/^xox[pb]-/.test(t)) throw new Error('A Slack token starts with xoxp- (user) or xoxb- (bot).');
-    if (t) await testSlack(t);
+    if (!t) throw new Error('Enter a Slack token to replace the saved one.');
+    if (!/^xox[pb]-/.test(t)) throw new Error('A Slack token starts with xoxp- (user) or xoxb- (bot).');
+    await testSlack(t);
     if (!(await saveSecret(SLACK.account, t))) throw new Error('Couldn’t save to the Keychain.');
+    return this.view(projectId);
+  }
+
+  async removeSlackToken(projectId: string): Promise<FollowView> {
+    await this.project(projectId);
+    if (!(await removeSecret(SLACK.account))) throw new Error('Couldn’t remove the Slack token from Keychain.');
     return this.view(projectId);
   }
 

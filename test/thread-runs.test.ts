@@ -98,6 +98,19 @@ test('only the saved answer follows a successful check once, and a new transcrip
   assert.match(runs.view().runs[0].events[0].detail,/already tried/);
 });
 
+test('a set-aside question does not prompt another reminder or dispatch, and a new turn is still watched', async t => {
+  const { rows, runs, sent, action } = fixture(t);
+  rows[0] = reading(undefined, undefined, { requestClosed: true });
+  runs.act(action());
+  await runs.idle();
+  assert.equal(runs.view().runs[0].events.some(e => e.kind === 'owner'), false);
+  assert.deepEqual(sent, []);
+  rows[0] = reading(undefined, undefined, { item: 'new-request' });
+  runs.tick();
+  await runs.idle();
+  assert.deepEqual(sent, [answer]);
+});
+
 test('ambiguous answers, missing evidence, approval and an interrupted turn cannot dispatch',async t=>{
   const {rows,runs,sent,action}=fixture(t);
   rows.splice(0,1,...([{phase:'approval'},{phase:'stopped'},{waiting:'sign-in'},{awaitingReceipt:true},

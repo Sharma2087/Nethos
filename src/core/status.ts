@@ -1,8 +1,14 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import type { Session, Turn } from './types';
+import type { Session, SourceHealth, Turn } from './types';
 import { phaseOf } from './coord/phase';
+
+/** Only a successful, enabled reader can establish that a scan found no threads. */
+export function threadCoverage(sources: readonly Pick<SourceHealth, 'ok' | 'disabled'>[]) {
+  if (sources.some(s => !s.disabled && s.ok)) return undefined;
+  return sources.length && sources.every(s => s.disabled) ? 'off' : 'unavailable';
+}
 
 export const STATUS_LIMITS = {
   minimumScanMs: 20_000, recentWriteMs: 120_000, frozenBusyMs: 7_200_000, unseenMs: 600_000,

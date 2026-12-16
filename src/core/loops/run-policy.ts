@@ -20,6 +20,7 @@ export interface Reading {
   issue?: string;
   hold?: string;
   awaitingReceipt?: boolean;
+  requestClosed?: boolean;
   options: string[];
   lastAsk?: string;
   lastAskAt?: number;
@@ -61,7 +62,7 @@ export function readings(snap: Snapshot, projectId: string, views: ThreadView[],
       issue = 'The turn was interrupted. Check the original conversation before resuming.';
     else if (t.phase === 'asked') {
       if (status.status !== 'needs-you' || status.reason !== 'question' || !t.item || !question ||
-          t.awaitingReceipt || t.queued || s.busy || !t.replyAt || t.replyAt > now + 5000 ||
+          t.requestClosed || t.awaitingReceipt || t.queued || s.busy || !t.replyAt || t.replyAt > now + 5000 ||
           (t.lastAskAt && t.lastAskAt >= t.replyAt) || !status.sources.some(x => x.kind === 'session-file'))
         issue = 'No confirmed, unanswered end-of-turn question. Check the conversation.';
       else if (!linked || !linked.exists || linked.detached || !head || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head) ||
@@ -77,8 +78,8 @@ export function readings(snap: Snapshot, projectId: string, views: ThreadView[],
         hold = 'Review this question in context before replying.';
     }
     const turn = digest(t.id, t.item, t.replyAt, question, t.lastAskAt);
-    const input = digest(turn, identity, replyIdentity(s), head, t.phase, t.reply, t.question, t.waitsOn, issue, hold);
-    return [{ member, cwd:t.cwd, head, input, turn, issue, hold, options, awaitingReceipt:t.awaitingReceipt, lastAsk:t.lastAsk,
+    const input = digest(turn, identity, replyIdentity(s), head, t.phase, t.reply, t.question, t.waitsOn, issue, hold, t.requestClosed);
+    return [{ member, cwd:t.cwd, head, input, turn, issue, hold, options, awaitingReceipt:t.awaitingReceipt, requestClosed:t.requestClosed, lastAsk:t.lastAsk,
       lastAskAt:t.lastAskAt, context:t.reply?.slice(-1800) }];
   });
 }

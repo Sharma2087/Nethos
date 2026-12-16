@@ -271,7 +271,7 @@ function Activity({ home, only, select, link, requestsOnly, fixed, ...actions }:
   });
   const size = current==='recent' ? recent.length : rows.length+targets.length;
   const limit = all || fixed ? size : 4;
-  if (!available.length) return <div className="home-quiet">{home.threadCoverage ? 'No requests in the available sources.' : 'No pending requests.'}</div>;
+  if (!available.length) return home.threadCoverage ? null : <div className="home-quiet">No pending requests.</div>;
   return <>
     <div className="home-filters" role="group" aria-label="Project activity">
       {available.length === 1 ? <strong>{available[0][1]}{current !== 'recent' && ' ('+available[0][2]+')'}</strong> :

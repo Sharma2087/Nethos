@@ -54,7 +54,10 @@ export interface ThreadView {
   /** The open inbox item, when the thread waits on you. */
   item?: string;
   pinnedForReview?: boolean;
+  /** A copied or dispatched reply is still missing from the transcript. */
   awaitingReceipt?: boolean;
+  /** The prompt was set aside or closed. Keep it out of automated replies. */
+  requestClosed?: boolean;
   send: { ok: boolean; why: string };
   /** Messages still waiting at the next check-in. */
   queued?: number;

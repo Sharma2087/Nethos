@@ -363,6 +363,23 @@ test('Sprint help explains the blocker without changing project scope or setup',
   assert.equal(askGuideReference('Which Jira blockers are in progress?', 'ask'), undefined);
 });
 
+test('guide paths match the Ask composer, Plan navigation and inline examples', async () => {
+  const { HANDBOOK } = await import('../src/core/guide-handbook');
+  const { tutorialsFor, tutorialPath, exampleId } = await import('../ui/src/views/tutorials');
+  const ask = tutorialsFor('ask')[0];
+  assert.equal(ask.steps[0][1], 'Whole project');
+  assert.match(HANDBOOK.ask.steps[0], /Whole project.*Ask about branch/);
+  assert.equal(tutorialsFor('branches')[0].steps[2][1], 'Ask about branch');
+  for (const view of ['lanes', 'areas', 'graph'] as const) {
+    const lesson = tutorialsFor(view)[0];
+    assert.match(tutorialPath(lesson), /^Plan → Features or Sprint → /);
+    assert.match(lesson.steps[0][3], /Planning lanes and dependencies/);
+  }
+  const info = tutorialsFor('home').find(item => exampleId(item) === 'help');
+  assert.ok(info);
+  assert.equal(tutorialPath(info), 'Project → Info → How it works');
+});
+
 test('the guide distinguishes service discovery from grants, priority from merges, and history from conflicts', async () => {
   const { handbookAnswer } = await import('../src/core/guide-handbook');
   for (const [question,destination,control] of [

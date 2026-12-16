@@ -80,7 +80,7 @@ def mapping():
     t = start("map", "Set up your first project","A Nethos project gathers related checkouts and threads under a name your team recognizes. Start with one repository you know well.")
     t = project(t)
     t = shot(t,"new-project","Select a discovered folder or enter its full path. Harbor API is a fictional example.",width=410,x=(W-410)/2)
-    t = step(t,1,"Open Nethos on your Mac","Use a checkout you already opened in Claude Code, Codex or Cursor. A repository can bring in its linked worktrees. If you prefer to practice first, open the sample. " + see("sample"))
+    t = step(t,1,"Open Nethos on your Mac","Use a checkout you opened in Claude Code, Codex or Cursor. If scanning is off, choose <b>Review sources</b> to enable the readers you use. To practice, open the sample. " + see("sample"))
     t = step(t,2,"Choose the primary checkout first","Choose <b>+ New</b> in the sidebar. Enter the project name and select its main repository. Add related folders by full path. Check the thread counts, folder transfers and repository named in the preview, then choose <b>Save</b>.")
     step(t,3,"Choose the comparison branch","In the project header, confirm the local branch your team integrates into. <b>Automatic</b> follows the detected base. Choose <b>Rescan</b> to reread local activity. Check <b>Health</b> for differences between this checkout and the last fetched remote.")
     foot("map")

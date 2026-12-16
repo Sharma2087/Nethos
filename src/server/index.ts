@@ -760,6 +760,8 @@ export async function startServer(opts: {
             return json(res, 200, await follower.markDone(project, Array.isArray(b.ids) ? b.ids.map(String) : [], b.done !== false, b.mute === true));
           case 'keywords':
             return json(res, 200, await follower.saveKeywords(project, Array.isArray(b.words) ? b.words.map(String) : []));
+          case 'slack-token-remove':
+            return json(res, 200, await follower.removeSlackToken(project));
           case 'slack-token':
             return json(res, 200, await follower.saveSlackToken(project, String(b.token ?? '')));
           case 'tools': {

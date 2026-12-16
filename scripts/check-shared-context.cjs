@@ -11,6 +11,17 @@ module.exports = async function checkSharedContext({ dir, nativeTheme, run, unti
   assert.equal(process.env.NETHOS_DATA, path.join(dir, 'profile'));
   const folder = path.join(dir, 'harbor-api');
   fs.mkdirSync(folder);
+  // A local repository makes Branches and Health available in the same project.
+  const git = (...args) => require('node:child_process').execFileSync('git', ['-C', folder,
+    '-c', 'user.name=Harbor', '-c', 'user.email=harbor@example.invalid', ...args],
+    { env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' } });
+  git('init', '-q', '-b', 'main');
+  git('commit', '-qm', 'Initial API', '--allow-empty');
+  git('switch', '-qc', 'feature/api-compat');
+  fs.writeFileSync(path.join(folder, 'api.json'), '{"error":{"message":"Invalid address"}}\n');
+  git('add', 'api.json');
+  git('commit', '-qm', 'Keep the error message for older clients');
+  git('switch', '-q', 'main');
   if (await run(() => !!document.querySelector('.widget-maker[open]'))) {
     await click('.widget-maker[open] [aria-label="Close"]');
   }

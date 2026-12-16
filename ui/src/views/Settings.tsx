@@ -75,6 +75,7 @@ function BackgroundChecks({ overview, current, interval }: { overview: Overview;
 }
 
 export function SettingsModal({
+  focusSources,
   overview,
   project,
   close,
@@ -87,6 +88,7 @@ export function SettingsModal({
   setLook,
 }: {
   overview: Overview;
+  focusSources?: boolean;
   /** Set when Settings was opened from a project; its own settings show then. */
   project?: Project;
   close: () => void;
@@ -100,6 +102,14 @@ export function SettingsModal({
 }) {
   const [s, setS] = useState<Settings>();
   const original = useRef<Settings>();
+  const scanHeading = useRef<HTMLHeadingElement>(null);
+  const loaded = !!s;
+  useEffect(() => {
+    if (focusSources && loaded) {
+      scanHeading.current?.focus({preventScroll:true});
+      scanHeading.current?.scrollIntoView({block:'start'});
+    }
+  }, [focusSources, loaded]);
   const [pending, setPending] = useState<'loading' | 'saving'>();
   const [error, setError] = useState('');
   const [hasKey, setHasKey] = useState(false);
@@ -258,7 +268,7 @@ export function SettingsModal({
             {look.sky === 'auto' && <div className="help">Changes at 5 am, 9 am, 5 pm and 9 pm on your local clock.</div>}
           </div>
 
-          <div className="section-title">Scanning</div>
+          <h3 className="section-title" tabIndex={-1} ref={scanHeading}>Scanning</h3>
           <div className="form-grid">
             <label>Look back</label>
             <select className="field" value={s.windowDays} onChange={(e) => setS({ ...s, windowDays: Number(e.target.value) })}>
@@ -293,7 +303,7 @@ export function SettingsModal({
             <div className="help">
               {overview.sources.map((x) => (
                 <div key={x.tool} style={!x.ok && /format may have changed/i.test(x.detail) ? { color: 'var(--risk)' } : undefined}>
-                  {x.label}: {x.ok ? `${x.sessions} threads read` : x.detail}
+                  {x.label}: {x.disabled ? 'Off' : x.ok ? `${x.sessions} threads read` : x.detail}
                   {x.seenVersion ? ` · written by version ${x.seenVersion}` : ''}
                   {x.degraded?.length ? ` · could not read ${x.degraded.join(', ')} on the last scan` : ''}
                   {x.second ? ` · Claude Code’s own list agrees on ${x.second.checked - Math.min(x.second.differed, x.second.checked)} of ${x.second.checked} running sessions` : ''}

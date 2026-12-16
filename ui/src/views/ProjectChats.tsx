@@ -18,6 +18,7 @@ import { ThreadDrawer } from './ThreadDrawer';
 import './project-chats.css';
 
 type Props = Pick<ComponentProps<typeof ThreadDrawer>, 'projects' | 'askAbout' | 'stamp' | 'notify' | 'openBranch' | 'projectSnapshot'> & {
+  scanNotice?: ReactNode;
   sessions: Session[];
   coord?: CoordView;
   selected?: string;
@@ -28,7 +29,7 @@ type Props = Pick<ComponentProps<typeof ThreadDrawer>, 'projects' | 'askAbout' |
   backToOverview?: () => void;
 };
 
-export function ProjectChats({ sessions, coord, selected, select, openOriginal, backToOverview, track, windowDays, ...reader }: Props) {
+export function ProjectChats({ scanNotice, sessions, coord, selected, select, openOriginal, backToOverview, track, windowDays, ...reader }: Props) {
   const [collapsed, collapse] = useState(false);
   const [query, setQuery] = useState('');
   const [limits, setLimits] = useState<Record<string, number>>({});
@@ -196,7 +197,8 @@ export function ProjectChats({ sessions, coord, selected, select, openOriginal, 
   return <div className={'project-chats' + (current ? ' has-chat' : '') + (current && collapsed ? ' list-collapsed' : '')}>
     <nav className="chat-list" aria-label="Project threads" ref={list}>
       {!current && backToOverview && <button type="button" className="btn ghost small" onClick={backToOverview}>‹ Back to Overview</button>}
-      <label className="chat-search"><Icon name="search" size={16} /><input type="search" placeholder="Find a thread…" aria-label="Search by thread, tool, branch or client" value={query} onChange={e => { setQuery(e.target.value); setLimits({}); toggle(new Map()); }} /></label>
+      {scanNotice}
+      {(!scanNotice || !!sessions.length || searching) && <label className="chat-search"><Icon name="search" size={16} /><input type="search" placeholder="Find a thread…" aria-label="Search by thread, tool, branch or client" value={query} onChange={e => { setQuery(e.target.value); setLimits({}); toggle(new Map()); }} /></label>}
       {undo && <div className="thread-undo" role="status"><span title={undo.title}>Stopped tracking {undo.title}</span>
         <button className="link-quiet" disabled={restoring} onClick={() => void restore(undo.change)}>Undo</button>
         <button className="link-quiet" aria-label="Dismiss" onClick={() => setUndo(undefined)}><Icon name="close" size={14}/></button>
@@ -245,7 +247,7 @@ export function ProjectChats({ sessions, coord, selected, select, openOriginal, 
         </div>)}
         {hiddenMatches.length > (limits.hidden ?? 12) && <button className="link-quiet chat-more" onClick={()=>setLimits(prev=>({...prev,hidden:(prev.hidden ?? 12)+24}))}>Show more hidden threads</button>}
       </details>}
-      {!rows.length && !hiddenMatches.length && !missing.length && <p className="chat-list-empty">{searching ? 'No matches in the current scan.' : 'No active or recent threads. Search for older work.'}</p>}
+      {!rows.length && !hiddenMatches.length && !missing.length && (searching || !scanNotice && !!sessions.length) && <p className="chat-list-empty">{searching ? 'No matches in the current scan.' : 'No active or recent threads. Search for older work.'}</p>}
       {searching && windowDays && <p className="chat-list-empty muted">Searching the last {windowDays} days and kept threads</p>}
       {project && <ProjectThreadLinks project={project.id} openThread={openOriginal}/>}
       </div>
@@ -280,7 +282,7 @@ export function ProjectChats({ sessions, coord, selected, select, openOriginal, 
             <button className="btn primary" onClick={() => select(next.session.id)}>
               Open thread <Icon name="chevronRight" size={14}/>
             </button>
-          </section> : <p>{searching ? 'Try a tool, a branch or a few words from the title.' : sessions.length ? 'Search by title, branch or tool to pick up older work.' : 'Threads appear here when Nethos finds sessions in this project’s folders.'}</p>}
+          </section> : <p>{searching ? 'Try a tool, a branch or a few words from the title.' : sessions.length ? 'Search by title, branch or tool to pick up older work.' : scanNotice ? 'Choose a source in Settings to see conversations from this project.' : 'No threads found in this project’s folders.'}</p>}
         </div>}
   </div>;
 }

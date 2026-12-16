@@ -13,29 +13,35 @@ export interface Activity {
   thread?: ThreadView;
   request?: InboxItem;
   possible?: boolean;
+  disposition?: 'dismissed' | 'copied' | 'requested';
+  queued?: boolean;
   priority?: Priority;
 }
 
 // Use the same evidence for the compact row and the full reader. A saved
 // question may still be present after the answer was sent or the turn resumed.
 function currentRequest(session: Session, turn: RequestTurn,
-    item: InboxItem | undefined, scannedAt: number, now: number): Pick<Activity, 'request' | 'possible'> {
+    item: InboxItem | undefined, scannedAt: number, now: number): Pick<Activity, 'request' | 'possible' | 'disposition'> {
   if (!item || session.closed || item.threadId !== session.id || item.tool !== session.tool ||
       !(now - scannedAt < STATUS_LIMITS.unseenMs)) return {};
   if (session.status && !waitingStatus(session.status, now)) return {};
+  if (item.kind !== turn.phase) return {};
+  if (item.status === 'dismissed') return { disposition: 'dismissed' };
+  if (item.status === 'handed') return { disposition: item.requestedAt ? 'requested' : 'copied' };
   const state = requestState({ ...turn, live: turn.live ?? session.live }, now, item);
   return state ? { request: item, possible: state === 'possible' } : {};
 }
 
 export function readerStatus(d: ThreadDetail, now: number) {
-  return activityStatus({ session: d.session, ...currentRequest(d.session, d, d.item, d.scannedAt, now) }, now);
+  return activityStatus({ session: d.session, queued: d.deliver?.queued?.some(m => m.status === 'queued'),
+    ...currentRequest(d.session, d, d.item, d.scannedAt, now) }, now);
 }
 
 /** Bind the coordinator to the same exchange shown in the project scan. A saved
  * item by itself is insufficient: the thread may have moved on or been closed. */
 export function sessionActivity(sessions: Session[], coord: CoordView | undefined, now: number) {
   const threads = new Map(coord?.threads.map(t => [t.id, t]));
-  const open = new Map(coord?.items.filter(i => i.status === 'open').map(i => [i.id, i]));
+  const items = new Map(coord?.items.map(i => [i.id, i]));
   const priorities = reviewPriorities(coord?.threads ?? []);
   const byId = new Map<string, Activity>();
   for (const session of sessions) {
@@ -46,12 +52,10 @@ export function sessionActivity(sessions: Session[], coord: CoordView | undefine
     if (!t || t.tool !== session.tool || t.updatedAt !== session.updatedAt || t.branch !== session.branch) continue;
     entry.thread = t;
     if (!coord) continue;
-    const { request: item, possible } = currentRequest(session, t, t.item ? open.get(t.item) : undefined, coord.generatedAt, now);
-    if (!item) continue;
-    entry.request = item;
-    entry.possible = possible;
+    Object.assign(entry, currentRequest(session, t, t.item ? items.get(t.item) : undefined, coord.generatedAt, now));
+    if (!entry.request) continue;
     const priority = priorities.get(session.id);
-    if (priority && !entry.possible) entry.priority = { ...priority, since: item.at };
+    if (priority && !entry.possible) entry.priority = { ...priority, since: entry.request.at };
   }
   return byId;
 }
@@ -135,9 +139,17 @@ export function activityStatus(entry: Activity, now: number) {
   if ([session.status, thread?.status].some(s => s && (s.disagreement || !freshStatus(s, now)))) return unknown;
   if (session.status && thread?.status && session.status.status !== thread.status.status) return unknown;
   if (thread && (thread.phase === 'asked' || thread.phase === 'approval') && state && state.status !== 'needs-you') return unknown;
-  if (possible) return { kind: 'possible', label: 'Possible question', detail: 'Inferred from the reply. Check the chat before answering.' };
-  if (request) return { kind: 'waiting', label: 'Waiting for you',
+  if (request && !possible) return { kind: 'waiting', label: 'Waiting for you',
     detail: request.kind === 'asked' ? 'Question' : state?.reason === 'sign-in' ? 'Sign-in needed' : 'Approval requested' };
+  if (entry.disposition === 'requested') return { kind: 'paused', label: 'Turn requested',
+    detail: 'The tool accepted the request. The reply has yet to appear in the conversation.' };
+  if ((thread?.queued || entry.queued) && state?.status !== 'working') return { kind: 'paused', label: 'Queued for check-in',
+    detail: 'A message is waiting for the next check-in. It won’t start a turn.' };
+  if (entry.disposition === 'copied') return { kind: 'paused', label: 'Reply copied',
+    detail: 'Check the original conversation to see whether the reply was pasted.' };
+  if (entry.disposition === 'dismissed') return { kind: 'dismissed', label: 'Set aside',
+    detail: 'Restore this request in Coordinate → Review queue → Set aside.' };
+  if (possible) return { kind: 'possible', label: 'Possible question', detail: 'Inferred from the reply. Check the chat before answering.' };
   switch (state?.status) {
     case 'working': return { kind: 'running', label: 'Running', detail: state.reason };
     case 'handed-back': return { kind: 'finished', label: 'Finished turn', detail: 'The agent finished its turn. Project completion is unverified.' };

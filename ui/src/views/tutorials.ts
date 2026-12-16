@@ -55,7 +55,7 @@ const pages: Record<GuideTopic, Lesson> = {
     ['document','src/errors.ts','Two edits to the same error handler','Select the file to inspect both changes locally. Compare each with the common ancestor before involving a reviewer.'],
     ['merge','Review both branches','Keep the old format for older clients','Review with Claude Code or Codex shares excerpts with that provider. Verify its recommendation with tests on the combined code.']),
   ask: lesson('Ask what is blocking the rollout',
-    ['folder','Scope','Harbor · feature/api-compat','Select the project or branch first so the question refers to the intended work.'],
+    ['branch','Whole project','Harbor · feature/api-compat','Open Whole project in the message box. Choose a branch or search by name in longer lists. You can also start from Ask about branch in the branch drawer.'],
     ['message','Ask','What still needs mobile sign-off?','Draft a question about one decision. Check the provider and included context before sending.'],
     ['search','Deep','Check the cited branch and ticket','Choose Deep for more evidence. Compare the answer with the ticket and latest branch state.']),
   widgets: lesson('Build a searchable HTML app',
@@ -121,15 +121,15 @@ const sections = {
     ['sliders','Rules','Harbor · release guidance','Open the project rules and identify one decision the coordinator should escalate.'],
     ['document','Save rules','Ask before changing the error format.','Fill in When and Then, choose Add to draft and check the wording before saving.'],
     ['message','Draft replies automatically','Review the provider before enabling','Check drafting and sending preferences separately. Read the next draft against your rule.'])),
-  lanes: detail('plan','Features → Lanes',lesson('Sequence two features',
-    ['layers','Lanes','API compatibility · Next','Open the feature to see the tickets and linked branches behind it.'],
+  lanes: detail('plan','Features or Sprint → Lanes',lesson('Sequence two features',
+    ['layers','Lanes','API compatibility · Next','Expand Planning lanes and dependencies if shown. In Lanes, open the feature to see its tickets and linked branches.'],
     ['activity','Now','API compatibility','Use the lane control to put the prerequisite in Now.'],
     ['layers','Next','Mobile rollout','Leave the rollout in Next until the API behavior has been verified.'])),
-  areas: detail('plan','Features → Areas',lesson('Find unfinished work in an area',
-    ['folder','Areas','Mobile · 2 features','Choose the area involved in the release and compare its features.'],
+  areas: detail('plan','Features or Sprint → Areas',lesson('Find unfinished work in an area',
+    ['folder','Areas','Mobile · 2 features','Expand Planning lanes and dependencies if shown. In Areas, choose the area involved in the release and compare its features.'],
     ['layers','Client rollout','2 of 3 tickets complete','Open the incomplete feature and inspect the counted tickets.'],
     ['document','HARBOR-7','Roll out API v2 · open','Check the remaining ticket before reporting the area as finished.'])),
-  graph: detail('plan','Features → Dependency graph',lesson('Trace a release dependency',
+  graph: detail('plan','Features or Sprint → Dependency graph',lesson('Trace a release dependency',
     ['layers','Dependency graph','Mobile rollout','Open Features or Sprint. Expand Planning lanes and dependencies if shown. Choose Dependency graph and select the rollout.'],
     ['compare','API compatibility → Mobile','Required for older clients','Read the link direction. Here the API behavior must be in place before the client rollout.'],
     ['document','Ticket dependencies','HARBOR-7 needs HARBOR-8','Inspect the underlying tickets to confirm the dependency before changing the order.'])),
@@ -148,8 +148,8 @@ const sections = {
   branches: detail('work','Branches',lesson('Review a branch before landing',
     ['branch','feature/api-compat','Compared with main','Open the branch name. Confirm the local target and latest commit before reviewing the patch.'],
     ['compare','Changes','src/errors.ts · old format preserved','Inspect the changed files and check whether the tests cover older clients.'],
-    ['message','Ask about this branch','Which clients need this format?','Take the branch context into Ask. Check the scope and provider before sending.'])),
-  workThreads: detail('work','Threads',lesson('Match a conversation to a checkout',
+    ['message','Ask about branch','Which clients need this format?','Take the branch context into Ask. Check the scope and provider before sending.'])),
+  workThreads: detail('work','Open branch → Threads',lesson('Match a conversation to a checkout',
     ['terminal','Find a branch or thread','Claude · Codex','Choose the branch, then open the linked conversation for the mobile rollout.'],
     ['folder','Mobile compatibility','harbor-mobile · feature/legacy','Match the checkout and branch. Similar titles can refer to different checkouts.'],
     ['message','Latest exchange','Waiting for mobile QA','Read the current status and latest exchange before deciding whether to follow up.'])),
@@ -259,7 +259,7 @@ export function preferredLesson(lessons: Tutorial[], section?: ViewSection) {
 }
 
 export function tutorialPath(item: Tutorial) {
-  if (item === extras.help) return 'Project → Info → Tutorial';
+  if (item === extras.help) return 'Project → Info → How it works';
   if (item === sections.branches) return handbookPaths.work;
   const root = item.path ? HANDBOOK[item.page].name : handbookPaths[item.page];
   return item.path ? root + ' → ' + item.path : root;

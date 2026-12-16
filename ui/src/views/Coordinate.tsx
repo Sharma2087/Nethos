@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { comparePriority,reviewPriorities,type Priority } from '../../../src/core/coord/priority';
+import { canRestoreRequest } from '../../../src/core/coord/request-state';
 import { workingAt, statusChip, ago, since } from '../format';
 import { useViewSection } from './ViewHelp';
 import { Icon } from '../icons';
@@ -28,6 +29,7 @@ import './thread-review.css';
 type Sub = 'loop' | 'threads' | 'workstreams' | 'review' | 'timeline' | 'decisions' | 'rules';
 
 interface Props {
+  scanNotice?: React.ReactNode;
   sources: import('../api').SourceHealth[];
   startInLoop: boolean;
   openMergeOrder?:()=>void;
@@ -140,7 +142,7 @@ function RequestRow({ item, t, project, coord, rank, expanded, toggle, setCoord,
             <span className="spacer" />
             {!handed && <button className="btn small ghost" disabled={!!busy} onClick={()=>act('pin','priority',{item:item.id,operation:item.reviewPin?'unpin':'pin'})}>{item.reviewPin?'Unpin':'Review next'}</button>}
             {handed && <span className="muted small">{item.requestedAt ? 'Turn requested. Waiting for the reply to appear.' : 'Previously copied. Check the conversation in ' + tool + '.'}</span>}
-            <button className="btn small ghost" disabled={!!busy} onClick={() => act('dismiss','resolve',{item:item.id,action:'dismissed'},'Set aside.')}>Set aside</button>
+            {!handed && <button className="btn small ghost" disabled={!!busy} onClick={() => act('dismiss','resolve',{item:item.id,action:'dismissed'},'Set aside.')}>Set aside</button>}
           </div>
       </div>}
     </div>
@@ -196,6 +198,35 @@ function WaitGraph({ coord, work, openFeature, projectName }: { projectName: str
       </div>}
     </details>
   );
+}
+
+function SetAside({ project, coord, setCoord, openThread, notify }: Props) {
+  const { act, busy } = useAct(project, setCoord, notify);
+  const now = useStatusClock();
+  const threads = new Map(coord.threads.map(t => [t.id, t]));
+  const items = coord.items.filter(item => {
+    const turn = threads.get(item.threadId);
+    return turn && canRestoreRequest(turn, now, item);
+  });
+  if (!items.length) return null;
+  return <details className="coord-sec coord-aside">
+    <summary>Set aside ({items.length})</summary>
+    {items.map(item => <div key={item.id} className="coord-request">
+      <div className="request-header">
+        <button type="button" className="request-open" onClick={() => openThread(item.threadId)}>
+          <ToolTag tool={item.tool}/>
+          <span className="request-copy">
+            <strong>{item.title}</strong>
+            <span title={item.question}>{plain(item.question)}</span>
+          </span>
+        </button>
+        <button type="button" className="btn small" aria-label={'Restore to review · ' + item.title} disabled={!!busy}
+          onClick={() => act(item.id, 'resolve', { item: item.id, action: 'reopen' }, 'Restored to the review queue.')}>
+          Restore to review
+        </button>
+      </div>
+    </div>)}
+  </details>;
 }
 
 function ReviewQueue(p: Props & { waits: ThreadView[] }) {
@@ -561,7 +592,7 @@ function CoordinateBoard(props: Props) {
           <option value="review">Review old threads</option>
         </select>
         {sub === 'threads'
-          ? <h2>{waits.length ? waiting : 'No threads waiting for input'}</h2>
+          ? (waits.length || !p.scanNotice) && <h2>{waits.length ? waiting : 'No requests to review'}</h2>
           : (waits.length > 0 || sub === 'review') && <button className="link-quiet" onClick={() => setSub('threads')}>
             <Icon name="chevronLeft" size={14}/> {waits.length ? waiting : 'Review queue'}
           </button>}
@@ -569,9 +600,11 @@ function CoordinateBoard(props: Props) {
           openThread={p.openThread} decisions={()=>setSub('decisions')}/>
       </div>
       {sub === 'threads' && <>
+        {p.scanNotice}
         {waits.length > 0
           ? <ReviewQueue {...p} waits={waits} />
-          : <button className="btn small coord-sec" onClick={() => setSub('loop')}>Follow threads in Project loop <Icon name="chevronRight" size={14}/></button>}
+          : !p.scanNotice && <button className="btn small coord-sec" onClick={() => setSub('loop')}>Set up a thread loop <Icon name="chevronRight" size={14}/></button>}
+        <SetAside {...p}/>
         {p.work && <WaitGraph projectName={p.project.name} coord={p.coord} work={p.work} openFeature={p.openFeature} />}
         {reminder && reviewState.review && <div className="thread-review-reminder muted small">
           <button className="link-quiet" title={reminder.label} onClick={() => setSub('review')}>

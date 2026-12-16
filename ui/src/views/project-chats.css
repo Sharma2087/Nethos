@@ -1,6 +1,8 @@
 /* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
 /* SPDX-License-Identifier: MIT */
 
+.scan-notice { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; padding:16px 0; font-size:13px; color:var(--ink-2); }
+.chat-list > .scan-notice { padding-inline:16px; }
 .content.chats-content { overflow: hidden; padding-bottom: 16px; container-type: inline-size; }
 .project-chats { height: 100%; min-height: 0; display: grid; grid-template-columns: clamp(240px, 28%, 320px) minmax(0,1fr); border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; }
 .project-chats {

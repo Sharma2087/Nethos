@@ -11,6 +11,8 @@ An importer and an uploader are waiting on a release. You know which fixture the
 
 ## What happens at a question
 
+If you need to defer a decision, expand the request in **Coordinate → Review queue** and choose **Set aside**. Loops skip that prompt while it is set aside. Later questions remain eligible. **Set aside → Restore to review** brings a current request back. Check **Delivery history** separately for replies already queued.
+
 | Mode | What Nethos does |
 | --- | --- |
 | Monitor | Records changes and questions locally. No model calls or replies. |

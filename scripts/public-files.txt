@@ -98,6 +98,7 @@ package-lock.json
 package.json
 scripts/build.mjs
 scripts/check-guides.mjs
+scripts/check-project-views.cjs
 scripts/check-shared-context.cjs
 scripts/check-walkthrough.cjs
 scripts/demo.mjs

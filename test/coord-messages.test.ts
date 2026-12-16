@@ -85,6 +85,41 @@ test('the first Home response includes the waiting question even when the projec
   }
 });
 
+test('setting a request aside never implies delivery and only the same current prompt can be restored', async t => {
+  const f = await fixture();
+  t.after(f.restore);
+  const { canRestoreRequest, confirmedRequest } = await import('../src/core/coord/request-state');
+  f.session.status = { status: 'needs-you', reason: 'question', strength: 'single', since: f.now, seenAt: f.now, sources: [] };
+  const question = { text: 'Which one do you want?', options: ['Memory', 'Disk'] };
+  f.setTurn({ open: true, pending: { tool: 'AskUserQuestion', since: f.now, question } });
+  await f.coord.observe(f.snapshot, f.project);
+  const project = f.project.id;
+  const id = (await f.coord.view(project)).items[0].id;
+  const change = (action: 'dismissed' | 'reopen') => f.coord.resolve(project, id, action);
+  await change('dismissed');
+  const held = await f.coord.view(project);
+  assert.equal(held.threads[0].awaitingReceipt, undefined);
+  assert.equal(held.threads[0].requestClosed, true);
+  assert.equal(held.threads[0].queued, 0);
+  assert.equal(confirmedRequest(held.threads[0], f.now, held.items[0]), false);
+  assert.equal(canRestoreRequest(held.threads[0], f.now, held.items[0]), true);
+  assert.equal(canRestoreRequest(held.threads[0], f.now + 600_000, held.items[0]), false);
+  assert.equal(canRestoreRequest(held.threads[0], f.now, { ...held.items[0], threadId: 'other' }), false);
+  await change('reopen');
+  const restored = await f.coord.view(project);
+  assert.equal(confirmedRequest(restored.threads[0], f.now, restored.items[0]), true);
+  assert.equal(restored.items[0].closedAt, undefined);
+  await change('dismissed');
+  f.setTurn({ open: true, pending: { tool: 'AskUserQuestion', since: f.now + 1, question } });
+  await assert.rejects(change('reopen'), /request changed/);
+  await f.coord.observe(f.snapshot, f.project);
+  await assert.rejects(change('reopen'), /request changed/);
+  const next = await f.coord.view(project);
+  assert.equal(next.items.filter(i => i.status === 'open').length, 1);
+  assert.notEqual(next.threads[0].item, id);
+  assert.equal(next.events.some(e => e.kind === 'sent' || e.kind === 'queued'), false);
+});
+
 test('mailbox and coordinator: queue/delivery persist timeline events and wait for transcript evidence before logging decisions', async (t) => {
   const f = await fixture();
   t.after(f.restore);

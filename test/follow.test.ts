@@ -180,6 +180,8 @@ test('Following Slack: checks, marks done, and brings a thread back when someone
     const project = { id: 'p1', slug: 'harbor-test', name: 'Harbor', root: DATA };
     const snap = { projects: [project] };
     const follower = new Follower({ current: async () => snap, snapshot: snap } as never);
+    // An empty replacement must never double as a request to delete the shared token.
+    await assert.rejects(follower.saveSlackToken('p1', '  '), /Enter a Slack token/);
     // Every Slack read below goes to the local server, never to slack.com.
     let v = await follower.saveSource('p1', { kind: 'slack', channels: ['#harbor-dev'] });
     assert.equal(v.sources[0].label, '#harbor-dev');
