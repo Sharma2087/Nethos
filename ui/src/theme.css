@@ -59,15 +59,15 @@
   --ink: #f4f5f6;
   --ink-2: #c4c7cc;
   --ink-3: #a2a6af;
-  --accent: #a5baff;
-  --accent-soft: #242d43;
-  --on-accent: #141d32;
-  --action-fill: #405ed1;
-  --action-hover: #4a65d8;
+  --accent: #dedfe2;
+  --accent-soft: #333539;
+  --on-accent: var(--bg);
+  --action-fill: var(--ink);
+  --action-hover: color-mix(in srgb, var(--ink) 86%, var(--bg));
+  --action-ink: var(--bg);
   --field-surface: #131416;
   --field-edge: #696c73;
   --field-shadow: inset 0 1px 2px rgb(0 0 0 / 22%), 0 1px 0 rgb(255 255 255 / 3%);
-  --action-ink: #fff;
   --hot: #ff9471;
   --on-hot: #361c16;
   --info: #a9c4ff;
@@ -102,7 +102,7 @@
   --line-strong: rgb(240 244 250 / 24%);
   --overlay: rgb(32 33 36 / 96%);
   --side-bg: rgb(23 24 26 / 73%);
-  --sel-bg: rgb(42 51 73 / 90%);
+  --sel-bg: rgb(53 55 59 / 90%);
   --card-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 4px 16px rgb(0 0 0 / 15%);
 }
 :root[data-glass] body {
@@ -385,6 +385,7 @@ button.switch.on {
   background: var(--accent);
 }
 button.switch.on > span {
+  background: var(--on-accent);
   transform: translateX(15px);
 }
 .switch:focus-visible,
@@ -2055,28 +2056,6 @@ a.btn {
 /* Normalized delivery states on ticket charts. Axis labels also identify each state. */
 :root { --ticket-bar-neutral: #808997; --ticket-bar-blue: #3977cb; --ticket-bar-green: #228060; --ticket-bar-amber: #9a680b; }
 :root[data-scheme='dark'] { --ticket-bar-neutral: #89929f; --ticket-bar-blue: #85b5fa; --ticket-bar-green: #72c9a1; --ticket-bar-amber: #e7b861; }
-
-
-
-
-/* Shared project context. Merge review owns its neutral diff colors. */
-:root[data-scheme='dark'] dialog.sc-modal {
-  --overlay: #101623;
-  --panel: #192336;
-  --panel-2: #1b263b;
-  --hover: #243451;
-  --line: #2a3850;
-  --line-strong: #46597a;
-  --ink: #f2f6ff;
-  --ink-2: #bac7df;
-  --ink-3: #a1b1cb;
-  --accent: #a8bcff;
-  --seg-sel: #354a7c;
-  --action-fill: #4757d6;
-  --action-hover: #5262e0;
-  --field-surface: #0c1321;
-  --field-edge: #526787;
-}
 
 /* Saved reads share the same small service marks across Inbox and Overview. */
 .read-line,.inbox-routes,.read-choices { display:flex;align-items:center;gap:8px;flex-wrap:wrap; }

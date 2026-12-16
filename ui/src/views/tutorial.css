@@ -2,71 +2,90 @@
 /* SPDX-License-Identifier: MIT */
 
 .seg.help-mode {
-  display: inline-flex;
-  max-width: 100%;
-  margin-top: 8px;
+  display: inline-flex; gap: 18px; max-width: 100%; margin-top: 8px; padding: 0;
+  background: transparent; border: 0; border-radius: 0;
 }
-.seg.help-mode button { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; }
+.seg.help-mode button, .seg.help-mode button.sel {
+  display: inline-flex; align-items: center; gap: 5px; padding: 7px 0;
+  background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--ink-2);
+  border-radius: 0; box-shadow: none; font-size: 13px;
+}
+.seg.help-mode button.sel { color: var(--ink); border-bottom-color: currentColor; }
 .tutorial { margin-top: 16px; min-width: 0; overflow-wrap: anywhere; }
 .tutorial-title, .tutorial select.field { font-size: 15px; font-weight: 600; line-height: 1.35; color: var(--ink); }
 .tutorial select.field { width: 100%; min-width: 0; text-overflow: ellipsis; white-space: normal; }
 .tutorial-path { color: var(--ink-2); margin-top: 6px; font-size: 12px; line-height: 1.4; }
 .tutorial-scene {
-  margin: 12px 0;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-control);
-  background: var(--bg);
+  margin-top: 14px; border: 1px solid var(--line-strong); border-radius: var(--r-control);
+  background: var(--panel); overflow: hidden; font-variant-numeric: tabular-nums;
 }
 .tutorial-caption {
-  display: flex; align-items: center; gap: 6px;
-  border-bottom: 1px solid var(--line);
-  padding: 8px 12px; color: var(--ink); font-size: 12px; font-weight: 600;
+  display: flex; align-items: center; gap: 7px;
+  border-bottom: 1px solid var(--line); padding: 10px 14px;
+  color: var(--ink); font-size: 13px; font-weight: 600; line-height: 1.4;
 }
-.tutorial-caption span { margin-left: auto; color: var(--ink-2); font-weight: 400; }
-.tutorial-rows {
-  display: grid; grid-template-rows: repeat(3, 1fr); position: relative; margin: 6px;
+.tutorial-caption svg { flex: none; }
+.tutorial-caption span { margin-left: auto; color: var(--ink-2); font-size: 12px; font-weight: 400; white-space: nowrap; }
+.lesson-frame {
+  display: grid; align-content: center; grid-template-columns: minmax(0,1fr); box-sizing: border-box;
+  min-height: 144px; padding: 10px 14px; font-size: 13px; line-height: 1.45; color: var(--ink);
 }
-.tutorial-highlight {
-  position: absolute; inset: 0 0 auto; height: calc(100% / 3); pointer-events: none;
-  background: var(--hover); border-inline-start: 2px solid var(--ink);
-  box-sizing: border-box; border-radius: 6px;
-}
+.lesson-frame code { background: none; padding: 0; font: 12px/1.5 var(--mono); color: inherit; white-space: normal; }
+.lesson-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 7px 0; }
+.lesson-row > span:last-child { color: var(--ink-2); text-align: right; }
+.lesson-row > span[data-tone=wait] { color: var(--warn); }
+.lesson-row > span[data-tone=done] { color: var(--live); }
+.lesson-row + .lesson-row, .lesson-row + .lesson-note { border-top: 1px solid var(--line); }
+.lesson-decision { font-size: 14px; font-weight: 500; padding: 5px 0 8px; }
+.lesson-relation { font-size: 12px; color: var(--ink-2); }
+.lesson-service { display: inline-flex; vertical-align: middle; gap: 7px; align-items: center; }
+.lesson-service img { flex: none; }
+.lesson-dependency { border-inline-start: 1px solid var(--line-strong); padding-inline-start: 13px; margin: 3px 0 6px 5px; }
+.lesson-dependency .lesson-row { padding: 3px 0; }
+.lesson-dependency .lesson-row > span:last-child { flex: none; max-width: 52%; }
+.lesson-question { padding: 0 0 10px 22px; font-size: 14px; }
+.lesson-diff { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--line); padding: 10px 0 6px; }
+.lesson-diff > div + div { padding-inline-start: 12px; border-inline-start: 1px solid var(--line); }
+.lesson-diff span { display: block; margin-bottom: 5px; color: var(--ink-2); }
+.lesson-note { padding: 5px 0; }
+.lesson-note > span { font-size: 12px; color: var(--ink-2); }
+.lesson-note > div { margin-top: 2px; font-weight: 500; font-size: 14px; }
+.lesson-bars > div { display: grid; align-items: center; grid-template-columns: minmax(5em, 28%) 1fr 2.5em; gap: 10px; padding: 6px 0; }
+.lesson-bars b { font-weight: 550; text-align: end; }
+.lesson-bars span:nth-child(2) { background: var(--line); border-radius: 2px; }
+.lesson-bars i { display: block; height: 8px; background: var(--ink-2); border-radius: inherit; }
+.tutorial-rows { display: flex; gap: 5px; margin: 2px 0; }
 .tutorial-rows button {
-  position: relative;
-  display: grid; grid-template-columns: 18px minmax(0, 1fr) 16px; align-items: center; gap: 10px;
-  border: 0; border-radius: 6px; background: transparent; padding: 8px 10px;
-  font: inherit; font-size: 13px; color: var(--ink-2); text-align: left; cursor: pointer;
+  flex: 1; height: 26px; border: 0; background: transparent; padding: 0; position: relative; cursor: pointer;
 }
-.tutorial-rows button > span { display: grid; gap: 2px; line-height: 1.3; }
-.tutorial-rows strong { color: var(--ink); font-weight: 570; }
-.tutorial-rows span span { font-size: 12px; color: var(--ink-2); }
-.tutorial-rows button:hover:not([aria-current]) { background: var(--hover); }
-.tutorial-rows [aria-current], .tutorial-rows [aria-current] strong { color: var(--ink); }
-.tutorial :is(button, select):focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
-.tutorial-instruction { min-height: 6em; font-size: 14px; line-height: 1.45; }
+.tutorial-rows button::after {
+  content: ""; height: 3px; border-radius: 3px; background: var(--line-strong); position: absolute; inset: 0; margin: auto;
+}
+.tutorial-rows button[data-complete=true]::after, .tutorial-rows button:hover::after { background: var(--ink-3); }
+.tutorial-rows button[aria-current]::after { background: var(--ink); }
+.tutorial :is(button,select):focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.tutorial-instruction { min-height: 6.25em; font-size: 14px; line-height: 1.5; color: var(--ink); }
 .tutorial-instruction strong {
-  display: block; margin-bottom: 4px;
-  font-size: 12px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums;
+  display: block; margin-bottom: 4px; font-size: 12px; font-weight: 550; color: var(--ink-2); font-variant-numeric: tabular-nums;
 }
-.tutorial-controls { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.tutorial-controls { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 12px; }
 .tutorial-controls .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; gap: 5px; }
-.tutorial-controls .btn.ghost { margin-right: auto; padding-inline: 6px; }
+.tutorial .tutorial-controls .btn.primary {
+  min-width: 92px; background: var(--ink); color: var(--bg); border-color: var(--ink);
+}
+.tutorial .tutorial-controls .btn.primary:hover { background: var(--ink-2); border-color: var(--ink-2); }
 @media (max-width: 455px) {
   .tutorial-controls { gap: 4px; }
   .tutorial-controls .btn { padding-inline: 8px; }
-  .tutorial-rows button { gap: 7px; padding-inline: 7px; }
+  .tutorial-caption { flex-wrap: wrap; }
   .guide-handbook > footer { flex-wrap: wrap; gap: 6px; padding: 10px 12px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .tutorial-highlight { transition: transform 210ms cubic-bezier(.22,.75,.24,1); }
-  .tutorial-instruction div { animation: tutorial-step 170ms ease-out; }
-  @keyframes tutorial-step { from { opacity: .35; transform: translateY(3px); } }
+  .lesson-frame { animation: tutorial-step 170ms ease-out; }
+  .lesson-bars i { transform-origin: left; animation: tutorial-bars 360ms ease-out; }
+  @keyframes tutorial-step { from { opacity: .45; transform: translateY(3px); } }
+  @keyframes tutorial-bars { from { transform: scaleX(0); } }
 }
 @media (forced-colors: active) {
   .tutorial-rows button[aria-current] { outline: 2px solid Highlight; }
 }
-
-.seg.help-mode { background:transparent; border:0; border-bottom:1px solid var(--line); border-radius:0; padding:0; gap:16px; }
-.seg.help-mode button,.seg.help-mode button.sel { background:transparent; border:0; border-bottom:2px solid transparent; color:var(--ink-3); padding:8px 0; border-radius:0; box-shadow:none; font-size:13px; }
-.seg.help-mode button.sel { color:var(--ink); border-bottom-color:currentColor; }
-.tutorial .tutorial-controls .btn.primary { background:var(--ink); color:var(--bg); border-color:var(--ink); }

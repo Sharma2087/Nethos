@@ -312,7 +312,7 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
       pane==='menu' ? <div className="guide-choices">
         <button onClick={()=>{setMode('tour');}}><Icon name="layers"/><span>Take a walkthrough</span><b aria-hidden="true">→</b></button>
         <button onClick={()=>{close();explore();}}><Icon name="folder"/><span>Try sample workspace</span><b aria-hidden="true">→</b></button>
-        <button onClick={()=>read(pageTopic(context.screen),'tutorials')}><Icon name="play"/><span>Tutorials</span><b aria-hidden="true">→</b></button>
+        <button onClick={()=>read(pageTopic(context.screen),'tutorials')}><Icon name="layers"/><span>Tutorials</span><b aria-hidden="true">→</b></button>
         <button onClick={()=>startAsk()}><Icon name="message"/><span>Ask a question</span><b aria-hidden="true">→</b></button>
         <button onClick={()=>read(pageTopic(context.screen))}><Icon name="folder"/><span>Browse the handbook</span><b aria-hidden="true">→</b></button>
       </div> :

@@ -170,9 +170,9 @@ export const guideTasks: GuideTask[] = [
     match:/\b(?:tutorials?|guided sample|practice (?:a|this) task|(?:info|information|i) icon|info button|circled i)\b/i,
     why:'The circled i opens help for the view you are using. Follow a Harbor example without changing your project.',
     steps:[
-      'Select the info icon beside the project tabs. For example, open it in Sprint to see how one issue can block another.',
-      'Choose Play to advance automatically. Use Next and Back at your own pace or select a sample step directly.',
-      'Choose a different example from the tutorial menu when available. Reference shows the steps in writing. Press Escape to return to your work.',
+      'Choose the circled i. In Sprint, see the issue holding up the rollout. In Shared context, see which agent still needs the decision.',
+      'Expand How it works for the steps. Press Escape to return to your work.',
+      'For a longer example, open Guide → Tutorials. Choose a task and use Next and Back at your own pace. Reference shows the steps in writing.',
     ],
   },
   {
@@ -527,8 +527,8 @@ export const guideTasks: GuideTask[] = [
   },
   {topic:'ask',title:'Ask for a diagram or table',path:'Project → Ask',match:/\b(?:system diagram|sequence diagram|diagram with|table with|sample pie)\b/i,
     steps:['Open Ask and check the indicated project or thread scope.', 'Describe the diagram, table or chart you want. For invented values, request a labeled example.', 'While the answer is running, the working guide appears. When the answer arrives, inspect the visual and use Copy image where offered.']},
-  {topic:'plan',title:'Find help for merge order',path:'Project → Plan → Merge order → Info',figure:{file:'harbor-merge-help.png',caption:'Merge order highlights Save and check in the Harbor tutorial. Select Plan at the top to go up one level.'},match:/\b(?:merge order help|help (?:for|with) (?:the )?merge order)\b/i,
-    steps:['In any project, select the info button at the right of the tabs. Choose Play or Next in Tutorial. Choose Reference for all the instructions.', 'In Merge order, choose Plan at the top for the parent guide. Close the window or press Escape to continue.']},
+  {topic:'plan',title:'Find help for merge order',path:'Project → Plan → Merge order → Info',figure:{file:'harbor-merge-help.png',caption:'Harbor puts the API branch first. Check the pipeline on main before landing the mobile update.'},match:/\b(?:merge order help|help (?:for|with) (?:the )?merge order)\b/i,
+    steps:['In any project, select the info button at the right of the tabs. See the pipeline holding up the second branch. Expand How it works for instructions.', 'In Merge order, choose Plan at the top for the parent guide. Close the window or press Escape to continue.']},
   {topic:'ask',title:'Ask about the current merge order',path:'Project → Plan → Merge order → Ask about this plan',figure:{file:'harbor-plan-ask.png',caption:'The selected model receives the attached evidence only when you send the question. Expand Merge order to inspect the snapshot.'},match:/\b(?:ask about (?:the |this )?plan|plan snapshot|ask about (?:the )?merge order)\b/i,
     steps:['Choose Check now, then Ask about this plan. Inspect the branch order and the highlighted step.', 'Expand Merge order above the question. Edit the question and choose a provider. Remove snapshot returns to your regular draft.', 'If the plan has changed, go Back to merge order and check it again. Persistent sharing is separate and optional.']},
   {topic:'plan',title:'Follow GitLab merge requests',path:'Project → Plan → Merge order',figure:{file:'harbor-merge-order.png',caption:'Example release in Harbor. The schema landed, the API needs approval and the dashboard is waiting for step 2.'},match:/\b(?:merge requests?|MRs?|merge train|post-merge pipeline|base CI)\b/i,

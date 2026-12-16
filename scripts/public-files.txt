@@ -40,6 +40,7 @@ docs/field-guide/fonts/InstrumentSans-Regular.ttf
 docs/field-guide/front.py
 docs/field-guide/harbor.py
 docs/field-guide/images/conflict-intent.png
+docs/field-guide/images/context-help.png
 docs/field-guide/images/feature-estimate.jpg
 docs/field-guide/images/guide-answer.jpg
 docs/field-guide/images/first-look.png
@@ -97,6 +98,7 @@ package-lock.json
 package.json
 scripts/build.mjs
 scripts/check-guides.mjs
+scripts/check-shared-context.cjs
 scripts/check-walkthrough.cjs
 scripts/demo.mjs
 scripts/dev.mjs
@@ -722,6 +724,7 @@ ui/src/views/TrackerPreview.tsx
 ui/src/views/TrackerTickets.tsx
 ui/src/views/Trackers.tsx
 ui/src/views/Tutorial.tsx
+ui/src/views/TutorialScene.tsx
 ui/src/views/ViewHelp.tsx
 ui/src/views/WelcomeTour.tsx
 ui/src/views/Widget.tsx

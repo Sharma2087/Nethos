@@ -29,7 +29,7 @@ This is a static product reference. It contains no live project data and grants 
 - **Practice later.** Choose **Guide → Try sample workspace** or **Home → Explore sample workspace**. Use **Customize** first if the Home shortcut is hidden.
 - **One agent.** Open a repository or choose **Projects → + New** to map folders. Confirm the target branch in the project header. Open **Threads**, search by branch and check the latest exchange. If a thread is missing, check the selected folder, scan range and filters.
 - **Several agents.** Start in **Home → Waiting on you**. In the project, inspect **Coordinate → Review queue**. Trace the original request to its exact thread before suggesting a reply.
-- **Teach a control.** Choose the circled **i** beside the project tabs. **Play** demonstrates the current section. Use **Next** to go at your pace and **Reference** for written steps. Press Escape to return. For a Jira example choose **Guide → Tutorials → Plan → Find the blocker behind a sprint story**.
+- **Teach a control.** Choose the circled **i** to see a worked example and one next action. Expand **How it works** for instructions. Press Escape to return. For a slower walkthrough choose **Guide → Tutorials → Plan → Find the blocker behind a sprint story**.
 - **Return later.** **Guide → Take a walkthrough** replays the introduction. **Guide → Ask a question → Local handbook** gives offline directions. Restore a hidden guide in **Settings → Show guide**.
 
 ## Choose the next action
@@ -76,7 +76,7 @@ Runs last up to 12 hours, with at most 12 reviews and six reply attempts per run
 
 ## Helping someone design a widget
 
-Start with the decision the view should make easier. **Home → Ask for a widget** covers projects. **Overview → Ask for a widget** scopes the view to one project. The info button opens the tutorial. For a working HTML app without a model call, choose **Browse templates → Branch directory** in a project. Search by branch name. The total follows the search. Shared commits may count on several branches.
+Start with the decision the view should make easier. **Home → Ask for a widget** covers projects. **Overview → Ask for a widget** scopes the view to one project. The info button shows a sample result and how to get it. For a working HTML app without a model call, choose **Browse templates → Branch directory** in a project. Search by branch name. The total follows the search. Shared commits may count on several branches.
 
 **Example request** · “Show open Plan tickets by feature and status. When I select a feature, list its owners and the number of blocked tickets.” Choose **Create preview**, check **Source data** and save to the intended dashboard. The model proposes a layout and query. Nethos calculates the values from the selected source and repopulates the saved layout on refresh. Never supply invented rows to fill gaps.
 

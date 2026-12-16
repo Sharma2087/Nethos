@@ -4,6 +4,12 @@ Claude is keeping an older mobile client working. Codex is changing the billing 
 
 ![Harbor's two decisions feed a shared project brief. Claude and Codex have each checked in with this version.](../ui/public/handbook/harbor-context.png)
 
+## Has everyone seen the decision?
+
+Open the circled **i** in Shared context. In this example, Codex received the brief and Claude still needs to check in. Ask for a test result before treating the change as finished.
+
+![Shared context showing the API and mobile threads at different stages of pickup.](field-guide/images/context-help.png)
+
 ## Walk through a release
 
 1. **Choose the project.** Verify the threads and branch names in **Coordinate → Review queue**. For agent check-ins, open **Connected tools → Advanced connections and agent permissions → Set up an agent** and follow the setup for each tool. **Tell your agents to check in** has optional instructions. The desktop app must be running.

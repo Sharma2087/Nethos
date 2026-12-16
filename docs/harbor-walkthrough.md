@@ -11,7 +11,7 @@ Choose **Guide → Take a walkthrough** to replay the first launch. Jump to any 
 3. **Review the morning log.** Select the test to check its result. Select the reply to see the message that appeared in Claude. Check the next turn for actual progress.
 4. **Trace the Jira blocker.** Preview the comment for HARBOR-8. Choose **Open sample sprint**, open HARBOR-7, and follow **Blocked by** to HARBOR-8. **Open Codex question** takes you back to the original decision.
 
-For instructions on a real Jira update, choose **Back to tour** and the circled **i** beside **Plan → Sprint**. Select **Post a verified milestone to Jira**, then **Reference**. Press **Escape** to return to the tour.
+For instructions on a real Jira update, choose **Back to tour** and the circled **i** beside **Plan → Sprint**. Expand **How it works** and select **Post a verified milestone to Jira**. Press **Escape** to return to the tour.
 
 ![The sample loop matches a prewritten reply about legacy clients. The second question needs its owner.](field-guide/images/tour-loops.png)
 
@@ -50,13 +50,11 @@ Choose **Guide → Try sample workspace** to start at the sample Home screen. Fr
 
 ## Get help with one section
 
-In a project, choose the **Info** button (the circled **i**) beside the tabs. It follows the section you have open. For example, in **Plan → Sprint**, use **Tutorial** to see how a story can wait on an issue hidden by a filter.
+The circled **i** shows what you can learn from the view you have open. In **Plan → Sprint**, the example explains why a rollout is waiting. The dependency and latest comment are visible together.
 
-1. Choose **Play** to follow the animated example, or **Next** to pause at each step.
-2. Choose **Reference** for the written steps. The main reference includes **What to do** and **What to check**. Press **Escape** to return to your work.
-3. To rehearse a different task, open **Guide → Tutorials → Plan** and select **Land the API before the mobile update**. Follow the first branch through the running pipeline before deciding whether the next branch can land.
+![HARBOR-7 depends on HARBOR-8 because older clients still read the error message.](field-guide/images/guide-info.png)
 
-![The tutorial opened from the circled i beside the project tabs.](field-guide/images/guide-info.png)
+Expand **How it works** for the steps. Press **Escape** to continue where you left off. For another task, choose **Guide → Tutorials → Plan → Land the API before the mobile update**. Use **Next** to follow the first branch through the pipeline before deciding whether the next branch can land.
 
 ## Follow the same decision in a real project
 

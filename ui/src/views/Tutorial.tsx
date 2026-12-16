@@ -5,20 +5,21 @@ import { useEffect, useState } from 'react';
 import { Icon } from '../icons';
 import type { ViewSection } from './ViewHelp';
 import { preferredLesson, tutorialPath, tutorialsFor, type TutorialId, type Tutorial } from './tutorials';
+import { TutorialScene } from './TutorialScene';
 import './tutorial.css';
 
 export function HelpMode({ tutorial, change }: { tutorial: boolean; change: (value: boolean) => void }) {
   return <div className="seg help-mode" role="group" aria-label="Help format">
-    <button type="button" aria-pressed={!tutorial} className={!tutorial ? 'sel' : ''} onClick={event => { event.currentTarget.focus(); change(false); }}>Reference</button>
     <button type="button" aria-pressed={tutorial} className={tutorial ? 'sel' : ''} onClick={event => { event.currentTarget.focus(); change(true); }}>
-      <Icon name="play" size={13}/> Tutorial
+      Tutorial
     </button>
+    <button type="button" aria-pressed={!tutorial} className={!tutorial ? 'sel' : ''} onClick={event => { event.currentTarget.focus(); change(false); }}>Reference</button>
   </div>;
 }
 
 type OnExample = (lesson?: Tutorial) => void;
 
-export function TutorialPlayer({ id, preferred, active, onExample }: {
+export function TutorialSteps({ id, preferred, active, onExample }: {
   id: TutorialId; preferred?: ViewSection; active: boolean; onExample?: OnExample;
 }) {
   const lessons = tutorialsFor(id);
@@ -49,43 +50,21 @@ function LessonPicker({ lessons, initial, active, onExample }: {
           {lessons.map((lesson, i) => <option key={lesson.title} value={i}>{lesson.title}</option>)}
         </select>
       : <strong className="tutorial-title">{item.title}</strong>}
-    <Sample key={index} lesson={item} active={active}/>
+    <div className="tutorial-path">{tutorialPath(item)}</div>
+    <Sample key={index} lesson={item}/>
   </section>;
 }
 
-function Sample({ lesson, active }: { lesson: Tutorial; active: boolean }) {
-  const [step, setStep] = useState(0);
-  const [playing, setPlaying] = useState(false);
+function Sample({ lesson }: { lesson: Tutorial }) {
+  const [step, go] = useState(0);
   const last = lesson.steps.length - 1;
-  const instruction = lesson.steps[step][3];
-
-  function go(next: number) {
-    setPlaying(false);
-    setStep(next);
-  }
-
-  useEffect(() => {
-    if (!playing) return;
-    if (!active || document.hidden) {
-      setPlaying(false);
-      return;
-    }
-    const pause = () => { if (document.hidden) setPlaying(false); };
-    document.addEventListener('visibilitychange', pause);
-    // Leave time to read a longer instruction. The last step stays visible.
-    const timer = window.setTimeout(() => {
-      if (step + 1 === last) setPlaying(false);
-      setStep(step + 1);
-    }, Math.max(5000, instruction.split(/\s+/).length * 350));
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', pause);
-    };
-  }, [active, playing, step, last, instruction]);
-
+  const [icon, label, , instruction] = lesson.steps[step];
   return <>
-    <div className="tutorial-path">{tutorialPath(lesson)}</div>
-    <div className="tutorial-scene" role="group" aria-label="Harbor sample steps" onKeyDown={event => {
+    <div className="tutorial-scene" aria-label="Fictional Harbor project" role="group">
+      <div className="tutorial-caption"><Icon name={icon} size={15}/>{label}<span>Harbor · Sample</span></div>
+      <div className="lesson-frame" key={step}><TutorialScene lesson={lesson} step={step}/></div>
+    </div>
+    <div className="tutorial-rows" role="group" aria-label="Sample steps" onKeyDown={event => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
       event.stopPropagation();
@@ -95,32 +74,18 @@ function Sample({ lesson, active }: { lesson: Tutorial; active: boolean }) {
       go(next);
       buttons[next].focus();
     }}>
-      <div className="tutorial-caption"><Icon name="folder" size={14}/> Harbor <span>Fictional project</span></div>
-      <div className="tutorial-rows">
-        <div className="tutorial-highlight" style={{ transform: 'translateY(' + step * 100 + '%)' }}/>
-        {lesson.steps.map(([icon, label, example], i) =>
-          <button type="button" key={label} aria-current={step === i ? 'step' : undefined} onClick={() => go(i)}>
-            <Icon name={icon} size={18}/>
-            <span><strong>{label}</strong><span>{example}</span></span>
-            {i === step && <Icon name="chevronRight" size={16}/>}
-          </button>)}
-      </div>
+      {lesson.steps.map(([, name], i) =>
+        <button type="button" key={name} aria-label={'Step ' + (i + 1) + ', ' + name} title={name}
+          aria-current={step === i ? 'step' : undefined} data-complete={i < step} onClick={() => go(i)}/>)}
     </div>
     <div className="tutorial-instruction" role="status" aria-atomic="true">
       <strong>Step {step + 1} of {lesson.steps.length}</strong>
-      <div key={step}>{instruction}</div>
+      <div>{instruction}</div>
     </div>
     <div className="tutorial-controls">
-      <button type="button" className="btn ghost" onClick={() => {
-        if (step === last) setStep(0);
-        setPlaying(!playing);
-      }}>
-        <Icon name={playing ? 'pause' : step === last ? 'refresh' : 'play'} size={15}/>
-        {playing ? 'Pause' : step === last ? 'Replay' : 'Play'}
-      </button>
-      <button type="button" className="btn" disabled={step === 0} onClick={() => go(step - 1)}>Back</button>
-      <button type="button" className="btn primary" disabled={step === last} onClick={() => go(step + 1)}>
-        Next <Icon name="chevronRight" size={14}/>
+      <button type="button" className="btn ghost" disabled={step === 0} onClick={() => go(step - 1)}>Back</button>
+      <button type="button" className="btn primary" onClick={() => go(step === last ? 0 : step + 1)}>
+        {step === last ? 'Start over' : 'Next'} <Icon name={step === last ? 'refresh' : 'chevronRight'} size={14}/>
       </button>
     </div>
   </>;

@@ -1,6 +1,6 @@
 # Use and share interactive widgets
 
-Open **Home → Ask for a widget** across projects or **Overview → Ask for a widget** for one project. Choose the info button for a short tutorial or the written reference. Both dashboard examples work with sample data before you connect a tool or choose a model.
+Open **Home → Ask for a widget** across projects or **Overview → Ask for a widget** for one project. The info button shows a release chart on Home and a searchable branch list on Overview. Expand **How it works** for the steps. Both dashboard examples work with sample data before you connect a tool or choose a model.
 
 ## Try a dashboard
 

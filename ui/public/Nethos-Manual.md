@@ -77,11 +77,11 @@ The examples never send messages, start a real loop or write to Jira. [See the o
 
 ### Use the info button
 
-The circled **i** explains the current section. Look beside the project tabs, or in the header on Home and Connected tools. For example, open **Plan → Sprint** and select **Info**. The tutorial shows how to find a blocker even when the issue list only shows stories in **To do**.
+The circled **i** opens a worked example for the current view. Start with the result, then use the action below it. Expand **How it works** for the steps. **Escape** takes you back to your work.
 
-- **Tutorial** shows an example. **Play** moves the highlight automatically. Use **Back** and **Next** at your own pace. Selecting a step pauses playback. With a step focused, use the left and right arrow keys.
-- **Reference** gives written instructions for the selected example. The main reference separates **What to do** from **What to check**. **Escape** returns to your project. The sample controls leave your accounts, threads and branches alone.
-- **Guide → Tutorials** lets you choose another page. Under **Plan**, try **Find the blocker behind a sprint story**. For real setup, see [Follow your Jira sprint](#follow-your-jira-sprint).
+- **Plan → Sprint** shows why HARBOR-7 is waiting, even with its blocker outside the current filter. Follow **Blocked by** to read the comment on HARBOR-8.
+- **Coordinate → Shared context** shows one decision shared with two agents. Codex received the brief. Claude still needs to check in. To verify implementation, check the test result.
+- **Guide → Tutorials** lets you practice at your own pace. Choose **Plan → Find the blocker behind a sprint story**. Use **Next** and **Back**, or focus a step and press the left or right arrow. **Reference** gives written instructions. For real setup, see [Follow your Jira sprint](#follow-your-jira-sprint).
 
 ### Choose the right kind of help
 
@@ -271,7 +271,7 @@ When available, **Merge first… → Mark first** gives the selected branch prio
 Select **Ask across projects** in the Home toolbar to ask a question about your projects. *Pin to Home* keeps an answer as
 a brief that rewrites itself.
 
-**Try a dashboard.** Open **Ask for a widget** on Home or a project’s Overview. The info button beside the title opens **Tutorial** and **Reference**. In **Release blockers**, select **Blocked** to see owners. In **Agent workload**, choose **Waiting → Codex** to see three sample threads on `api/sessions`. Choose **Preview with my data** or **Preview with project data**, check **Source data**, then save.
+**Try a dashboard.** Open **Ask for a widget** on Home or a project’s Overview. The info button shows a sample result. Expand **How it works** for instructions. In **Release blockers**, select **Blocked** to see owners. In **Agent workload**, choose **Waiting → Codex** to see three sample threads on `api/sessions`. Choose **Preview with my data** or **Preview with project data**, check **Source data**, then save.
 
 ### Build a small HTML app
 

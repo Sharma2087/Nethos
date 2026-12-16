@@ -163,17 +163,15 @@ app.whenReady().then(async () => {
   await click('.tour-preview');
   await has('.tour-detail','pipeline passed');
   await click('.tour-example-tabs > .view-info');
-  await visible('.view-help-dialog[open] .tutorial');
-  await capture('info','.view-help-dialog[open]');
-  await click('.view-help-dialog[open] .tutorial-rows button');
-  await run(()=>document.querySelector('.view-help-dialog[open] .tutorial-rows button').focus());
-  await key('Right');
-  await has('.view-help-dialog[open] .tutorial-instruction','Step 2 of 3');
-  await button('Reference','.view-help-dialog[open]');
-  await has('.view-help-dialog[open] .view-help-reference','What to check');
-  await button('Tutorial','.view-help-dialog[open] .help-mode');
+  const info='.view-help-dialog[open]';
+  await has(info+' h2','See why a story is waiting');
+  await has(info+' .help-example','HARBOR-8');
+  await has(info+' .help-action','Blocked by');
+  assert.equal(await run(q=>!!document.querySelector(q+' .help-steps[open], '+q+' .tutorial-controls'),info),false);
+  await capture('info',info);
+  await click(info+' .help-steps summary');
   assert.ok(await run(()=>{
-    const pick=document.querySelector('.view-help-dialog[open] select[aria-label="Choose tutorial"]');
+    const pick=document.querySelector('.view-help-dialog[open] select[aria-label="Choose example"]');
     const lesson=Array.from(pick.options).find(o=>o.text==='Post a verified milestone to Jira');
     if(!lesson)return false;
     pick.value=lesson.value;
@@ -181,8 +179,7 @@ app.whenReady().then(async () => {
     return true;
   }));
   await has('.view-help-dialog[open] .tutorial-path','Jira updates');
-  await button('Reference','.view-help-dialog[open] .help-mode');
-  await has('.view-help-dialog[open] .tutorial-reference','Post comment');
+  await has(info+' .help-steps','Post comment');
   await key('Escape');
   assert.equal(await run(()=>!!document.querySelector('.view-help-dialog[open]')),false,'escape closes nested help');
   await visible('.welcome-tour[open]');
@@ -210,6 +207,13 @@ app.whenReady().then(async () => {
     await scene(label);
     await checkSize('.welcome-tour,.tour-nav,.tour-body,.tour-example,.tour-list button,.tour-actions');
     if(label==='Overnight loops')await capture('narrow');
+    if(label==='Jira'){
+      await click('.tour-example-tabs > .view-info');
+      await checkSize(info+', '+info+' .lesson-frame, '+info+' .help-action');
+      await click(info+' summary');
+      await checkSize(info+', '+info+' .help-steps, '+info+' .field');
+      await key('Escape');
+    }
   }
   win.setContentSize(1160,830);
   nativeTheme.themeSource='dark';
@@ -251,11 +255,13 @@ app.whenReady().then(async () => {
   await has('.sample-recipient','HARBOR-8');
   await button('Plan','.sample-steps');
   await click('.sample-steps > .view-info');
-  await has('.view-help-dialog[open] h2','Sprint');
-  await button('Play','.view-help-dialog[open] .tutorial-controls');
-  await has('.view-help-dialog[open] .tutorial-instruction','Step 2 of 3');
-  await button('Pause','.view-help-dialog[open] .tutorial-controls');
-  await button('Reference','.view-help-dialog[open]');
+  await has(info+' .view-help-location','Sprint');
+  await has(info+' .help-example','error.message');
+  await click(info+' [aria-label="About Plan"]');
+  await has(info+' .help-action','Features');
+  await click(info+' .view-help-return');
+  await has(info+' .help-example','HARBOR-7');
+  await checkSize(info+', '+info+' .lesson-frame');
   await key('Escape');
   await click('.sample-switch');
   await has('.sample-plan-totals','7 of 12');
@@ -315,8 +321,20 @@ app.whenReady().then(async () => {
       if(j>0)await run(idx=>{const select=document.querySelector('.guide-handbook .tutorial select');select.selectedIndex=idx;select.dispatchEvent(new Event('change',{bubbles:true}));},j);
       await visible('.guide-handbook .tutorial-rows button');
       await has('.guide-handbook .tutorial-instruction','Step 1 of 3');
-      await button('Next','.guide-handbook .tutorial-controls');
-      await button('Next','.guide-handbook .tutorial-controls');
+      const frames = [];
+      for(let step=0;step<3;step++){
+        if (i===1 && !j && step===1) {
+          await run(()=>document.querySelector('.guide-handbook .tutorial-rows button').focus());
+          await key('Right');
+          await has('.guide-handbook .tutorial-instruction','Step 2 of 3');
+        } else if(step) await button('Next','.guide-handbook .tutorial-controls');
+        if (step===1 && frames[0].includes('feature/api-compat') && frames[0].includes('Candidate'))
+          await capture('merge-help','.guide-handbook .tutorial');
+        await checkSize('.guide-handbook .lesson-frame, .guide-handbook .tutorial-caption');
+        frames.push(await run(()=>document.querySelector('.guide-handbook .lesson-frame').innerText.trim()));
+      }
+      assert.ok(frames.every(Boolean) && new Set(frames).size===3,'Distinct sample frames for page '+i+' lesson '+j);
+      if(frames[0].includes('1 conflict'))await capture('health-example','.guide-handbook .tutorial');
       await has('.guide-handbook .tutorial-instruction','Step 3 of 3');
       lessons++;
     }
@@ -337,13 +355,14 @@ app.whenReady().then(async () => {
   await visible('.sample-workspace');
   await button('Exit sample','.sample-workspace');
   await click('.home-toolbar .view-info');
-  await has('.view-help-dialog[open] h2','Home');
+  await has(info+' .view-help-location','Home');
+  await has(info+' .help-example','Needs you');
+  await capture('home-help',info);
   await click('.view-help-dialog[open] [aria-label="Close view help"]');
   await click('[data-guide="tools"]');
   await click('.view-info[aria-label="About Connected tools"]');
-  await has('.view-help-dialog[open] h2','Connected tools');
-  await button('Reference','.view-help-dialog[open]');
-  await has('.view-help-reference','Preview a read');
+  await has(info+' .view-help-location','Connected tools');
+  await has(info+' .help-action','Preview a read');
   await key('Escape');
   await click('[data-guide="home"]');
   await win.loadURL(server.url);
@@ -360,10 +379,12 @@ app.whenReady().then(async () => {
   },text);
   await draftWidget('A searchable branch list');
   await click('.widget-maker [aria-label="About Widgets"]');
-  await has('.view-help-dialog[open] .tutorial-instruction','Branch directory');
-  await capture('widget-help','.view-help-dialog[open]');
-  await button('Reference','.view-help-dialog[open] .help-mode');
-  await has('.view-help-dialog[open] .view-help-reference','Source data');
+  await has(info+' .help-action','Release blockers');
+  await has(info+' .help-example','9 blocked');
+  await capture('widget-help',info);
+  await click(info+' .help-steps summary');
+  await has(info+' .help-steps','Source data');
+  assert.ok(await run(q=>!document.querySelector(q).innerText.includes('Branch directory'),info));
   await key('Escape');
   assert.equal(await run(()=>document.querySelector('.widget-maker[open] .wm-ask textarea')?.value),'A searchable branch list');
   assert.equal(await run(()=>!!document.querySelector('.view-help-dialog[open]')),false);
@@ -385,6 +406,7 @@ app.whenReady().then(async () => {
   await capture('widget-canvas','.wc-demo');
   await key('Escape');
   console.log('Interactive widget examples passed');
+  await require('./check-shared-context.cjs')({dir, nativeTheme, run, until, visible, click, has, key, checkSize, capture});
   assert.deepEqual(failures,[]);
   console.log('Walkthrough passed');
 }).catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{server?.close();app.exit(process.exitCode||0);});

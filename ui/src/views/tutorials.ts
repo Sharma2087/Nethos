@@ -51,7 +51,7 @@ const pages: Record<GuideTopic, Lesson> = {
     ['compare','Changes','2 files · error handler and test','Look for the old error format and the test that protects it. Matching patches can have different commit IDs.'],
     ['message','Threads','Codex · API compatibility migration','Open the linked conversation and compare the original request with the patch.']),
   health: lesson('Investigate a branch conflict',
-    ['compare','Merge conflicts','API and mobile · 1 conflicting file','Under Branch risks, choose All risks → Merge conflicts. Expand the pair. Each branch could still merge cleanly with main on its own.'],
+    ['compare','Merge conflicts','API and mobile · 1 conflicting file','Under Branch risks, choose All risks → Merge conflicts. These two branches conflict. Check each branch against main separately.'],
     ['document','src/errors.ts','Two edits to the same error handler','Select the file to inspect both changes locally. Compare each with the common ancestor before involving a reviewer.'],
     ['merge','Review both branches','Keep the old format for older clients','Review with Claude Code or Codex shares excerpts with that provider. Verify its recommendation with tests on the combined code.']),
   ask: lesson('Ask what is blocking the rollout',
@@ -59,9 +59,9 @@ const pages: Record<GuideTopic, Lesson> = {
     ['message','Ask','What still needs mobile sign-off?','Draft a question about one decision. Check the provider and included context before sending.'],
     ['search','Deep','Check the cited branch and ticket','Choose Deep for more evidence. Compare the answer with the ticket and latest branch state.']),
   widgets: lesson('Build a searchable HTML app',
-    ['layers','Create preview','Find a branch by name','On Overview, ask “Build a searchable HTML list of branches and their commits ahead of the base.” Choose Create preview. To skip the model, use Browse templates → Branch directory.'],
-    ['search','Chart & HTML','feature/api-compat · 3 ahead','Search for a branch and verify the count in Source data. To change the layout yourself, open Chart & HTML → Edit HTML. Choose Preview layout to check your changes.'],
-    ['refresh','Widget settings','Refresh on source change','Under Widget settings → Refresh, select When source data changes. Choose Add to Overview. Nethos saves the layout and updates the counts from each new scan.']),
+    ['layers','Create preview','Find a branch by name','Try Browse templates → Branch directory. Or ask for a searchable HTML list of branches and commits ahead of main, then choose Create preview.'],
+    ['search','Chart & HTML','feature/api-compat · 3 ahead','Search for “api” and verify the count in Source data. To change the layout, choose Chart & HTML → Edit HTML, then Preview layout.'],
+    ['refresh','Widget settings','Refresh on source change','Set Refresh to When source data changes. Choose Add to Overview. After the next scan, the count updates in the saved layout.']),
   usage: lesson('Read the weekly allowance',
     ['sidebar','Sources','Codex · Weekly','Expand Sources and choose the account balance. This limit covers the account across projects.'],
     ['activity','Weekly window','38% remaining · observed 09:10','Compare the observation and reset times. Last known may be out of date.'],
@@ -86,9 +86,9 @@ function detail(page: GuideTopic, path: string, sample: Lesson) {
 
 const sections = {
   sprint: detail('plan','Sprint',lesson('Find the blocker behind a sprint story',
-    ['story','To do','HARBOR-7 · Roll out API v2 · 3 SP','Choose To do. One story matches. Progress still covers all three issues in the sprint, including the completed one.'],
-    ['bug','Blocked by HARBOR-8','In progress · 2 SP','Open HARBOR-7 and select HARBOR-8. Check the description, recent comments and any branch mentioning the key. SP means story points.'],
-    ['chevronLeft','Back to HARBOR-7','Waiting for the compatibility fix','Return to the filtered list. For a wider review, choose All, then Filters → Dependencies & flags → Blocking others.'])),
+    ['story','To do','HARBOR-7 · Roll out API v2 · 3 SP','Choose To do. Only the rollout story matches. The sprint total still counts all three issues.'],
+    ['bug','Blocked by HARBOR-8','In progress · 2 SP','Open HARBOR-7 and follow its blocker, HARBOR-8. Read the latest comment before asking for an update.'],
+    ['chevronLeft','Back to HARBOR-7','Waiting for the compatibility fix','Return to the story. To find other blockers, choose All, then Filters → Dependencies & flags → Blocking others.'])),
   threads: detail('coordinate','Review queue',lesson('Prioritize a waiting thread',
     ['message','Review queue','Codex · Keep the old error format?','Read the question, then check which other work is waiting on the answer.'],
     ['branch','Confirm a dependency','Mobile rollout needs the API decision','Confirm only if that thread needs this exact answer. Two threads can share a feature and still work independently.'],
@@ -109,6 +109,10 @@ const sections = {
     ['activity','All events','09:12 · Codex asked about API v2','Find the event by time and thread name. Note the question that started the handoff.'],
     ['message','Mobile compatibility','09:26 · Claude reported a constraint','Search for the related event from the other thread. Older clients still use the original error format.'],
     ['check','Replies to questions','09:40 · Answer recorded','Use this filter for replies sent through Nethos. Open the branch separately to verify the change landed.'])),
+  context: detail('coordinate','Shared context',lesson('Share a decision and check who received it',
+    ['layers','Set goal','Keep older mobile clients working','Set a goal for the project. Before changing the API, find out which fields the mobile app still reads.'],
+    ['message','Ask a thread','Which field does mobile read?','Ask the mobile thread. Review its reply and share the decision to keep error.message for older clients.'],
+    ['check','Check-ins','Keep error.message for older clients.','Codex has the decision. Claude will get it at the next check-in. Look for a passing client test before calling the work done.'])),
   decisions: detail('coordinate','History → Replies to questions',lesson('Share one reviewed decision',
     ['search','Replies to questions','Search for “mobile”','Find the sent reply and open its thread. Make sure the constraint still applies.'],
     ['layers','Share with project…','Keep the old format for older clients.','Share only the decision that future threads need. Review the brief in Shared context.'],
@@ -178,8 +182,8 @@ const extras = {
     ['check','Save without starting','Draft · 2 threads','Save the draft. Review the map and completion check before starting a preview.'])),
   help: detail('home','',lesson('Use the info icon while you work',
     ['info','Info','Harbor · Plan → Sprint','In a project, choose the circled i beside the tabs. It explains the view you are using, including what its numbers count.'],
-    ['play','Tutorial','Follow a blocker in three steps','Choose Play or follow one step at a time with Next. The examples use fictional work and leave your project unchanged.'],
-    ['document','Reference','Return to the same sprint','Choose Reference for the steps in writing. Press Escape to close help and continue where you left off.'])),
+    ['story','Harbor example','Follow a blocker in three steps','Read the sample and the action below it. Expand How it works for the steps. The example leaves your project unchanged.'],
+    ['document','How it works','Return to the same sprint','Press Escape to continue where you left off. For another example, open Guide → Tutorials and choose Plan.'])),
   priority: detail('chats','Merge first',lesson('Hold other merges while the API lands',
     ['branch','Merge first…','feature/api-compat → main','Open the API thread. If the branch is eligible, choose Merge first… and verify both branch names.'],
     ['check','Mark first','Other agents can keep working','Confirm the priority. Nethos holds other merge candidates and tells connected agents at check-in. Git remains unlocked.'],
@@ -212,15 +216,13 @@ const extras = {
     ['document','Browse Markdown files','main · docs/plan.md','In the local source setup, browse the base branch for the document that lists the tickets.'],
     ['check','Markdown files','plan.md → design.md','Choose the ticket ledger. Keep the design document linked as supporting material.'],
     ['search','Preview scope','3 tickets · 13 points','Verify that ticket headings or table rows and points were recognized before applying.'])),
-  context: detail('coordinate','Shared context',lesson('Ask a thread before sharing a constraint',
-    ['layers','Edit brief','Goal · keep older clients working','Set the project goal. Check the branch and the current shared decisions.'],
-    ['message','Ask a thread','Claude · Which format does mobile use?','Choose the connected mobile thread. A queued question needs a check-in before a reply can arrive.'],
-    ['check','Check-ins','Codex received the reviewed brief','Review the reply before sharing. Use check-ins to see which threads received this version.'])),
   integration: detail('coordinate','Project loop → Intelligent integration',lesson('Check a candidate before merging',
     ['branch','Check readiness','API v2 · legacy support','Select two finished branches. Verify both objectives and the exact revisions before proceeding.'],
     ['compare','Build and test locally','Legacy behavior · regression test','Review the proposed scope and checks before opting in. Conflicting requirements need a human decision.'],
     ['check','Check combined CI','Combined commit · CI pending','Compare the candidate with both goals. Local checks alone cannot confirm the combined commit passed CI.'])),
 };
+
+export const homeWidgetLessons = [extras.canvas, extras.commits, extras.widgetData, extras.studio];
 
 export type TutorialId = GuideTopic | ViewSection;
 export function tutorialsFor(id: TutorialId) {
@@ -230,7 +232,7 @@ export function tutorialsFor(id: TutorialId) {
     if (id === 'rules') return [current, sections.loop];
     if (id === 'sprint') return [current, extras.jira, extras.jiraUpdates];
     if (id === 'trackers') return [current, extras.jira, extras.linear, extras.markdown];
-    if (id === 'decisions') return [current, extras.context];
+    if (id === 'decisions') return [current, sections.context];
     return [current];
   }
   const page = id as GuideTopic;
@@ -241,6 +243,15 @@ export function tutorialsFor(id: TutorialId) {
 }
 
 export type Tutorial = ReturnType<typeof detail>;
+export type ExampleId = GuideTopic | keyof typeof sections | keyof typeof extras;
+
+// Detail lessons are shared between their info dialog and the handbook.
+const exampleIds = new Map<Tutorial, ExampleId>(
+  Object.entries({...sections, ...extras}).map(([key, item]) => [item, key as ExampleId]),
+);
+export function exampleId(item: Tutorial): ExampleId {
+  return exampleIds.get(item) ?? item.page;
+}
 
 // Ignore a stale section reported while the project switches tabs.
 export function preferredLesson(lessons: Tutorial[], section?: ViewSection) {

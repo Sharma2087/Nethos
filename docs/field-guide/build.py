@@ -55,24 +55,24 @@ def sample():
 
 def info():
     page = "info"
-    t = start(page, "Get help where you are",
-              "In a project, choose the circled <b>i</b> beside the tabs. It follows the view you’re using, so you can learn one task without leaving your place.")
-    left = shot(t, "guide-info.png", "The tutorial uses a fictional example. Follow the highlight one step at a time.", width=252, max_height=324)
-    x, w = LEFT+276, WIDTH-276
-    y = group(t, "For a quick explanation",
-              "Choose <b>Reference</b>. Read what the view covers or review the selected tutorial as written steps.",x,w)
-    y = group(y, "To see the steps",
-              "Choose <b>Tutorial</b>. If a list appears, pick a task. Choose <b>Play</b> to watch or <b>Next</b> to move at your own pace.",x,w)
-    y = group(y, "To inspect one step",
-              "Select a sample row to pause. With the row focused, press the left or right arrow to move. Use <b>Back</b> to revisit a step.",x,w)
-    y = group(y, "To try it for real",
-              "Close help. Check the project and branch again before acting. Practicing in the tutorial changes only the example.",x,w)
-    t = max(y,left)+12
+    t = start(page, "See why a story is waiting",
+              "In <b>Plan → Sprint</b>, choose the circled <b>i</b>. The example shows a blocker outside the current filter. You can see the reason without switching boards.")
+    left = shot(t, "guide-info.png", "HARBOR-7 is waiting for HARBOR-8. The latest comment explains which client needs the old response.", width=274)
+    x, w = LEFT+294, WIDTH-294
+    y = group(t, "Follow the blocker",
+              "Open the story and choose <b>Blocked by</b>. Read the latest comment before asking someone for an update.",x,w)
+    y = group(y, "See the steps",
+              "Expand <b>How it works</b>. Use the menu to choose another task, such as <b>Post a verified milestone to Jira</b>.",x,w)
+    y = group(y, "Return to work",
+              "Press <b>Escape</b>. Your place in the sprint stays the same.",x,w)
+    t = max(y,left)+14
     info_icon(LEFT, t-1)
-    t = group(t, "Try it on a blocked story",
-              "In the opening tour, choose <b>Jira</b>. Select the circled <b>i</b> beside <b>Plan → Sprint</b>. Follow HARBOR-7 to its blocker. Then choose <b>Post a verified milestone to Jira</b> from the tutorial list. The example sends nothing to Jira. " + see("jira-updates"), LEFT+34, WIDTH-34)
-    note(t, "If you don’t have a project yet",
-         "Choose <b>Guide → Tutorials</b> from the main window. For a specific how-to question, choose <b>Guide → Ask a question → Local handbook</b>. " + see("guide-and-usage"))
+    t = group(t, "The example follows the view",
+              "In <b>Coordinate → Shared context</b>, the same button shows which agent received a decision. On <b>Home → Ask for a widget</b>, it shows which feature has the most blocked tickets.", LEFT+34, WIDTH-34)
+    t = group(t, "Practice with a sample",
+              "Choose <b>Guide → Tutorials → Plan</b> and select <b>Find the blocker behind a sprint story</b>. Use <b>Next</b> and <b>Back</b> at your own pace. Choose <b>Reference</b> for written instructions.")
+    note(t, "Before you connect anything",
+         "The examples use fictional projects. You can explore them without a Jira account. For a real issue update, check the destination and the proposed comment first. " + see("jira-updates"))
     foot(page)
 
 
@@ -136,21 +136,20 @@ def shared_context():
     t = start(page, "Share a project decision", "Codex has the compatibility rule. Claude needs it for the tests and Cursor needs it for the client guide. Share it once, then check who received it.")
     t = step(t, 1, "Name the behavior to protect", "Open <b>Coordinate → Shared context</b>. Choose <b>Set goal</b> or <b>Edit brief</b>. In Harbor, the goal is to ship API v2 while preserving the error format for older clients.")
     t = step(t, 2, "Share one verified answer", "In <b>Coordinate → History</b>, filter by <b>Replies to questions</b>. Open an answer, choose <b>Share with project…</b>, check the wording, then choose <b>Share decision</b>.")
-    t = note(t, "Harbor’s decision", "“Send the new format only when the request includes the API v2 header. Without the header, return the original error format. Test both requests before rollout.”")
-    t = step(t, 3, "See who picked it up", "Open <b>Check-ins</b> in <b>Shared context</b>. Look for the current version of the brief. Here is how to read three different outcomes in Harbor.")
-    t = choice_table(t, ("Thread", "Evidence and next step"), [
-        ("Codex · Migration", "Received this version. Check that both paths exist in the change before reviewing the release."),
-        ("Claude · Tests", "Last checked in before this decision. Ask for test results once the new brief reaches the thread."),
-        ("Cursor · Guide", "No check-in recorded. Read the guide changes directly to see which response format they describe."),
-    ])
-    group(t, "Ask for the missing evidence", "In <b>Shared context</b>, choose <b>Ask a thread</b> and ask which test covers the older client. The request waits for the named thread’s next check-in. Open <b>Requests → Review reply</b> and compare it with the test result before sharing.")
+    t = step(t, 3, "See who picked it up", "Open <b>Shared context</b> and check who received this version. The circled <b>i</b> shows an example.")
+    left = shot(t, "context-help.png", "Codex received the brief. Claude still needs to check in.", width=276)
+    x, w = LEFT+296, WIDTH-296
+    y = group(t, "Codex received it", "Check that requests with the API v2 header get the new format. Older clients still need the original response.",x,w)
+    y = group(y, "Claude is waiting", "Use <b>Ask a thread</b> to request the legacy test result. The question waits for Claude’s next check-in.",x,w)
+    t = max(y,left)+12
+    group(t, "Verify the outcome", "In <b>Requests → Review reply</b>, compare the reply with the test output. If a thread has never checked in, inspect its changes directly before relying on them.")
     foot(page)
 
 
 def widget_app():
     page = "widget-app"
     t = start(page, "Build an interactive HTML app",
-              "Which branches need a reply? Open <b>Home → Ask for a widget → Agent workload</b>. Choose <b>Waiting</b>, then <b>Codex</b>. The info button opens the tutorial.")
+              "Which branches need a reply? Open <b>Home → Ask for a widget → Agent workload</b>. Choose <b>Waiting</b>, then <b>Codex</b>. The info button shows a worked example.")
     left = shot(t, "widget-canvas.png", "Three of the six waiting threads are in Codex. All three report the same branch.", width=278)
     x = LEFT + 298
     y = group(t, "Try your own data",

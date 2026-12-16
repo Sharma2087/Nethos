@@ -7,6 +7,7 @@ import type { SharedAction, SharedView } from '../../../src/core/shared-context'
 import { Icon } from '../icons';
 import { ago } from '../format';
 import { Spinner, toolLabel } from '../bits';
+import { ViewHelp } from './ViewHelp';
 import './shared-context.css';
 
 interface Props {
@@ -52,6 +53,7 @@ export function SharedContext({ project, threads, selected, clearSelection, open
   const questions = state?.questions ?? [];
   const available = eligible.filter((t) => !questions.some((q) => q.thread === t.id && q.id !== request));
   const inRequests = requestsOnly && questions.length > 0;
+  const emptyBrief = !inRequests && !hasBrief && !state?.receipts.length;
   const approvals = questions.filter((q) => q.reply && !q.unavailable).length;
   const stale = questions.filter((q) => q.unavailable || (!q.reply && q.earlierBrief)).length;
   const duplicate = !!state?.pins.some((pin) => pin.text === text.trim());
@@ -155,8 +157,9 @@ export function SharedContext({ project, threads, selected, clearSelection, open
   useEffect(() => {
     if (!open) return;
     const d = dialog.current;
-    if (!confirm) d?.querySelector('.modal-body')?.scrollTo(0, 0);
-    d?.querySelector<HTMLElement>('[data-focus]')?.focus();
+    const body = d?.querySelector(':scope > .modal-body');
+    if (!confirm) body?.scrollTo(0, 0);
+    body?.querySelector<HTMLElement>('[data-focus]')?.focus();
   }, [open, mode, confirm, inRequests]);
 
   function reset() {
@@ -205,7 +208,7 @@ export function SharedContext({ project, threads, selected, clearSelection, open
           ? 'Nethos could not confirm the save. Refresh before trying again.'
           : (e as Error).message
       );
-      dialog.current?.querySelector('.modal-body')?.scrollTo(0, 0);
+      dialog.current?.querySelector(':scope > .modal-body')?.scrollTo(0, 0);
     } finally {
       saving.current = false;
       wait(false);
@@ -256,7 +259,38 @@ export function SharedContext({ project, threads, selected, clearSelection, open
       {name(id)}
     </button>
   );
-  const sharing = 'Set a shared goal and pin decisions for Project Ask and connected threads. Threads receive the brief at check-in. A workflow uses only the copy you select.';
+  const sharing = 'Project Ask uses this brief. Connected threads receive it at their next check-in. Workflows use only the copy you select.';
+  function browseReplies() {
+    close();
+    decisions();
+  }
+  const actions = state && (
+    <>
+      <button
+        className={hasBrief || inRequests ? 'btn small' : 'btn small primary'}
+        data-focus={emptyBrief || undefined}
+        disabled={busy || !!confirm}
+        onClick={() => {
+          report('');
+          aim(state.goal);
+          write(state.description);
+          edit('brief');
+          say('');
+        }}
+      >
+        {state.goal || state.description ? 'Edit brief' : 'Set goal'}
+      </button>
+      {eligible.length > 0 && (
+        <button
+          className={hasBrief && !inRequests ? 'btn small primary' : 'btn small'}
+          disabled={busy || !!confirm || questions.length >= 4 || !available.length}
+          onClick={() => askThread()}
+        >
+          <Icon name="message" size={15} /> Ask a thread
+        </button>
+      )}
+    </>
+  );
   return (
     <>
       <button
@@ -281,10 +315,11 @@ export function SharedContext({ project, threads, selected, clearSelection, open
       </button>
       {open && (
         <dialog
-          className={mode ? 'modal sc-modal sc-editing' : 'modal sc-modal'}
+          className={mode ? 'modal sc-modal sc-editing' : emptyBrief ? 'modal sc-modal sc-start' : 'modal sc-modal'}
           ref={dialog}
           aria-labelledby="sc-title"
           onCancel={(e) => {
+            if (e.target !== e.currentTarget) return;
             e.preventDefault();
             close();
           }}
@@ -305,6 +340,7 @@ export function SharedContext({ project, threads, selected, clearSelection, open
                 <Icon name="refresh" />
               </button>
             )}
+            <ViewHelp tab="coord" selected="context" project={project.name} />
             <button
               className="btn small ghost"
               disabled={busy}
@@ -359,24 +395,23 @@ export function SharedContext({ project, threads, selected, clearSelection, open
                         value={goal}
                         onChange={(e) => aim(e.target.value)}
                         maxLength={160}
-                        placeholder="Ship API v2 without breaking existing clients"
+                        placeholder="Ship API v2 without breaking older clients"
                       />
                     </label>
                     <label>
-                      What should everyone know?
+                      What needs to stay true?
                       <input
                         className="field"
                         disabled={busy}
                         value={text}
                         onChange={(e) => write(e.target.value)}
                         maxLength={220}
-                        placeholder="What you’re building, what success looks like or a constraint"
+                        placeholder="Keep error.message for older mobile clients"
                       />
                     </label>
-                    <small>
-                      Separate from private project notes and your loop goal. Clear both fields to remove this brief.
-                      Shared decisions stay until removed.
-                    </small>
+                    {(state.goal || state.description) && (
+                      <small>Clear both fields to remove the goal and description. Pinned decisions stay shared.</small>
+                    )}
                   </>
                 ) : (
                   <>
@@ -476,9 +511,9 @@ export function SharedContext({ project, threads, selected, clearSelection, open
                   </button>
                   <button className="btn small primary" disabled={!!(busy || invalid || error)}>
                     {mode === 'brief'
-                      ? goal.trim() || text.trim()
+                      ? goal.trim() || text.trim() || !(state.goal || state.description)
                         ? 'Save and share'
-                        : 'Clear brief'
+                        : 'Clear goal and details'
                       : mode === 'request'
                         ? request
                           ? 'Replace request'
@@ -490,64 +525,63 @@ export function SharedContext({ project, threads, selected, clearSelection, open
             )}
             {state && !mode && (
               <>
-                <div className="sc-row sc-toolbar">
-                  {questions.length ? (
-                    <div className="seg sc-switch" role="group" aria-label="Shared context view">
-                      <button
-                        aria-pressed={!inRequests}
-                        className={!inRequests ? 'sel' : ''}
-                        disabled={busy || !!confirm}
-                        onClick={() => {
-                          showRequests(false);
-                          say('');
-                        }}
-                      >
-                        Brief & map
-                      </button>
-                      <button
-                        aria-pressed={inRequests}
-                        className={inRequests ? 'sel' : ''}
-                        disabled={busy || !!confirm}
-                        onClick={() => {
-                          showRequests(true);
-                          say('');
-                        }}
-                      >
-                        Requests · {questions.length}
-                        {approvals ? ' · ' + approvals + ' to review' : ''}
+                {(!emptyBrief || questions.length > 0) && (
+                  <div className="sc-row sc-toolbar">
+                    {questions.length ? (
+                      <div className="seg sc-switch" role="group" aria-label="Shared context view">
+                        <button
+                          aria-pressed={!inRequests}
+                          className={!inRequests ? 'sel' : ''}
+                          disabled={busy || !!confirm}
+                          onClick={() => {
+                            showRequests(false);
+                            say('');
+                          }}
+                        >
+                          Brief & map
+                        </button>
+                        <button
+                          aria-pressed={inRequests}
+                          className={inRequests ? 'sel' : ''}
+                          disabled={busy || !!confirm}
+                          onClick={() => {
+                            showRequests(true);
+                            say('');
+                          }}
+                        >
+                          Requests · {questions.length}
+                          {approvals ? ' · ' + approvals + ' to review' : ''}
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="sc-updated">
+                        {state.changed && hasBrief ? 'Updated ' + time(state.changed) : 'Project brief'}
+                      </span>
+                    )}
+                    {!emptyBrief && <><span className="spacer" />{actions}</>}
+                  </div>
+                )}
+                {emptyBrief && (
+                  <section className="sc-empty" aria-labelledby="sc-empty-title">
+                    <h4 id="sc-empty-title">What should every thread know?</h4>
+                    <p>
+                      Connected threads receive your goal and up to three pinned decisions at their next check-in.
+                      Saving won’t start a new turn.
+                    </p>
+                    <div className="sc-example">
+                      <small>Example goal</small>
+                      <p>Ship API v2 without breaking older clients.</p>
+                    </div>
+                    <div className="sc-row">
+                      {actions}
+                      <span className="spacer" />
+                      <button className="link-quiet" disabled={busy} onClick={browseReplies}>
+                        Browse sent replies <Icon name="chevronRight" size={14} />
                       </button>
                     </div>
-                  ) : (
-                    <span className="sc-updated">
-                      {state.changed && hasBrief ? 'Updated ' + time(state.changed) : 'Project brief'}
-                    </span>
-                  )}
-                  <span className="spacer" />
-                  <button
-                    className={hasBrief || inRequests ? 'btn small' : 'btn small primary'}
-                    disabled={busy || !!confirm}
-                    onClick={() => {
-                      report('');
-                      aim(state.goal);
-                      write(state.description);
-                      edit('brief');
-                      say('');
-                    }}
-                  >
-                    <Icon name="sliders" size={15} />
-                    {state.goal || state.description ? 'Edit brief' : 'Set goal'}
-                  </button>
-                  {eligible.length > 0 && (
-                    <button
-                      className={hasBrief || inRequests ? 'btn small primary' : 'btn small'}
-                      disabled={busy || !!confirm || questions.length >= 4 || !available.length}
-                      onClick={() => askThread()}
-                    >
-                      <Icon name="message" size={15} /> Ask a thread
-                    </button>
-                  )}
-                </div>
-                {!inRequests && (
+                  </section>
+                )}
+                {!emptyBrief && !inRequests && (
                   <>
                     <small>
                       {sharing}
@@ -564,20 +598,17 @@ export function SharedContext({ project, threads, selected, clearSelection, open
                       }}
                       contact={contact}
                       hasBrief={hasBrief}
-                      onBrowse={() => {
-                        close();
-                        decisions();
-                      }}
+                      onBrowse={browseReplies}
                       onRemove={(id) => void commit({ action: 'remove', id }, 'Removed from future briefings.')}
                     />
                     <small className="sc-note">
                       <Icon name="message" size={15} />
                       Check-ins show which threads received this brief. They don’t confirm action or approve a merge.
                     </small>
-                    {!eligible.length && (
-                      <small>Open a tracked Claude or Codex thread in this project to request an update.</small>
-                    )}
                   </>
+                )}
+                {!inRequests && !eligible.length && (
+                  <small>Open a tracked Claude or Codex thread in this project to request an update.</small>
                 )}
                 {inRequests && (
                   <RequestList

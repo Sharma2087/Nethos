@@ -11,12 +11,12 @@
 .view-info:hover { color: var(--ink); background: var(--hover); }
 .view-info:focus-visible, .view-help-sheet button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .view-help-dialog {
-  box-sizing: border-box; width: min(480px,calc(100vw - 28px)); max-height: calc(100dvh - 32px);
+  box-sizing: border-box; width: min(486px,calc(100vw - 28px)); max-height: calc(100dvh - 32px);
   padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r-card);
   color: var(--ink); background: var(--bg); box-shadow: var(--shadow); overflow: auto; overscroll-behavior: contain;
 }
 .view-help-dialog::backdrop { background: rgb(0 0 0 / 34%); }
-.view-help-sheet { padding: 16px 20px 20px; }
+.view-help-sheet { padding: 14px 22px 12px; }
 .view-help-sheet header, .view-help-location, .view-help-return { display: flex; align-items: center; gap: 6px; }
 .view-help-sheet header { justify-content: space-between; gap: 12px; }
 .view-help-location { min-width: 0; color: var(--ink-2); font-size: 12px; }
@@ -24,12 +24,29 @@
 .view-help-location span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .view-help-location button, .view-help-return { color: var(--ink); background: transparent; cursor: pointer; border: 0; padding: 4px 0; font: inherit; }
 .view-help-location button:hover, .view-help-return:hover { text-decoration: underline; }
-.view-help-sheet h2 { margin: 8px 0 5px; font-size: 22px; line-height: 1.25; font-weight:600; }
-.view-help-sheet p { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.5; }
+.view-help-dialog .view-help-sheet > h2 {
+  margin: 8px 0 16px; font-size: 20px; font-weight: 600; line-height: 1.25; letter-spacing: -.02em; text-wrap: balance;
+}
+.view-help-dialog .help-example {
+  color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-control);
+  padding: 12px 15px 7px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.help-sample-label { font-size: 12px; color: var(--ink-3); margin-bottom: 4px; }
+.help-example .lesson-frame { padding: 0; min-height: 0; }
+.view-help-sheet .help-action {
+  color: var(--ink-2); font-size: 14px; line-height: 1.5; margin: 15px 0 16px; text-wrap: pretty;
+}
+.view-help-sheet .help-action b { color: var(--ink); font-weight: 600; }
+.help-steps { border-top: 1px solid var(--line); font-size: 13px; line-height: 1.5; }
+.help-steps summary { padding: 12px 0 5px; width: fit-content; font-weight: 550; color: var(--ink); cursor: pointer; }
+.help-steps summary::marker { color: var(--ink-3); font-size: .9em; }
+.help-steps summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.help-steps .field { display: block; width: 100%; margin-top: 10px; font: inherit; text-overflow: ellipsis; }
+.help-steps ol { margin: 12px 0; padding-inline-start: 20px; }
+.help-steps li + li { margin-top: 8px; }
+.help-steps li::marker { color: var(--ink-3); }
+.help-steps p { font-size: inherit; margin: 12px 0 6px; color: var(--ink-2); }
 .view-help-return { margin-top: 8px; font-size: 13px; }
-.view-help-reference { margin:16px 0 0; font-size:14px; line-height:1.5; }
-.view-help-reference dt { font-weight:600; margin:14px 0 4px; }
-.view-help-reference dd { margin:0; color:var(--ink-2); }
 .tutorial-reference { margin:16px 0; font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
 .tutorial-reference > strong { font-size:15px; font-weight:600; }
 .tutorial-reference .tutorial-path { margin:4px 0 12px; font-size:12px; }
@@ -38,7 +55,6 @@
 .tutorial-reference li::marker { color:var(--ink-2); font-variant-numeric:tabular-nums; }
 @media(max-width:420px) {
   .view-help-sheet { padding:12px 16px 16px; }
-  .view-help-sheet .tutorial-controls { flex-wrap:wrap; }
 }
 .filter-toggle { flex:none; }
 .filter-toggle[aria-expanded=true] { color:var(--ink);background:var(--hover); }

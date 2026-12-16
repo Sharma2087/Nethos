@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { HANDBOOK, handbookOrder, screenshotPath, handbookPaths, guideTasks, guideTask, askGuideReference } from '../../../src/core/guide-handbook';
 import type { ViewSection } from './ViewHelp';
-import { ExampleReference, HelpMode, TutorialPlayer } from './Tutorial';
+import { ExampleReference, HelpMode, TutorialSteps } from './Tutorial';
 import type { Tutorial } from './tutorials';
 import { type GuideTopic, GUIDE_TOPICS } from '../../../src/core/guide-topics';
 
@@ -68,7 +68,7 @@ export function GuideHandbook({ selected, select, close, point, ask, question, s
       <article ref={reader}>
         <h3>{article.name}</h3>
         {!expanded && <HelpMode tutorial={tutorial} change={setTutorial}/>}
-        <TutorialPlayer id={selected} preferred={section} active={tutorial} onExample={setExample}/>
+        <TutorialSteps id={selected} preferred={section} active={tutorial} onExample={setExample}/>
         {!tutorial && <>
           <div hidden={expanded}>
             {example ? <ExampleReference lesson={example}/> :

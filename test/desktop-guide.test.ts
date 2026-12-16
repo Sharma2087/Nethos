@@ -121,6 +121,30 @@ test('every guide page and contextual lesson is reachable with complete, fiction
   for (const task of tutorialsFor('trackers')) assert.ok(titles.has(task.title));
 });
 
+test('each info example shows evidence immediately without actions or a player', async () => {
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { HelpExample } = await import('../ui/src/views/TutorialScene');
+  const ids: Parameters<typeof HelpExample>[0]['id'][] = [
+    'home','overview','chats','coordinate','inbox','plan','work','health','ask','widgets','homeWidgets','tools',
+    'sprint','threads','loop','workstreams','review','timeline','context','decisions','rules','lanes','areas','graph',
+    'merge','forecast','trackers','branches','workThreads','cleanup',
+  ];
+  const visuals = new Map(ids.map(id => [id, renderToStaticMarkup(HelpExample({id}))]));
+  assert.equal(new Set(visuals.values()).size, ids.length);
+  for (const [id, visual] of visuals) {
+    assert.doesNotMatch(visual, /<(button|input|video|iframe|script|a)\b/, id);
+    assert.ok(visual.replace(/<[^>]+>/g,'').length > 20, id);
+  }
+  assert.match(visuals.get('context')!, /Received.*Awaiting check-in/);
+  assert.match(visuals.get('sprint')!, /HARBOR-7.*Blocked by.*HARBOR-8.*error.message/);
+  assert.match(visuals.get('health')!, /src\/errors.ts.*API v2.*code.*Mobile.*message/);
+  assert.match(visuals.get('widgets')!, /feature\/api-compat/);
+  assert.match(visuals.get('homeWidgets')!, /Billing.*Mobile.*Checkout/);
+  const { tutorialsFor, homeWidgetLessons } = await import('../ui/src/views/tutorials');
+  assert.equal(tutorialsFor('context')[0], tutorialsFor('decisions')[1]);
+  assert.equal(homeWidgetLessons[0].path, 'Release blockers');
+});
+
 test('the local handbook matches the current page, a chosen topic and an unknown question', async () => {
   const { handbookAnswer } = await import('../src/core/guide-handbook');
   assert.equal(handbookAnswer('What can I do here?','coord').destination,'coordinate');

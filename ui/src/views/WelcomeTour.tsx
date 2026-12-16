@@ -12,14 +12,14 @@ const Practice = lazy(() => import('./SampleWorkspace').then(m => ({default:m.Sa
 
 // Every scene is a local example. It needs no live sessions, models or trackers.
 const scenes = [
-  { label:'Threads', title:'Find the thread that needs your answer', next:'See overnight rules',
-    copy:'Nethos groups your coding sessions by project. Check the question, branch, and ticket without reopening three apps.' },
+  { label:'Threads', title:'One of your three agents needs an answer', next:'See overnight rules',
+    copy:'Codex is waiting on an API decision. You can answer here with the branch and Jira issue in view.' },
   { label:'Overnight loops', title:'Answer routine questions overnight', next:'Review the morning log',
-    copy:'Choose the threads and save an answer. Automatic replies require an exact match and a model’s approval.' },
-  { label:'Activity', title:'Why Codex waited for you', next:'Trace the Jira blocker',
-    copy:'Your rule answered Claude’s question about tests. Codex asked about API behavior, so Nethos left that decision to you.' },
+    copy:'Give Claude a standing answer for the test fixture. A model checks each exact match. Other questions wait for you.' },
+  { label:'Activity', title:'Which decision is still yours?', next:'Trace the Jira blocker',
+    copy:'Claude got the fixture after the test passed. Codex needs a decision on the API. Select an event to see the evidence.' },
   { label:'Jira', title:'See what’s blocking the API rollout', next:'Open sample sprint',
-    copy:'With Jira write access, you can let Nethos post verified updates from the linked thread. You decide when to move the issue to Done.' },
+    copy:'The rollout needs HARBOR-8. Preview the update from its linked thread. Posting requires Jira write access and closing the issue is a separate decision.' },
 ] as const;
 
 const statuses = ['Needs you','Working','Ready for review'];

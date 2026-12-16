@@ -345,7 +345,7 @@ export function WidgetMaker({ start, metrics, refresh, projects, close, saved, n
         }}>
         <div className="modal-head">
           <h3 id={formId + '-title'}>{title}</h3>
-          <ViewHelp tab="widgets" project={place?.name ?? 'Home'} />
+          <ViewHelp tab={place ? 'widgets' : 'homeWidgets'} project={place?.name ?? 'Home'} />
           <button className="btn ghost small" disabled={locked} onClick={() => void leave(busy === 'draft')} aria-label="Close"><Icon name="close" size={16} /></button>
         </div>
         <div className="modal-body">
