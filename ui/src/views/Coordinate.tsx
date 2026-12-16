@@ -500,7 +500,7 @@ function Rules({ project, coord, setCoord, notify }: Props) {
           <span>
             <b>Send replies from Nethos</b>
             <span className="muted small">
-              Send starts a turn in an idle Claude or Codex thread with your tool permissions. Open Codex threads can also accept follow-ups through a supported CLI. Live approvals stay in the original app.
+              Applies to all projects. Send starts an idle Claude or Codex turn with your tool permissions, or queues a follow-up in open Codex chats when supported. Handle approvals in the original app.
             </span>
           </span>
         </label>

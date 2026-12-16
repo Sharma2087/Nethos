@@ -8,11 +8,13 @@ Choosing an answer fills the draft. The main button and **⌘Enter** use the sam
 
 | Button | What happens |
 | --- | --- |
-| **Send** | Nethos rechecks the idle Claude or Codex conversation and requests a new turn by session ID. A matching reply in the transcript confirms the answer. |
-| **Queue in Codex** | A supported Codex CLI accepts a follow-up for that open thread. Codex uses the thread’s model on its next turn. The CLI receives the text as a command argument, so avoid sensitive values. |
+| **Send** · Direct reply | Nethos rechecks the conversation, branch and approvals, then requests a background turn by session ID. |
+| **Send** · Next turn in Codex | A supported Codex CLI queues the message and may also try to wake that thread. Codex uses the thread’s model on its next turn. The CLI receives the text as a command argument, so avoid sensitive values. |
 | **Queue for check-in** | Nethos holds the message locally. If the thread never checks in, it will never receive the message. |
 
-Enable CLI delivery under **Coordinate → Rules → Send replies from Nethos** or expand **Sending is off** in the composer. This preference applies to all projects. An open Claude Desktop question or a permission request still needs an answer in the original app. Queueing a follow-up leaves the prompt open.
+Enable CLI delivery under **Coordinate → Rules → Send replies from Nethos** or choose **Enable sending** in the composer. Enabling it leaves your draft unsent. This preference applies to all projects. Use the original app for permission requests. For an open Claude conversation, reply there or close it and choose **Check again** in Nethos. Queueing a follow-up leaves the prompt open.
+
+**Turn requested** means Nethos launched a turn. **Queued in Codex** means the CLI accepted the follow-up. Watch for a new matching message in the conversation. If delivery is uncertain, check the original thread before trying again. Nethos never retries automatically.
 
 Open **Subthreads** to inspect a child conversation and **Parent thread** to return. Drafts stay with their original thread in this window. **Context** shows the branch and model, with branch history, usage and tool details available on demand.
 
@@ -26,13 +28,13 @@ flowchart LR
     B -->|"Thread checks in"| C["Nethos returns the message"]
     B -->|"You cancel"| D["Cancelled"]
     B -->|"Seven days pass"| E["Expired"]
-    C --> F["Delivered appears in the history"]
+    C --> F["Returned at check-in appears in history"]
     F -.->|"A later reply is observed"| G["Read the reply in Threads"]
 ```
 
 The coding agent needs the Nethos connection. Its next `my_context` or `inbox` call with the matching project and thread identity can collect the message. If the main button offers direct delivery, expand its delivery details to choose **Queue for check-in**. For a Cursor checkout-only fallback, another agent in that checkout could collect it. Nethos labels that route separately.
 
-**What the receipt tells you.** “Delivered” records the handoff to a tool call. Look for the thread’s reply or its code and checks to see what happened next. If it never checks in, the message stays waiting until you cancel it or it expires. A provider approval still needs your attention in that provider.
+**What the receipt tells you.** “Returned at check-in” records the handoff to a tool call. Look for the thread’s reply or its code and checks to see what happened next. If it never checks in, the message stays waiting until you cancel it or it expires. A provider approval still needs your attention in that provider.
 
 ## Manage three sessions on one feature
 

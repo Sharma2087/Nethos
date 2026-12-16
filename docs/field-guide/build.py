@@ -70,10 +70,10 @@ def reply():
     t = group(t, "Find the conversation that owns the decision",
               "Expand the parent thread to inspect a subthread. <b>Background and history</b> holds extra logs. Use <b>Parent thread</b> to return from a child. If the child is read-only, check the parent for the active conversation.")
     t = group(t, "Read the action beside your draft",
-              "Open the delivery explanation in the composer. The available action depends on the agent, the state of this thread and your sending permissions.")
+              "Choose <b>Enable sending</b> once for all projects. Check the delivery option beside <b>Send</b>. Enabling this setting leaves the draft unsent.")
     t = choice_table(t, ("If the button says", "What happens"), [
-        ("Send", "Starts a turn with the tool’s permissions. Enabling sending applies across projects. Check the reply afterward."),
-        ("Queue in Codex", "Adds the message to this Codex thread’s queue for its next turn. An existing prompt stays open."),
+        ("Send", "Direct reply starts an idle Claude or Codex turn. Next turn in Codex queues a follow-up. Look for your message in the thread."),
+        ("Check again", "Checks whether Send is available. If Claude has the chat open, reply there or close the chat before checking again."),
         ("Queue for check-in", "Leaves a message in Nethos until the agent calls <b>my_context</b> or <b>inbox</b>. Check <b>Delivery history</b> for pickup or cancel a waiting message."),
     ])
     t = sequence(t, [

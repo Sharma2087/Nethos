@@ -143,7 +143,7 @@ Nethos keeps a **record** of agent work across Claude Code, Codex and Cursor: wh
 
 **Tell agents when to check in.** Expand **Set up an agent → Tell your agents to check in** to preview optional instructions for `AGENTS.md` or `CLAUDE.md`. The command `nethos connect --instructions` prints only that block. It asks agents to call `my_context` at each task and after a pause, claim files before editing, and report their checks when finished. These actions can add records to Nethos. Review the block before copying it into a project. Nethos never writes the repository's instructions.
 
-**Leave a message for a thread.** Use **Send** in Threads for an eligible idle conversation when sending is enabled under Coordinate → Rules (off by default). **Queue for check-in** leaves the message in the thread’s Nethos mailbox. The time of the next check-in is unknown. The next `my_context` or `inbox` call can pick up the message. Otherwise open the indicated chat, app or checkout to reply there, or explicitly leave a message for a future check-in. Check the receipt before retrying. The drawer lists waiting/delivered/cancelled/expired messages, and waiting ones have Cancel.
+**Leave a message for a thread.** In Threads, choose **Enable sending** or turn on **Coordinate → Rules → Send replies from Nethos**. This setting starts off and applies to all projects. **Send** requests a turn or queues a Codex follow-up. **Queue for check-in** leaves the message in the thread’s Nethos mailbox. The time of the next check-in is unknown. The next `my_context` or `inbox` call can pick up the message. Otherwise open the indicated chat, app or checkout to reply there, or explicitly leave a message for a future check-in. Check the receipt before retrying. The drawer lists waiting/delivered/cancelled/expired messages, and waiting ones have Cancel.
 
 Nethos caches comparisons of the same pair of commits across launches. It rebuilds missing or corrupt entries.
 
@@ -240,12 +240,14 @@ If a composer is available, selecting a suggested answer fills the draft. Use **
 
 | Action | What to expect |
 |---|---|
-| **Send** | Requests the next turn in an eligible conversation. Look for the reply in the transcript. |
-| **Queue in Codex** | Submits a follow-up to the Codex queue when available. |
+| **Enable sending** | Turns on Send for all projects. Your draft stays here until you choose Send. |
+| **Send** · Direct reply | Requests a background turn in the verified idle Claude or Codex thread. |
+| **Send** · Next turn in Codex | Submits a follow-up to this Codex thread. Look for the new message before retrying. |
+| **Check again** | Refreshes availability. For an open Claude chat, reply there or close it first. |
 | **Queue for check-in** | Stores a message in Nethos for the named thread. Delivery depends on a future check-in. |
 | Open the original tool | Handle an approval or an active prompt there. When only the app or checkout opens, confirm the thread by title. |
 
-A queued message leaves an existing provider prompt open. A pickup receipt confirms the handoff. Verify the agent’s answer separately before retrying.
+You can expand the delivery option for check-in details. A queued message leaves an existing provider prompt open. A pickup receipt confirms the handoff. Verify the agent’s answer separately before retrying.
 
 **Open a thread.** Use **Open thread** on Overview or Coordinate, or choose a conversation in Threads. For a long request with one clear question, the reader brings that sentence forward. Expand **Full context** before deciding. This local preview uses the agent’s own words. No model call is required. Recent messages appear in order. Choose the earlier messages link for more history. Open **Context** to inspect related threads, the branch, folder, model and reported usage. Hide the thread list for a wider conversation. Open **More actions** to ask about the thread or get a second opinion.
 

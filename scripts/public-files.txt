@@ -437,6 +437,7 @@ test/project-loop-server.test.ts
 test/project-loop.test.ts
 test/project-reads.test.ts
 test/ready.test.ts
+test/record-mailbox.test.ts
 test/record.test.ts
 test/relevance.test.ts
 test/reply-edits.test.ts

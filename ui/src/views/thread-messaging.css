@@ -274,3 +274,22 @@ dialog.drawer.thread-drawer.full-chat {
 .thread-answers strong { font-weight: 600; }
 .thread-answers small { color: var(--accent); margin-inline-start: 8px; font: 500 12px var(--sans); }
 .answer-description { display: block; margin-top: 3px; color: var(--ink-2); font-size: 13px; }
+
+/* Keep emphasis on the one action the current recipient supports. */
+.thread-composer .reply-box {
+  --action-fill: var(--ink);
+  --action-ink: var(--bg);
+  --action-hover: color-mix(in srgb, var(--ink) 87%, var(--bg));
+  --accent: var(--ink-2);
+  border-radius: 12px;
+}
+.thread-composer .reply-box:focus-within { border-color: var(--ink-2); }
+.thread-composer-actions .btn.primary:disabled {
+  opacity: 1;
+  background: var(--line);
+  border-color: var(--line);
+  color: var(--ink-2);
+}
+.thread-composer .thread-composer-note:empty { display: none; }
+.thread-composer .delivery-info { margin: 8px 4px 0; line-height: 1.5; }
+.thread-composer .delivery-warning { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }

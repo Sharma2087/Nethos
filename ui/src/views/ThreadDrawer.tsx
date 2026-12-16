@@ -21,7 +21,7 @@ import { BranchName, Spinner, SessionTag, toolLabel } from '../bits';
 import { Markdown } from '../markdown';
 import { ago, since, tildify } from '../format';
 import { threadDrafts } from '../threadDrafts';
-import { replyRoute, questionFocus, currentThreadExchange, mailboxReceipt, previousThreadMessages, replyEvidence, replyObservations } from '../threadMessaging';
+import { deliveryNote, recordedReply, replyRoute, questionFocus, currentThreadExchange, mailboxReceipt, previousThreadMessages, replyEvidence, replyObservations } from '../threadMessaging';
 import './thread-messaging.css';
 import { ContextDetails, ThreadTools, useThreadContext } from './ThreadContextPanel';
 import { contextLine, meterTone } from '../threadContext';
@@ -74,7 +74,8 @@ function ThreadContents({
   const draft = useSyncExternalStore(useCallback((listener: () => void) => threadDrafts.subscribe(id, listener), [id]), useCallback(() => threadDrafts.get(id), [id]), useCallback(() => threadDrafts.get(id), [id]));
   const text = draft.text;
   const route = d ? replyRoute(d) : 'native';
-  const setText = (next: string) => threadDrafts.text(id, next, d?.replyEdit?.key, route);
+  const target = route === 'send' ? d?.deliver.sendTarget : route === 'codex' ? d?.deliver.codexQueue : undefined;
+  const setText = (next: string) => threadDrafts.text(id, next, d?.replyEdit?.key, route, target);
   const editKey = d?.replyEdit?.key;
   const staleDraft = !!d && draft.replyKey !== undefined && draft.replyKey !== (editKey ?? null);
   const anotherEditor = d?.replyEdit?.owner === 'other';
@@ -90,7 +91,7 @@ function ThreadContents({
   const [reviewDetail, setReviewDetail] = useState<ThreadDetail>();
   const [fullReply, setFullReply] = useState(embedded || fullChat);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [outgoing, setOutgoing] = useState<{ text: string; stamp: number; queued: boolean }>();
+  const outgoing = draft.receipt;
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
   // The model and effort for a reply sent from here; '' keeps the thread's own.
   const pick = draft;
@@ -241,64 +242,74 @@ function ThreadContents({
     }
   });
 
+  const confirmed = !!outgoing && !!d && recordedReply(d, outgoing);
   useEffect(() => {
     if (!outgoing) return;
-    if (d && (d.session.updatedAt > outgoing.stamp || (d.lastAskAt ?? 0) > outgoing.stamp)
-        && d.lastAsk?.trim() === outgoing.text.trim()) {
-      setOutgoing(undefined);
+    if (confirmed) {
+      if (outgoing.kind === 'uncertain') threadDrafts.submitted(id, outgoing.revision);
+      threadDrafts.clearReceipt(id, outgoing);
       return;
     }
-    // A successful launch is not proof of a reply. Check for a new transcript
-    // for a short time without repeatedly scanning the user's other projects.
-    let checks = 0;
-    const timer = setInterval(() => {
-      if (++checks >= 10) clearInterval(timer);
-      if (!document.hidden) void load();
-    }, 6000);
-    return () => clearInterval(timer);
-  }, [outgoing, d?.lastAsk, d?.lastAskAt, d?.session.updatedAt, load]);
-
-  const send = () =>
-    run(
-      route,
-      async () => {
-        const submitted = threadDrafts.get(id);
-        const queued = route === 'codex';
-        if (queued && d?.deliver.codexQueue) {
-          await api.threadQueueCodex(id, d.deliver.codexQueue, submitted.text, submitted.loop, editorFor(submitted));
-        } else if (route === 'send') {
-          await api.threadMessage(id, submitted.text, { model: submitted.model || undefined, effort: submitted.effort || undefined, reviewGuard: submitted.loop, editor:editorFor(submitted) });
-        } else throw new Error('Refresh the thread before replying.');
-        if (mounted.current) {
-          follow.current = true;
-          setOutgoing({ text: submitted.text, stamp: s?.updatedAt ?? 0, queued });
-        } else notify(queued ? 'Queued in Codex.' : 'Next turn requested in ' + tool + '.');
-        threadDrafts.submitted(id, submitted.revision);
-      },
-      '',
-    );
+    // Observe this thread. Never replay a send on a clock, focus or reconnect.
+    let timer: ReturnType<typeof setTimeout>;
+    let cancelled = false;
+    const check = async () => {
+      if (!document.hidden) await load();
+      if (!cancelled) schedule();
+    };
+    const schedule = () => {
+      const elapsed = Date.now() - outgoing.started;
+      if (elapsed < 90_000) timer = setTimeout(check, elapsed < 12_000 ? 2000 : 6000);
+    };
+    schedule();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [id, outgoing, confirmed, load]);
 
   const queueTooLong = text.length > 2000 || text.split(/\r\n?|\n|\u2028|\u2029/).length > 40;
-  const queue = () => {
-    if (queueTooLong) return showFeedback('Queued messages hold up to 2,000 characters and 40 lines. Shorten it before queueing.', true);
-    return run(
-      'queue',
-      async () => {
-        const submitted = threadDrafts.get(id);
-        await api.threadQueue(id, submitted.text, submitted.loop,editorFor(submitted));
+  const submit = (method: 'queue' | 'codex' | 'send') => {
+    if (!d || !canDeliver || busy || (method === 'queue' && queueTooLong)) return;
+    const submitted = threadDrafts.begin(id, method);
+    if (!submitted) return;
+    const request = { text: submitted.text, revision: submitted.revision, started: Date.now(), previousAskAt: d.lastAskAt };
+    return run(method, async () => {
+      try {
+        const editor = editorFor(submitted);
+        if (method === 'queue') {
+          const result = await api.threadQueue(id, submitted.text, submitted.loop, editor);
+          if (!result.message?.id) throw new Error('Couldn’t confirm the check-in queue.');
+        } else if (method === 'codex' && d.deliver.codexQueue) {
+          const result = await api.threadQueueCodex(id, d.deliver.codexQueue, submitted.text, submitted.loop, editor);
+          if (!result.queued) throw new Error('Couldn’t confirm the Codex queue.');
+        } else if (method === 'send') {
+          const result = await api.threadMessage(id, submitted.text, { target: d.deliver.sendTarget,
+            model: submitted.model || undefined, effort: submitted.effort || undefined, reviewGuard: submitted.loop, editor });
+          if (!result.ok) throw new Error('Couldn’t confirm the reply.');
+        } else throw new Error('Refresh the thread before replying.');
         threadDrafts.submitted(id, submitted.revision);
-      },
-      'Queued in Nethos. Waiting for this thread to check in.',
-    );
+        threadDrafts.finish(id, method === 'queue' ? undefined : { ...request, kind: method });
+        if (mounted.current) { follow.current = true; setExplain(false); }
+        else notify(method === 'codex' ? 'Queued in Codex.' : method === 'queue' ? 'Waiting for check-in.' : 'Turn requested in ' + tool + '.');
+      } catch (error) {
+        // A transport failure may come after the provider took the message.
+        const uncertain = error instanceof TypeError || /confirm the|already submitted|exited with code|timed out/i.test(String(error));
+        threadDrafts.finish(id, uncertain ? { ...request, kind: 'uncertain' } : undefined);
+        if (!uncertain) throw error;
+        if (!mounted.current) notify('Delivery unconfirmed. Check the thread before retrying.');
+      }
+    });
   };
 
   const showComposer = route !== 'native';
-  const primary = route === 'queue' ? queue : send;
-  const label = route === 'send' ? 'Send' : route === 'codex' ? 'Queue in Codex' : 'Queue for check-in';
-  const changedRoute = !!text.trim() && !!draft.route && draft.route !== route;
+  const actionable = route === 'send' || route === 'codex' || route === 'queue';
+  const primary = () => { if (actionable) return submit(route); };
+  const label = route === 'queue' ? 'Queue for check-in' : 'Send';
+  // Enabling delivery never sends the draft. The next explicit Send uses the displayed route.
+  const enabling = draft.route === 'enable' && (route === 'send' || route === 'codex');
+  const changedRoute = !!text.trim() && !!draft.route && !enabling &&
+    (draft.route !== route || (!!draft.target && draft.target !== target));
   useEffect(() => {
-    if (d && text.trim() && !draft.route) threadDrafts.bindRoute(id, route);
-  }, [route, text, draft.route, id, d]);
+    if (d && text.trim() && (!draft.route || enabling)) threadDrafts.bindRoute(id, route, target);
+  }, [route, target, text, draft.route, id, d, enabling]);
   const closeContext = () => {
     setContextOpen(false);
     setFamilyOpen(false);
@@ -355,8 +366,9 @@ function ThreadContents({
   }, []);
   const differentBranches = s?.reportedBranch && d?.checkoutBranch && s.reportedBranch !== d.checkoutBranch;
   const canReply = !!s && !err;
-  const canDeliver = canReply && !staleDraft && !anotherEditor && !changedRoute;
-  const disabled = !canDeliver || !text.trim() || !!busy || (route === 'queue' && queueTooLong);
+  const duplicate = !!text.trim() && outgoing?.text.trim() === text.trim();
+  const canDeliver = canReply && !staleDraft && !anotherEditor && !changedRoute && !draft.submitting && !duplicate;
+  const disabled = !actionable || !canDeliver || !text.trim() || !!busy || (route === 'queue' && queueTooLong);
   const previous = d ? previousThreadMessages(d) : [];
   const historyStart = historyOpen ? 0 : Math.max(0, previous.length - 4);
   const reply = d ? replyEvidence(d) : undefined;
@@ -375,7 +387,7 @@ function ThreadContents({
   const question = d?.phase === 'asked' ? d.question?.text ?? d.item?.question : undefined;
   const choices = !!question && !!questionOptions.length && showComposer;
   const prepare = (option?: string) => {
-    threadDrafts.choose(id, option, editKey, route);
+    threadDrafts.choose(id, option, editKey, route, target);
     composer.current?.focus({ preventScroll: true });
   };
   const focus = useMemo(() => questionFocus(question), [question]);
@@ -580,11 +592,12 @@ function ThreadContents({
               </div>}
             </section>
 
-            {outgoing && <article className="conversation-turn you submitted-turn">
-              <div className="conversation-byline" role="status">You · {outgoing.queued ? 'Queued in Codex' : 'Turn requested'}</div>
+            {outgoing && !confirmed && outgoing.kind !== 'uncertain' && <article className="conversation-turn you submitted-turn">
+              <div className="conversation-byline" role="status">You <span className="muted">{outgoing.kind === 'codex' ? 'Queued in Codex' : 'Turn requested'}{clock - outgoing.started >= 90_000 && ' · Check before retrying'}</span></div>
               <div className="turn-text">{outgoing.text}</div>
             </article>}
-            {!outgoing && d.item?.status === 'handed' && d.item.requestedAt && <article className="conversation-turn you submitted-turn">
+            {!outgoing && d.item?.status === 'handed' && d.item.requestedAt &&
+              !((d.lastAskAt ?? 0) >= d.item.requestedAt && d.lastAsk?.trim() === d.item.answer?.trim()) && <article className="conversation-turn you submitted-turn">
               <div className="conversation-byline" role="status">You · Turn requested · Awaiting confirmation</div>
               <div className="turn-text">{d.item.answer}</div>
             </article>}
@@ -599,7 +612,11 @@ function ThreadContents({
                         <div>{message.text}</div>
                         <div className="muted small">{receipt.detail}</div>
                       </div>
-                      {message.status === 'queued' && <button className="btn small ghost" disabled={!!busy || !!err} onClick={() => run(`cancel:${message.id}`, () => api.threadQueueCancel(id, message.id), 'Queued message cancelled.')}>
+                      {message.status === 'queued' && <button className="btn small ghost" disabled={!!busy || !!err} onClick={() => run(`cancel:${message.id}`, async () => {
+                        const result = await api.threadQueueCancel(id, message.id);
+                        showFeedback(result.status === 'delivered' ? 'Already picked up at check-in.' :
+                          result.status === 'expired' ? 'This message already expired.' : result.status === 'cancelled' ? 'Queued message cancelled.' : 'Still waiting for check-in.');
+                      })}>
                         {busy === `cancel:${message.id}` ? <Spinner /> : 'Cancel'}
                       </button>}
                     </div>;
@@ -614,6 +631,10 @@ function ThreadContents({
 
       {d && s && <footer className="thread-composer"><div className="conversation-page">
         {feedback && <div className={`thread-feedback ${feedback.error ? 'bad' : 'muted'}`} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</div>}
+        {outgoing && !confirmed && (outgoing.kind === 'uncertain' || (duplicate && clock - outgoing.started >= 90_000)) && <div className="thread-feedback delivery-warning" role="alert">
+          Delivery unconfirmed. Check the conversation before retrying.
+          <button className="link-quiet" onClick={() => threadDrafts.clearReceipt(id, outgoing)}>I’ve checked</button>
+        </div>}
         {showComposer ? <>
         {d.item?.drafting ? <div className="item-draft muted" role="status"><GuideBot working /> Drafting a reply…</div>
           : d.item?.draft ? <div className="item-draft"><span className={`tag ${d.item.draft.needsYou ? 'warn' : 'ok'}`}>{d.item.draft.needsYou ? 'Your call' : `${d.item.draft.confidence} confidence`}</span><span className="thread-draft-why" title={d.item.draft.why}>{d.item.draft.why}</span></div>
@@ -622,15 +643,17 @@ function ThreadContents({
           : anotherEditor ? <div className="thread-feedback muted" role="status">Another Nethos window is editing this reply. You can keep a draft here.</div>
           : editError && <div className="thread-feedback" role="status">{editError}</div>}
         {draft.loop && <div className="muted small">{draft.loop.kind === 'conflict' ? 'From branch review · recipient and both revisions checked on reply.' : draft.loop.kind === 'handoff' ? 'Handoff · source commit and recipient checked again on reply.' : 'From your workflow · question checked again on reply.'} <button className="link-quiet" onClick={() => threadDrafts.detach(id)} disabled={!!busy}>Use as a manual draft</button></div>}
-        {changedRoute && <div role="status" className="thread-feedback">Delivery changed. <button className="link-quiet" onClick={() => threadDrafts.bindRoute(id, route)}>
-          {route === 'send' ? 'Use direct reply' : route === 'codex' ? 'Use Codex queue' : 'Use check-in queue'}</button></div>}
+        {changedRoute && !staleDraft && <div role="status" className="thread-feedback">
+          {draft.route === route ? 'The thread changed. Check the latest exchange.' : 'Delivery changed. Check the new option.'} <button className="link-quiet" disabled={!!busy} onClick={() => threadDrafts.bindRoute(id, route, target)}>
+          Use this draft</button></div>}
         <div className="reply-box">
         <textarea ref={composer}
           className="field item-answer"
           rows={2}
           value={text}
           aria-label={`Reply to ${s.title}`}
-          placeholder={choices ? 'Write your answer…' : route === 'queue' ? 'Message for the next check-in…' : 'Message ' + tool + '…'}
+          aria-describedby={replyId + '-delivery'}
+          placeholder={route === 'manual' ? 'Draft a reply…' : choices ? 'Write your answer…' : route === 'queue' ? 'Message for the next check-in…' : 'Message ' + tool + '…'}
           disabled={!canReply}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -642,36 +665,48 @@ function ThreadContents({
         />
         <div className="item-actions thread-composer-actions">
           <button type="button" ref={deliveryButton} className="route-note" aria-label="How replies are delivered" aria-expanded={explain} onClick={() => setExplain(!explain)} title="How replies are delivered">
-            {route === 'send' ? 'Direct reply' : route === 'codex' ? 'Next turn' : d.deliver.canEnableSending ? 'Sending is off' : d.deliver.queue.seen ? 'Last check-in ' + ago(d.deliver.queue.seen) + ' ago' : 'No check-ins yet'} <Icon name={explain ? 'chevronDown' : 'chevronRight'} size={12}/>
+            {route === 'send' ? 'Direct reply' : route === 'codex' ? 'Next turn in Codex' : route === 'enable' ? 'Sending is off' : route === 'queue' && d.deliver.queue.seen ? 'Last check-in ' + ago(d.deliver.queue.seen) + ' ago' : 'Delivery options'} <Icon name={explain ? 'chevronDown' : 'chevronRight'} size={12}/>
           </button>
           {d.item?.kind === 'asked' && projectId && <button className="btn small ghost" disabled={!canReply || !!busy || d.item.drafting} onClick={() => {
             threadDrafts.redraft(id);
             void run('draft', () => api.coordDo(projectId, 'draft', { item: d.item!.id }));
           }}>{d.item.draft ? 'Redraft' : 'Draft a reply'}</button>}
-          <button type="button" className="btn small primary" disabled={disabled} onClick={primary} title={label + ' (⌘↵)'}>
-            {busy === route ? <Spinner /> : label}
-          </button>
+          {route === 'enable' && projectId ?
+            <button className="btn small primary" disabled={!!busy || !!err} onClick={() => void run('enable', async () => {
+              await api.coordDo(projectId, 'settings', { send: true });
+              setExplain(false);
+            }, 'Sending enabled for all projects. No message sent.')}>
+              {busy === 'enable' ? 'Enabling…' : 'Enable sending'}
+            </button> :
+            route === 'manual' ?
+              <button className="btn small" disabled={!!busy} onClick={() => void run('refresh', api.refresh)}>
+                {busy === 'refresh' ? 'Checking…' : 'Check again'}
+              </button> :
+              <button type="button" className="btn small primary" aria-keyshortcuts="Meta+Enter Control+Enter" disabled={disabled} onClick={primary} title={label + ' (⌘↵)'}>
+                {draft.submitting ? <><Spinner /> {draft.submitting === 'send' ? 'Sending…' : 'Queueing…'}</> : label}
+              </button>}
         </div>
+        </div>
+        <div className="thread-composer-note muted small" id={replyId + '-delivery'} role="status">
+          {draft.submitting ? (draft.submitting === 'queue' ? 'Saving for check-in…' : 'Checking the recipient and branch…') :
+           route === 'queue' && queueTooLong ? 'Use up to 2,000 characters and 40 lines for check-in.' :
+           outgoing && !confirmed && outgoing.kind !== 'uncertain' && clock - outgoing.started < 90_000 ? 'Waiting for this message to appear in ' + tool + '…' :
+           deliveryNote(d, route, tool)}
         </div>
         {explain && <div className="thread-feedback delivery-info muted small">
-          {route === 'codex' ? 'Codex queues your message for this thread ID using its current model. The CLI receives the text as a command argument.' :
-            d.deliver.canEnableSending ? 'Sending allows a background turn with your tool permissions or a follow-up in the Codex queue.' : d.deliver.send.why}
-          {d.deliver.canEnableSending && projectId && <button className="link-quiet" disabled={!!busy}
-            onClick={() => void run('enable', () => api.coordDo(projectId, 'settings', { send: true }), 'Sending enabled for all projects. Review your draft before sending.')}>Enable sending for all projects</button>}
+          {route === 'codex' ? 'Codex queues this message for the next turn. The CLI receives the text as a command argument.' :
+            route === 'enable' ? 'Send can start an idle thread with its existing permissions. Change this under Coordinate → Rules.' :
+            route === 'send' ? d.deliver.send.why : null}
           {d.deliver.queue.ok && <div>{d.deliver.queue.why}</div>}
-          {route !== 'queue' && d.deliver.queue.ok && <button className="btn small" disabled={disabled || queueTooLong} onClick={queue}>Queue for check-in</button>}
-        </div>}
-        {(route !== 'send' || !!text.trim()) && <div className="thread-composer-note muted small">
-          {route === 'codex' ? 'For the next Codex turn. Any open prompt stays open.' :
-           route === 'send' ? 'Starts a new turn in this thread.' :
-           queueTooLong ? 'Queue allows up to 2,000 characters and 40 lines.' :
-           question && (s.live || s.busy) ? 'A queued reply won’t close the open prompt in ' + tool + '.' :
-           'Only delivered when this thread checks in with Nethos.'}
-          {!!text.trim() && !disabled && <kbd title={label}>⌘↵</kbd>}
+          {route !== 'queue' && d.deliver.queue.ok && <>
+            <span>{queueTooLong ? 'Use up to 2,000 characters and 40 lines for check-in.' : 'Check-in messages expire after seven days and won’t start a turn.'}</span>
+            <button className="btn small" disabled={!canDeliver || !text.trim() || !!busy || queueTooLong} onClick={() => submit('queue')}>Queue for check-in</button>
+          </>}
         </div>}
         </> : (d.phase !== 'approval' || !!text.trim()) && <div className="thread-native-reply">
           <span>{s.kind !== 'main' ? 'Read-only ' + (s.kind === 'side' ? 'side chat' : s.kind) + '.' :
-            d.phase === 'approval' ? 'Review the approval in the original conversation.' :
+            d.phase === 'approval' || s.waiting ? 'Review the approval in the original conversation.' :
+            differentBranches ? 'Verify the checkout in ' + tool + ' before replying.' :
             destination?.kind === 'chat' ? `Reply directly in ${tool}.` :
             destination?.kind === 'terminal' ? 'Reply in the terminal running this conversation.' :
             `Select “${s.title}” in ${tool} to reply.`}</span>

@@ -3,7 +3,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Engine } from '../src/core/engine';
@@ -105,6 +106,9 @@ test('mailbox and coordinator: queue/delivery persist timeline events and wait f
   assert.equal(waiting.events.find((e) => e.kind === 'queued')?.threadId, f.session.id);
 
   assert.deepEqual((await f.record.inbox({ cwd: f.root, thread: f.session.id })).messages.map((m) => m.id), [queued.message.id]);
+  const lateCancel = await f.record.cancelMessage(f.session.id, queued.message.id);
+  assert.equal(lateCancel.ok, false);
+  assert.equal(lateCancel.status, 'delivered');
   const delivered = await f.coord.view(f.project.id);
   assert.equal(delivered.threads[0].queued, 0);
   assert.equal(delivered.threads[0].deliver?.queued[0].status, 'delivered');
@@ -132,7 +136,7 @@ test('mailbox and coordinator: queue/delivery persist timeline events and wait f
   assert.equal((await f.coord.view(f.project.id)).decisions.length, 1, 'the next scan does not log it again');
 });
 
-test('mailbox and coordinator: waiting counts include messages older than the ten-entry drawer history', async (t) => {
+test('a pending message stays visible and cancellable ahead of the latest terminal history', async (t) => {
   const f = await fixture();
   t.after(f.restore);
   const { appendRecord } = await import('../src/core/record/store');
@@ -143,7 +147,10 @@ test('mailbox and coordinator: waiting counts include messages older than the te
   }
   const view = await f.coord.view(f.project.id);
   assert.equal(view.threads[0].deliver?.queued.length, 10, 'drawer history remains capped');
-  assert.ok(view.threads[0].deliver?.queued.every((m) => m.status === 'cancelled'));
+  assert.equal(view.threads[0].deliver?.queued[0].id, 'old-waiting');
+  assert.equal(view.threads[0].deliver?.queued.filter(m => m.status === 'cancelled').length, 9);
+  const drawer = await f.coord.thread(f.session.id);
+  assert.deepEqual(drawer.deliver.queued, view.threads[0].deliver?.queued);
   assert.equal(view.threads[0].queued, 1, 'the count uses the complete mailbox, not the drawer history');
   assert.deepEqual((await f.record.inbox({ cwd: f.root, thread: f.session.id })).messages.map((m) => m.id), ['old-waiting']);
   assert.equal((await f.coord.threadViews(f.project.id))[0].queued, 0, 'delivery updates counts without a new scan');
@@ -156,7 +163,9 @@ test('mailbox cancellation refreshes the window count without inventing a timeli
   const message = await f.record.queueMessage(f.session.id, 'Cancel before pickup.');
   let updates = 0;
   f.coord.on('changed', () => updates++);
-  await f.record.cancelMessage(f.session.id, message.message.id);
+  const cancelled = await f.record.cancelMessage(f.session.id, message.message.id);
+  assert.equal(cancelled.ok, true);
+  assert.equal(cancelled.status, 'cancelled');
   assert.equal(updates, 1);
   const view = await f.coord.view(f.project.id);
   assert.equal(view.threads[0].queued, 0);
@@ -223,14 +232,24 @@ test('a direct Claude reply refreshes live state, stays in its checkout and wait
   saveSettings({...DEFAULT_SETTINGS,agent:{...DEFAULT_SETTINGS.agent,claudePath:bin}});
   t.after(()=>saveSettings(DEFAULT_SETTINGS));
   const nativeId = 'eeb056c7-3024-403a-a701-139ee0310949';
-  Object.assign(f.session, {id:'claude:'+nativeId,nativeId,live:false});
+  execFileSync('git', ['init', '-q', '-b', 'different', f.root]);
+  Object.assign(f.session, {id:'claude:'+nativeId,nativeId,live:false,reportedBranch:'main'});
+  f.session.status = {status:'needs-you',reason:'question',strength:'single',sources:[],seenAt:f.now,since:f.now};
   f.project.sessionIds = [f.session.id];
   f.engine.settings.coord.send = true;
   await f.coord.observe(f.snapshot,f.project);
   const answer = 'Use the memory cache.';
-  f.engine.refresh = async () => ({...f.snapshot, sessions:[{...f.session,live:true}]});
+  f.engine.rescan = async () => f.snapshot;
+  // An old thread reports 'main' both before and after scanning, but HEAD actually moved.
+  await assert.rejects(f.coord.message(f.session.id,answer), /checkout/);
+  execFileSync('git', ['-C', f.root, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+  f.engine.rescan = async () => f.engine.snapshot = {...f.snapshot, sessions:[{...f.session,live:true}]};
   await assert.rejects(f.coord.message(f.session.id,answer),/already open|open in Claude/);
-  f.engine.refresh = async () => f.snapshot;
+  f.engine.rescan = async () => f.engine.snapshot = {...f.snapshot, sessions:[{...f.session,waiting:'Review permissions',live:true}]};
+  await assert.rejects(f.coord.message(f.session.id,answer),/approval/);
+  assert.equal(existsSync(log), false);
+  f.engine.rescan = async () => f.engine.snapshot = f.snapshot;
+  f.coord.once('changed', () => { throw new Error('Window closed'); });
   await f.coord.message(f.session.id,answer);
   assert.deepEqual(JSON.parse(readFileSync(log,'utf8')),[['-p','--resume',nativeId],answer]);
   const requested = await f.coord.view(f.project.id);

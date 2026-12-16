@@ -63,6 +63,8 @@ export interface ThreadView {
 
 /** One message of a thread's recent exchange, clipped. */
 export interface ThreadMessage {
+  /** Timestamp supplied by the transcript for this exact prompt. */
+  at?: number;
   who: 'you' | 'thread';
   text: string;
 }
@@ -96,6 +98,8 @@ export interface ThreadDetail {
   item?: InboxItem;
   send: { ok: boolean; why: string };
   deliver: {
+    /** Opaque version of the recipient and checkout shown when the draft was written. */
+    sendTarget?: string;
     /** Only the thread drawer can offer the CLI queue, separate from Nethos check-ins. */
     codexQueue?: string;
     canEnableSending?: boolean;

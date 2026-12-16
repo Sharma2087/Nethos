@@ -33,7 +33,7 @@ const pages: Record<GuideTopic, Lesson> = {
   chats: lesson('Reply to the right conversation',
     ['message','Needs you','Codex · API compatibility migration','Expand the parent. Select the conversation with the question, even if another agent reported the latest change.'],
     ['branch','feature/api-compat','“Can we change the error format?”','Read the question. Older clients rely on the current format. Use Parent thread to check the original requirement.'],
-    ['terminal','Reply','Keep the old format for existing clients.','Check the recipient. Send requests a turn. Queue for check-in waits for the agent. Answer subthreads and approvals in the original app.']),
+    ['terminal','Reply','Keep the old format for existing clients.','Choose Send. Direct reply starts a turn. Next turn in Codex waits in its queue. Check the transcript before sending again.']),
   coordinate: lesson('Coordinate two agents on one change',
     ['message','Review queue','Codex · Waiting for a decision','Read the API question and identify the other thread that depends on it.'],
     ['layers','Shared context','Claude · Mobile compatibility','Use Ask a thread to request the mobile constraint. The connected agent picks up your question at check-in.'],

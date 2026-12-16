@@ -53,6 +53,12 @@ import {
 
 export * from './schema';
 
+// Both the coordinator and the drawer cap history at ten. Keep all five possible
+// waiting messages actionable even if newer receipts have filled that history.
+function mailboxOrder(a: RecordMessage, b: RecordMessage): number {
+  return Number(b.status === 'queued') - Number(a.status === 'queued') || b.at - a.at;
+}
+
 /** A request the record cannot serve, with a reason a person or an agent can act on. */
 export class RecordError extends Error {
   constructor(
@@ -657,31 +663,37 @@ export class WorkRecord {
     return { ...envelope(project), message };
   }
 
-  async cancelMessage(threadId: string, messageId: string): Promise<RecordEnvelope & { ok: boolean }> {
+  async cancelMessage(threadId: string, messageId: string): Promise<RecordEnvelope & { ok: boolean; status: RecordMessage['status'] }> {
     const { project } = await this.messageThread(threadId);
-    const message = reduceMessages(readRecord(project.slug, 'messages')).find((m) => m.id === messageId && m.to === threadId);
-    if (!message) throw new RecordError('not-found', 'That message is no longer here.');
-    if (message.status === 'queued') {
+    const receipt = () => {
+      const message = reduceMessages(readRecord(project.slug, 'messages')).find((m) => m.id === messageId && m.to === threadId);
+      if (!message) throw new RecordError('not-found', 'That message is no longer here.');
+      return message.status;
+    };
+    let status = receipt();
+    if (status === 'queued') {
       appendRecord(project.slug, 'messages', { event: 'cancelled', id: messageId, at: Date.now() } satisfies MessageEvent);
+      // A check-in may have appended its delivery first. The first terminal event wins.
+      status = receipt();
       try {
         this.coord.mailboxChanged(project.id);
       } catch {
         /* The cancellation is saved even if a window listener fails. */
       }
     }
-    return { ...envelope(project), ok: true };
+    return { ...envelope(project), ok: status === 'cancelled', status };
   }
 
   /** Full project mailbox for the coordinator to count waiting messages in one read. */
   async projectMessages(ref: string): Promise<RecordMessage[]> {
     const { project } = await this.scope(ref);
-    return reduceMessages(readRecord(project.slug, 'messages')).sort((a, b) => b.at - a.at);
+    return reduceMessages(readRecord(project.slug, 'messages')).sort(mailboxOrder);
   }
 
-  /** Recent messages for the drawer, including terminal states. */
+  /** Waiting messages, followed by recent receipts for this recipient. */
   async messagesFor(threadId: string): Promise<RecordMessage[]> {
     const { project } = await this.messageThread(threadId);
-    return reduceMessages(readRecord(project.slug, 'messages')).filter((m) => m.to === threadId).sort((a, b) => b.at - a.at).slice(0, 10);
+    return reduceMessages(readRecord(project.slug, 'messages')).filter((m) => m.to === threadId).sort(mailboxOrder).slice(0, 10);
   }
 
   private waitingMessages(project: Project, who: Caller, input: { cwd: string; thread?: string }): RecordMessage[] {

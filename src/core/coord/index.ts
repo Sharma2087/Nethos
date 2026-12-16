@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { scanObservation } from '../status-scan';
+import { freshStatus } from '../status';
 import { threadDestinations, requestDestination } from './destinations';
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -20,7 +21,7 @@ import type { CoordEvent, CoordSettings, CoordView, Decision, InboxItem, Phase, 
 import { asksYou, parseExcerpt, phaseOf, questionText } from './phase';
 import { appendDecision, coordFiles, readDecisions, sentDecisions, readGuidance, readState, writeGuidance, writeState, type CoordState } from './store';
 import { draftReply } from './draft';
-import { deliveryChoices, mailboxActivity, canSend, sendReply, codexQueueTarget, codexQueueBinary, enqueueCodex, type ReplyChoice } from './deliver';
+import { deliveryChoices, mailboxActivity, canSend, sendReply, codexQueueTarget, codexQueueBinary, enqueueCodex, checkReplyCheckout, replyIdentity, type ReplyChoice } from './deliver';
 import { checkChoice, effortFor, modelCatalog } from '../models';
 import { threadReview, type ReviewEvidence } from './review';
 
@@ -193,7 +194,7 @@ export class Coordinator extends EventEmitter {
 
   private async delivery(s: Session, tracked: boolean, activity = mailboxActivity(readCalls(), s.projectId), history?: RecordMessage[]): Promise<ThreadDetail['deliver']> {
     const queued = history ? history.filter((m) => m.to === s.id).slice(0, 10) : tracked && this.record ? await this.record.messagesFor(s.id) : [];
-    return deliveryChoices(s, canSend(s, this.settings.send), activity, queued, tracked);
+    return deliveryChoices(s, canSend(s, this.settings.send, !history), activity, queued, tracked);
   }
 
   private async deliveryViews(snap: Snapshot, project: Project): Promise<ThreadView[]> {
@@ -258,7 +259,7 @@ export class Coordinator extends EventEmitter {
         const last = this.threads.get(p.id)?.find(t => t.id === s.id);
         views.push(last ? { ...last, status: s.status } : {
           id: s.id, title: s.title, tool: s.tool, cwd: s.cwd, branch: s.branch, live: !!s.live, status: s.status,
-          phase: state.threads[s.id]?.phase ?? 'quiet', since: s.status.since, updatedAt: s.updatedAt, waitsOn: [], send: canSend(s, this.settings.send),
+          phase: state.threads[s.id]?.phase ?? 'quiet', since: s.status.since, updatedAt: s.updatedAt, waitsOn: [], send: canSend(s, this.settings.send, false),
         });
         continue;
       }
@@ -378,7 +379,7 @@ export class Coordinator extends EventEmitter {
         feature,
         waitsOn,
         item: item?.id,
-        send: canSend(s, this.settings.send),
+        send: canSend(s, this.settings.send, false),
       });
     }
 
@@ -607,27 +608,52 @@ export class Coordinator extends EventEmitter {
     return picked;
   }
 
+  /** Wait out an older scan and take a fresh observation even with automatic scans disabled. */
+  private async refreshRecipient(thread: string, identity: string, check?: (snapshot: Snapshot) => void) {
+    const snapshot = await this.engine.rescan();
+    const session = snapshot.sessions.find(s => s.id === thread);
+    const project = session && snapshot.projects.find(p => p.id === session.projectId && p.sessionIds.includes(thread));
+    if (!session || !project || replyIdentity(session) !== identity)
+      throw new Error('The destination changed. Reopen this thread to review it.');
+    // Older quiet threads may have been outside the status scanner's transcript window.
+    const turn = scanObservation(session)?.turn ?? await sourceById(session.tool)?.turn?.(session);
+    if ((session.transcriptPath && !turn) || turn?.unreadable)
+      throw new Error('Could not verify the latest exchange. Review it in the original app.');
+    const phase = phaseOf(session, turn, Date.now(), Infinity);
+    if (phase === 'approval' || turn?.pending?.plan || this.threads.get(project.id)?.some(t =>
+      t.id === thread && currentThread(session,t,project.id) && t.phase === 'approval'))
+      throw new Error('Review the pending approval in the original app.');
+    await checkReplyCheckout(session);
+    if (this.engine.snapshot !== snapshot || !freshStatus(session.status, Date.now()) || replyIdentity(session) !== identity)
+      throw new Error('The thread changed. Refresh before replying.');
+    check?.(snapshot);
+    return { session, project, phase };
+  }
+
+  /** The CLI has already accepted the request. A local history or listener failure must
+   * never look like a failed send and invite the user to submit the message twice. */
+  private recordRequest(project: Project, state: CoordState, session: Session, queued = false) {
+    try {
+      const action = queued ? 'Queued in Codex for' : 'Turn requested in';
+      this.event(state, { at: Date.now(), kind: queued ? 'queued' : 'sent', text: `${action} “${clip(session.title, 70)}”`, threadId: session.id, tool: session.tool, branch: session.branch });
+      this.applyPriorities(project, state, this.threads.get(project.id) ?? []);
+      writeState(project, state);
+    } catch { console.warn('[nethos] Could not save the reply request to local history.'); }
+    try { this.emit('changed', project.id); }
+    catch { console.warn('[nethos] Could not notify the window of the reply request.'); }
+  }
+
   private async dispatch(project: Project, snap: Snapshot, session: Session, text: string, choice: ReplyChoice, beforeDispatch?: (snapshot: Snapshot) => void) {
     beforeDispatch?.(this.engine.snapshot ?? snap);
     const allowed = canSend(session, this.settings.send);
     if (!allowed.ok) throw new Error(allowed.why);
+    const identity = replyIdentity(session);
     const picked = await this.choiceFor(session, choice);
-    // The app may have opened this thread while the user was typing. Refresh before
-    // starting a second process, including when periodic scans are disabled.
-    const current = await this.engine.refresh();
-    beforeDispatch?.(current);
-    const latest = current.sessions.find(s => s.id === session.id);
-    if (!latest || latest.nativeId !== session.nativeId || latest.projectId !== project.id || latest.tool !== session.tool ||
-        !current.projects.some(p => p.id === project.id && p.sessionIds.includes(session.id)) ||
-        latest.updatedAt !== session.updatedAt || latest.branch !== session.branch ||
-        latest.reportedBranch !== session.reportedBranch ||
-        (latest.worktreePath ?? latest.cwd) !== (session.worktreePath ?? session.cwd)) {
-      throw new Error('The destination changed. Reopen this thread to review it.');
-    }
+    const { session: latest, phase } = await this.refreshRecipient(session.id, identity, beforeDispatch);
+    if (latest.projectId !== project.id) throw new Error('The project changed. Reopen this thread.');
     const delivery = canSend(latest, this.settings.send);
     if (!delivery.ok) throw new Error(delivery.why);
-    const phase = phaseOf(latest, scanObservation(latest)?.turn, Date.now(), Infinity);
-    if (phase === 'approval' || phase === 'working') throw new Error('Check the active conversation before starting another turn.');
+    if (phase === 'working') throw new Error('Check the active conversation before starting another turn.');
     const log = path.join(path.dirname(coordFiles(project).state), `send-${latest.nativeId}.log`);
     mkdirSync(path.dirname(log), { recursive: true, mode: 0o700 });
     const result = await sendReply(latest, text, log, picked);
@@ -643,12 +669,8 @@ export class Coordinator extends EventEmitter {
       beforeDispatch?.(current);
       this.checkCurrentItem(p,item);
     });
-    const now = Date.now();
     if (OPEN_ITEM(item)) Object.assign(item, { status: 'handed', answer, requestedAt });
-    this.applyPriorities(p, state, this.threads.get(p.id) ?? []);
-    this.event(state, { at: now, kind: 'sent', text: `Turn requested in “${clip(session.title, 70)}”`, threadId: session.id, tool: session.tool, branch: session.branch });
-    writeState(p, state);
-    this.emit('changed', p.id);
+    this.recordRequest(p, state, session);
   }
 
   /**
@@ -666,35 +688,25 @@ export class Coordinator extends EventEmitter {
     const open = state.items.find((it) => it.threadId === s.id && OPEN_ITEM(it) && it.kind === 'asked');
     if (open) return this.send(p.id, open.id, text, choice, beforeDispatch);
     await this.dispatch(p, snap, s, text, choice, beforeDispatch);
-    this.event(state, { at: Date.now(), kind: 'sent', text: `Turn requested in “${clip(s.title, 70)}”`, threadId: s.id, tool: s.tool, branch: s.branch });
-    writeState(p, state);
-    this.emit('changed', p.id);
+    this.recordRequest(p, state, s);
   }
 
-  /** Queue a follow-up without resuming Codex or marking an open question answered. */
+  /** A native queue receipt does not mean a turn started or a question was answered. */
   async queueCodex(thread: string, target: string, text: string, beforeDispatch: (snapshot: Snapshot) => void) {
     const snapshot = await this.engine.current();
-    const validate = (snap: Snapshot, phase: ThreadDetail['phase']) => {
-      beforeDispatch(snap);
-      const session = snap.sessions.find(x => x.id === thread);
-      const project = session && snap.projects.find(x => x.id === session.projectId && x.sessionIds.includes(thread));
-      if (!this.settings.send || !session || !project || !target || target !== codexQueueTarget(session, phase))
-        throw new Error('The thread or delivery method changed. Refresh before queueing.');
-      return { session, project };
-    };
-    const { session } = validate(snapshot, 'quiet');
-    const [bin, turn] = await Promise.all([codexQueueBinary(), this.turnOf(session)]);
-    if (!bin) throw new Error('This Codex CLI does not support queueing. Refresh the thread.');
-    const phase = phaseOf(session, turn, Date.now(), Infinity);
-    const { session: current, project } = validate(this.engine.snapshot ?? snapshot, phase);
-    if (current.updatedAt !== session.updatedAt || this.threads.get(project.id)?.some(t =>
-      t.id === thread && currentThread(current,t,project.id) && t.phase === 'approval'))
-      throw new Error('The thread changed. Review it before queueing.');
-    await enqueueCodex(bin, current, text);
+    beforeDispatch(snapshot);
+    const session = snapshot.sessions.find(x => x.id === thread);
+    if (!this.settings.send || !session || !target || target !== codexQueueTarget(session, 'quiet') ||
+        !snapshot.projects.some(p => p.id === session.projectId && p.sessionIds.includes(thread)))
+      throw new Error('The thread or delivery method changed. Refresh before queueing.');
+    const cli = await codexQueueBinary(session);
+    if (!cli) throw new Error('This Codex CLI does not support queueing. Refresh the thread.');
+    const { session: current, project, phase } = await this.refreshRecipient(thread, target, beforeDispatch);
+    if (!this.settings.send || target !== codexQueueTarget(current, phase))
+      throw new Error('The thread or delivery method changed. Refresh before queueing.');
     const state = this.stateOf(project);
-    this.event(state, { at: Date.now(), kind: 'queued', text: `Queued in Codex for “${clip(current.title,70)}”`, threadId: thread, tool: current.tool, branch: current.branch });
-    writeState(project, state);
-    this.emit('changed', project.id);
+    await enqueueCodex(cli, current, text);
+    this.recordRequest(project, state, current, true);
   }
 
   /** One thread in full: where it stands, its last exchange, and whether a reply can be sent. */
@@ -720,7 +732,8 @@ export class Coordinator extends EventEmitter {
       /* unreadable transcript: the drawer still shows what is known */
     }
     const latest = messages.at(-1);
-    const ask = messages.findLast(m => m.who === 'you')?.text;
+    const prompt = messages.findLast(m => m.who === 'you');
+    const ask = prompt?.text;
     const recorded = view?.reply ?? turn?.reply;
     // An older answer belongs in the transcript when a new request has arrived.
     const previousReply = !!recorded && messages.slice(0,-1).some(m => m.who === 'thread' && m.text === recorded);
@@ -734,10 +747,22 @@ export class Coordinator extends EventEmitter {
     const parent = s.parentId && related.find(x => x.id === s.parentId && !x.closed);
     const tracked = !!p && p.sessionIds.includes(s.id);
     const deliver = await this.delivery(s, tracked);
-    if (tracked && phase !== 'approval') {
+    const checkout = p?.worktrees?.find(w => w.path === s.worktreePath);
+    if (checkout && (!checkout.exists || checkout.detached || checkout.branch !== (s.reportedBranch ?? s.branch))) {
+      deliver.send = { ok:false, why:'The checkout changed. Check its branch in the original app.' };
+      if (deliver.best === 'send') deliver.best = 'native';
+    } else if (tracked && phase !== 'approval') {
       const target = codexQueueTarget(s, phase);
-      if (target && this.settings.send && await codexQueueBinary()) deliver.codexQueue = target;
-      if (!this.settings.send && (target || canSend(s,true).ok)) deliver.canEnableSending = true;
+      if (target) {
+        const cli = await codexQueueBinary(s);
+        if (!cli) deliver.send = { ok:false, why:'The configured Codex CLI has no supported queue. Check its path in Settings.' };
+        else if (this.settings.send) deliver.codexQueue = target;
+        else deliver.canEnableSending = true;
+      } else if (!this.settings.send) {
+        const direct = canSend(s, true);
+        if (direct.ok) deliver.canEnableSending = true;
+        else deliver.send = direct;
+      }
     }
     return {
       session: s,
@@ -745,11 +770,11 @@ export class Coordinator extends EventEmitter {
       scannedAt: snap.generatedAt,
       project: p && { id: p.id, name: p.name },
       verifiedBranch: branch?.name,
-      checkoutBranch: p?.worktrees?.find(w => w.path === s.worktreePath && w.exists && !w.detached)?.branch,
+      checkoutBranch: checkout?.exists && !checkout.detached ? checkout.branch : undefined,
       phase,
       since: view?.since,
       lastAsk: ask || view?.lastAsk || turn?.lastAsk || s.lastPrompt || (!messages.length ? s.firstPrompt : undefined),
-      lastAskAt: view?.lastAskAt ?? turn?.lastAskAt,
+      lastAskAt: prompt?.at ?? (ask && ask !== (view?.lastAsk ?? turn?.lastAsk) ? undefined : view?.lastAskAt ?? turn?.lastAskAt),
       reply,
       replyAt: reply && reply === recorded ? view?.replyAt ?? (turn?.reply && !turn.open && turn.endedAt ? turn.endedAt : undefined) : undefined,
       question: view?.question ?? turn?.pending?.question ?? turn?.question,
@@ -758,7 +783,7 @@ export class Coordinator extends EventEmitter {
       feature: branch && view?.branch === branch.name ? view.feature : undefined,
       waitsOn: branch && view?.branch === branch.name ? view.waitsOn : [],
       item,
-      send: canSend(s, this.settings.send),
+      send: deliver.send,
       deliver,
       messages,
       side: [...new Map(related.filter(x => !x.closed && x.parentId === s.id)

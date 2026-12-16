@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { before, test } from 'node:test';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Project, Session, Snapshot } from '../src/core/types';
@@ -102,11 +103,12 @@ test('the Codex queue requires an exact open main thread and an unambiguous dest
   assert.ok(key);
   for (const change of [{live:false}, {tool:'claude'}, {kind:'review'}, {closed:true}, {id:'codex:other'},
     {id:'codex:exact-title',nativeId:'exact-title'}, {waiting:'Review permissions'}, {projectId:undefined},
-    {status:{strength:'stale'}}] as Partial<Session>[]) {
+    {status:{strength:'stale'}}, {branch:'other', reportedBranch:'main'}, {tracking:'stopped'}] as Partial<Session>[]) {
     assert.equal(delivery.codexQueueTarget({...s,...change},'working'),undefined);
   }
   assert.equal(delivery.codexQueueTarget(s,'approval'),undefined);
   assert.notEqual(delivery.codexQueueTarget({...s,branch:'other'},'working'),key);
+  assert.notEqual(delivery.codexQueueTarget({...s,updatedAt:s.updatedAt+1},'working'),key);
 });
 
 test('native Codex queue accepts one literal follow-up without opening, resuming or silently using the mailbox', async t => {
@@ -120,11 +122,16 @@ test('native Codex queue accepts one literal follow-up without opening, resuming
   saveSettings({...DEFAULT_SETTINGS, agent:{...DEFAULT_SETTINGS.agent, codexPath:bin}});
   t.after(()=>saveSettings(DEFAULT_SETTINGS));
   const nativeId = '01912345-0123-4567-890a-0123456789ab';
-  const s = chat({id:'codex:' + nativeId, nativeId, cwd:scratch, live:true});
+  const now = Date.now();
+  const s = chat({id:'codex:' + nativeId, nativeId, cwd:scratch, live:true,
+    status:{status:'open-idle',strength:'single',reason:'Open',seenAt:now,since:now,sources:[]}});
   const project: Project = { id:'harbor', slug:'harbor', name:'Harbor', root:scratch, commonDir:'', baseBranch:'main', branches:[], worktrees:[], remotes:[], signals:[], sessionIds:[s.id], lastActivityAt:100 };
   const snapshot = {generatedAt:Date.now(),projects:[project],sessions:[s],sources:[]} as unknown as Snapshot;
   const settings = {coord:{ ...DEFAULT_SETTINGS.coord, send:false }};
-  const coord = new Coordinator({snapshot,current:async()=>snapshot,settings} as unknown as import('../src/core/engine').Engine);
+  let changes: Partial<Session> = {};
+  const engine = {snapshot,current:async()=>snapshot,settings,
+    rescan:async(): Promise<Snapshot> => engine.snapshot = {...snapshot,sessions:[{...s,...changes}]}};
+  const coord = new Coordinator(engine as unknown as import('../src/core/engine').Engine);
   const initial = await coord.thread(s.id);
   assert.equal(initial.deliver.codexQueue,undefined);
   assert.ok(initial.deliver.canEnableSending);
@@ -137,6 +144,12 @@ test('native Codex queue accepts one literal follow-up without opening, resuming
   await assert.rejects(post(reply), /changed/);
   s.branch = undefined;
   await assert.rejects(coord.queueCodex(s.id,target,reply,()=>{ throw new Error('stale draft'); }), /stale draft/);
+  for (changes of [{waiting:'Review permissions'}, {updatedAt:101}, {live:false}, {closed:true},
+    {status:undefined}, {status:{...s.status!,seenAt:1}}, {status:{...s.status!,status:'needs-you',reason:'approval'}}] satisfies Partial<Session>[]) {
+    await assert.rejects(post(reply), /approval|changed/);
+  }
+  assert.equal(existsSync(log), false);
+  changes = {};
   await post(reply);
   assert.deepEqual(JSON.parse(readFileSync(log,'utf8')), ['queue','--thread',nativeId,'--message='+reply]);
   assert.deepEqual((await coord.thread(s.id)).deliver.queued,[]);
@@ -144,6 +157,68 @@ test('native Codex queue accepts one literal follow-up without opening, resuming
   settings.coord.send = false;
   await assert.rejects(post(reply),/changed/);
   assert.equal(readFileSync(log,'utf8').trim().split('\n').length,2);
+});
+
+test('Codex only offers a supported queue and verifies the checkout before a daemon wake request', async t => {
+  const [{ Coordinator }, { saveSettings, DEFAULT_SETTINGS }, { coordFiles }] = await Promise.all([
+    import('../src/core/coord'), import('../src/core/settings'), import('../src/core/coord/store')]);
+  const root = mkdtempSync(path.join(scratch, 'queue-'));
+  execFileSync('git', ['init', '-q', '-b', 'other', root]);
+  const log = path.join(root, 'queued');
+  const useCli = (name: string, help: string) => {
+    const bin = path.join(root, name);
+    writeFileSync(bin, '#!' + process.execPath + '\n' + `
+      const args = process.argv.slice(2);
+      if (args.join(' ') === 'queue --help') console.error(${JSON.stringify(help)});
+      else {
+        require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(args)+'\\n');
+        console.error('Warning: could not resume.');
+      }`, {mode:0o700});
+    saveSettings({...DEFAULT_SETTINGS,agent:{...DEFAULT_SETTINGS.agent,codexPath:bin}});
+  };
+  t.after(() => saveSettings(DEFAULT_SETTINGS));
+  const now = Date.now();
+  const nativeId = '11912345-0123-4567-890a-0123456789ab';
+  const s = chat({id:'codex:'+nativeId,nativeId,projectId:'queue',cwd:root,worktreePath:root,
+    branch:'main',reportedBranch:'main',live:true,
+    status:{status:'open-idle',strength:'single',reason:'Open',seenAt:now,since:now,sources:[]}});
+  const project: Project = {id:'queue',slug:'queue',name:'Queue',root,commonDir:path.join(root,'.git'),
+    baseBranch:'main',branches:[],worktrees:[],remotes:[],signals:[],sessionIds:[s.id],lastActivityAt:now};
+  const snapshot = {generatedAt:now,projects:[project],sessions:[s],sources:[]} as unknown as Snapshot;
+  const settings = {coord:{...DEFAULT_SETTINGS.coord,send:false}};
+  const coord = new Coordinator({snapshot,current:async()=>snapshot,rescan:async()=>snapshot,settings} as unknown as import('../src/core/engine').Engine);
+  useCli('unsupported', 'Usage: codex queue --thread <THREAD>');
+  assert.equal((await coord.thread(s.id)).deliver.canEnableSending, undefined);
+  s.live = false;
+  s.status = {status:'working',strength:'single',reason:'Open turn',seenAt:now,since:now,sources:[{kind:'session-file',at:now}]};
+  useCli('older', 'Usage: codex queue --thread <THREAD> --message <TEXT>');
+  assert.equal((await coord.thread(s.id)).deliver.canEnableSending, undefined);
+  useCli('supported', 'Usage: codex-cli queue [OPTIONS] --thread <THREAD> --message <TEXT>\n      --resume\n          After queueing, try to resume the thread.');
+  assert.ok((await coord.thread(s.id)).deliver.canEnableSending, 'an active transcript without a lock needs daemon support');
+  s.waiting = 'Approve plan';
+  assert.equal((await coord.thread(s.id)).deliver.canEnableSending, undefined);
+  s.waiting = undefined;
+  settings.coord.send = true;
+  const target = (await coord.thread(s.id)).deliver.codexQueue!;
+  const post = () => coord.queueCodex(s.id,target,'Check status',()=>{});
+  await assert.rejects(post(), /checkout/);
+  // A detached HEAD in this disposable fixture cannot be matched to 'main'.
+  writeFileSync(path.join(root,'.git','HEAD'), 'a'.repeat(40)+'\n');
+  await assert.rejects(post(), /checkout/);
+  assert.equal(existsSync(log), false);
+  execFileSync('git', ['-C',root,'symbolic-ref','HEAD','refs/heads/main']);
+  // A failed local timeline write must not cause a second native queue request.
+  mkdirSync(coordFiles(project).state, { recursive:true });
+  await post();
+  assert.deepEqual(JSON.parse(readFileSync(log,'utf8')), ['queue','--resume','--thread',nativeId,'--message=Check status']);
+  assert.deepEqual((await coord.thread(s.id)).deliver.queued, []);
+  s.status = {...s.status, status:'quiet'};
+  const invalid = path.join(root,'not-executable');
+  writeFileSync(invalid, '', {mode:0o600});
+  saveSettings({...DEFAULT_SETTINGS,agent:{...DEFAULT_SETTINGS.agent,codexPath:invalid}});
+  const unavailable = await coord.thread(s.id);
+  assert.equal(unavailable.deliver.send.ok, false);
+  assert.match(unavailable.send.why, /CLI path/);
 });
 
 test('scratch window opens its selected synthetic chat only, and a launch leaves delivery history unchanged', async t => {

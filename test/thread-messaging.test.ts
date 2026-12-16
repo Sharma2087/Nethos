@@ -3,11 +3,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createThreadDraftStore } from '../ui/src/threadDrafts';
-import { questionFocus, createReplyObservations, currentThreadExchange, mailboxReceipt, previousThreadMessages, replyEvidence, threadReplyPreview } from '../ui/src/threadMessaging';
+import { deliveryNote, recordedReply, questionFocus, createReplyObservations, currentThreadExchange, mailboxReceipt, previousThreadMessages, replyEvidence, threadReplyPreview } from '../ui/src/threadMessaging';
 import type { Engine } from '../src/core/engine';
 import type { Project, Session, Snapshot, Turn } from '../src/core/types';
 
@@ -180,6 +180,11 @@ test('direct reply requires a main chat, a direct route and permission, with app
   const detail = {session: {kind:'main'}, phase:'finished', deliver:{best:'send',send:{ok:true},queue:{ok:true}}} as import('../ui/src/api').ThreadDetail;
   assert.equal(replyRoute(detail), 'send');
   detail.deliver.send.ok = false;
+  assert.equal(replyRoute(detail), 'manual', 'no evidence of pickup, so never promote the mailbox');
+  detail.deliver.canEnableSending = true;
+  assert.equal(replyRoute(detail), 'enable');
+  detail.deliver.canEnableSending = false;
+  detail.deliver.best = 'queue';
   assert.equal(replyRoute(detail), 'queue');
   detail.session.tool = 'codex';
   detail.deliver.codexQueue = 'session-key';
@@ -215,4 +220,61 @@ test('Something else restores the typed answer per recipient and never rebinds a
   assert.equal(drafts.get('claude:child').text, 'Other');
   drafts.choose('claude:child', undefined, 'q2');
   assert.equal(drafts.get('claude:child').text, '');
+});
+
+test('an open Claude conversation gives a concrete next step and never sends a live approval', async () => {
+  const { replyRoute } = await import('../ui/src/threadMessaging');
+  const d = {session:{tool:'claude',kind:'main',live:true}, phase:'finished',
+    deliver:{best:'native',send:{ok:false},queue:{ok:true}}} as import('../ui/src/api').ThreadDetail;
+  assert.equal(replyRoute(d), 'manual');
+  assert.match(deliveryNote(d,replyRoute(d),'Claude'), /Close it there.*Check again/);
+  d.session.waiting = 'Permission';
+  assert.equal(replyRoute(d), 'native');
+  d.session.waiting = undefined;
+  d.checkoutBranch = 'another';
+  d.session.reportedBranch = 'old';
+  assert.equal(replyRoute(d), 'native');
+});
+
+test('only a new matching prompt confirms a request, even for a repeated short answer', () => {
+  const outgoing = {text:'yes', started:200, revision:1, previousAskAt:100, kind:'codex' as const};
+  assert.equal(recordedReply({lastAsk:'yes'},outgoing),false);
+  assert.equal(recordedReply({lastAsk:'yes',lastAskAt:100},outgoing),false);
+  assert.equal(recordedReply({lastAsk:'yes',lastAskAt:199},outgoing),false);
+  assert.equal(recordedReply({lastAsk:'yes please',lastAskAt:205},outgoing),false);
+  assert.equal(recordedReply({lastAsk:'yes\n',lastAskAt:205},outgoing),true);
+});
+
+test('switching readers preserves the active submit and a late receipt cannot clear newer text', () => {
+  const store = createThreadDraftStore();
+  store.text('one','yes',undefined,'codex','token 1');
+  const saved = store.begin('one','codex')!;
+  assert.equal(store.begin('one','codex'),undefined);
+  assert.equal(store.get('two').submitting,undefined);
+  store.text('one','different text',undefined,'codex','token 2');
+  assert.equal(store.get('one').target,'token 1');
+  assert.equal(store.submitted('one',saved.revision),false);
+  store.finish('one',{kind:'codex',text:'yes',started:200,revision:saved.revision});
+  assert.equal(store.get('one').text,'different text');
+  store.text('one','yes');
+  assert.equal(store.begin('one','queue'),undefined,'an identical unconfirmed reply cannot fall back to the mailbox');
+  store.clearReceipt('one',store.get('one').receipt);
+  assert.ok(store.begin('one','codex'));
+});
+
+test('a transcript receipt uses the time of the user prompt, even between scans', async () => {
+  const { claudeSource } = await import('../src/core/sources/claude');
+  const { codexSource } = await import('../src/core/sources/codex');
+  const started = Date.now() - 1000;
+  const at = started + 80;
+  const timestamp = new Date(at).toISOString();
+  for (const source of [claudeSource, codexSource]) {
+    const transcriptPath = path.join(DATA, source.id + '-receipt.jsonl');
+    const record = source.id === 'claude'
+      ? { timestamp, type:'user', message:{role:'user',content:'check status'} }
+      : { timestamp, type:'response_item', payload:{type:'message', role:'user', content:[{type:'input_text',text:'check status'}]} };
+    writeFileSync(transcriptPath, JSON.stringify(record)+'\n');
+    const messages = await source.messages!({ transcriptPath, tool:source.id, updatedAt:started - 10 } as Session);
+    assert.deepEqual(messages, [{who:'you', text:'check status', at}]);
+  }
 });

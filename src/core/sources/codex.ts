@@ -169,7 +169,8 @@ async function readMessages(session: Session): Promise<ThreadMessage[]> {
     const answers = p.role === 'user' ? questionReplies(text) : undefined;
     const t = answers ? answers.map(answer => answer.answer).join('\n') : p.role === 'user' ? cleanPrompt(text) : text.trim();
     if (!t) continue;
-    messages.push({ who: p.role === 'user' ? 'you' : 'thread', text: t });
+    const at = p.role === 'user' && typeof r.timestamp === 'string' && Date.parse(r.timestamp);
+    messages.push({ who: p.role === 'user' ? 'you' : 'thread', text: t, ...(at && { at }) });
   }
   return messages;
 }

@@ -43,7 +43,7 @@ def ask():
              "<b>Quick</b> uses the digest and notes. <b>Deep</b> can read history and transcripts with a supported provider. On Home, select Deep to choose individual projects.")
     y = group(y, "Keep a recurring question on your dashboard",
               "Choose <b>Ask for a widget</b> on Home or Overview. Type a request or edit an example. Select <b>Create preview</b> and check the branch and dates. For connected tools, see " + see("tool-widget"))
-    y = shot(y, HERE.parents[1] / "ui/public/handbook/widgets.jpg", "The request specifies the branch, time interval and chart layers.", width=415, x=(W-415)/2)
+    y = shot(y, HERE.parents[1] / "ui/public/handbook/widgets.jpg", "Harbor’s blocked tickets in a sample chart. Choose Preview with my data to check your own project.", width=415, x=(W-415)/2, max_height=211)
     note(y, "What leaves your Mac",
          "Scans are local. A question or written brief can send context to your model. To see what the digest contains, open <b>Ask → Context and notes → View the project digest</b>. Numeric widgets can refresh locally.")
     foot(page)

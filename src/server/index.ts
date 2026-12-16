@@ -40,7 +40,8 @@ import { LoopDecisions } from './loop-decisions';
 import { LoopPower, type IdleSleepBlocker } from './loop-power';
 import { pinReference } from '../core/loops/references';
 import { loopReferences, MEETING_NOTE_LIMITS, type LoopDraftGuard, type LoopView } from '../core/loops/preview';
-import { ReplyEdits, type ReplyEditor } from '../core/coord/reply-edits';
+import { ReplyAttempts, ReplyEdits, type ReplyEditor } from '../core/coord/reply-edits';
+import { replyIdentity } from '../core/coord/deliver';
 import { Coordinator } from '../core/coord';
 import { EVERYWHERE, Follower } from '../core/follow';
 import { home, saveLayout } from '../core/home';
@@ -264,6 +265,7 @@ export async function startServer(opts: {
     power: power.status(v.policy.project), manualScans: engine.settings.refreshSeconds === 0,
   });
   const edits = new ReplyEdits(thread => broadcast({type:'reply-edit',thread}));
+  const attempts = new ReplyAttempts();
   async function deliverReply<T>(thread:string, editor:ReplyEditor | undefined, reviewGuard:LoopDraftGuard | undefined,
     operation:(check:(snapshot:Snapshot)=>void)=>Promise<T>):Promise<T> {
     const draftCheck = reviewGuard === undefined ? undefined : validateReply(thread,reviewGuard);
@@ -976,6 +978,7 @@ export async function startServer(opts: {
         const identity = coord.editingQuestion(snap,thread);
         if (prior !== identity) throw new Error('The question changed. Refresh its exchange.');
         const window = req.headers['x-nethos-window'];
+        if (detail.deliver?.send.ok) detail.deliver.sendTarget = replyIdentity(detail.session);
         return json(res, 200, {...detail, threadLinkIdentity:threadReferenceIdentity(detail.session, snap.projects.find(p => p.id === detail.session.projectId)), replyEdit:edits.view(thread,identity,typeof window==='string' ? window : undefined)});
       } catch (e) {
         return json(res, 404, { error: (e as Error).message });
@@ -1027,7 +1030,8 @@ export async function startServer(opts: {
       try {
         const thread = String(b.thread ?? '');
         if (p.endsWith('/cancel')) return json(res, 200, await record.cancelMessage(thread, String(b.id ?? '')));
-        return json(res, 200, await deliverReply(thread,b.editor,b.reviewGuard,check=>record.queueMessage(thread,b.text,check)));
+        return json(res, 200, await attempts.once(b.attempt, () =>
+          deliverReply(thread,b.editor,b.reviewGuard,check=>record.queueMessage(thread,b.text,check))));
       } catch (e) {
         return json(res, 400, { error: (e as Error).message });
       }
@@ -1038,8 +1042,8 @@ export async function startServer(opts: {
       const b = await readBody(req);
       try {
         const thread = String(b.thread ?? '');
-        await deliverReply(thread, b.editor, b.reviewGuard, check =>
-          coord.queueCodex(thread, b.target, typeof b.text === 'string' ? b.text : '', check));
+        await attempts.once(b.attempt, () => deliverReply(thread, b.editor, b.reviewGuard, check =>
+          coord.queueCodex(thread, b.target, typeof b.text === 'string' ? b.text : '', check)));
         return json(res, 200, { queued: true });
       } catch (e) {
         return json(res, 400, { error: (e as Error).message });
@@ -1050,7 +1054,13 @@ export async function startServer(opts: {
       const b = await readBody(req);
       try {
         const thread = String(b.thread ?? '');
-        await deliverReply(thread,b.editor,b.reviewGuard,check=>coord.message(thread, String(b.text ?? ''), { model: typeof b.model === 'string' ? b.model : undefined, effort: typeof b.effort === 'string' ? b.effort : undefined }, check));
+        await attempts.once(b.attempt, () => deliverReply(thread,b.editor,b.reviewGuard,check =>
+          coord.message(thread, String(b.text ?? ''), { model: typeof b.model === 'string' ? b.model : undefined, effort: typeof b.effort === 'string' ? b.effort : undefined }, snapshot => {
+            check(snapshot);
+            const session = snapshot.sessions.find(s => s.id === thread);
+            if (b.attempt !== undefined && (!session || b.target !== replyIdentity(session)))
+              throw new Error('This conversation changed. Refresh and review the latest message before sending.');
+          })));
         return json(res, 200, { ok: true });
       } catch (e) {
         return json(res, 400, { error: (e as Error).message });

@@ -462,7 +462,8 @@ async function readMessages(session: Session): Promise<ThreadMessage[]> {
     if (!ownRecord(r, agentId)) continue;
     if (r.type === 'user') {
       const t = userText(r);
-      if (t) messages.push({ who: 'you', text: t });
+      const at = typeof r.timestamp === 'string' && Date.parse(r.timestamp);
+      if (t) messages.push({ who: 'you', text: t, ...(at && { at }) });
     } else if (r.type === 'assistant') {
       const t = assistantText(r);
       if (t) messages.push({ who: 'thread', text: t });

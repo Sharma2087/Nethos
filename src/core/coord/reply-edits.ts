@@ -17,6 +17,28 @@ const changed = () => new Error('The question or its reply changed. Review the t
 const occupied = () => new Error('Another Nethos window is already replying to this question.');
 type Entry = { identity: string; key: string; owner?: string; until: number };
 
+/** One request per click, even if a response is lost and the same POST is replayed.
+ * The window token changes at restart. Keep only opaque IDs, never reply bodies. */
+export class ReplyAttempts {
+  private pending = new Set<string>();
+  private finished = new Set<string>();
+
+  async once<T>(id: unknown, request: () => Promise<T>): Promise<T> {
+    if (id === undefined) return request(); // Earlier desktop clients
+    if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) throw new Error('Refresh this thread before sending.');
+    if (this.pending.has(id) || this.finished.has(id))
+      throw new Error('Already submitted. Check the conversation before sending again.');
+    this.pending.add(id);
+    try {
+      return await request();
+    } finally {
+      this.pending.delete(id);
+      this.finished.add(id);
+      if (this.finished.size > 2048) this.finished.delete(this.finished.values().next().value!);
+    }
+  }
+}
+
 export class ReplyEdits {
   private entries = new Map<string, Entry>();
   private pending = new Map<string, symbol>();

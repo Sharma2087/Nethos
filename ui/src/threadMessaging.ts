@@ -3,11 +3,42 @@
 
 import type { RecordMessage, ThreadDetail, ThreadMessage } from './api';
 
-export function replyRoute(d: Pick<ThreadDetail, 'session' | 'phase' | 'deliver'>) {
-  if (d.phase === 'approval' || d.session.closed || d.session.kind !== 'main') return 'native';
+export function replyRoute(d: Pick<ThreadDetail, 'session' | 'phase' | 'deliver' | 'checkoutBranch'>) {
+  if (d.phase === 'approval' || d.session.waiting || d.session.closed || d.session.tracking === 'stopped' ||
+      d.session.kind !== 'main' || (d.checkoutBranch && d.session.reportedBranch && d.checkoutBranch !== d.session.reportedBranch)) return 'native';
   if (d.session.tool === 'codex' && d.deliver.codexQueue && d.deliver.queue.ok) return 'codex';
   if (d.deliver.best === 'send' && d.deliver.send.ok) return 'send';
-  return d.deliver.queue.ok ? 'queue' : 'native';
+  if (!d.deliver.queue.ok) return 'native';
+  if (d.deliver.canEnableSending) return 'enable';
+  // The ability to store a message says nothing about who will pick it up.
+  return d.deliver.best === 'queue' ? 'queue' : 'manual';
+}
+
+export interface OutgoingReply {
+  text: string;
+  started: number;
+  previousAskAt?: number;
+  revision: number;
+  kind: 'send' | 'codex' | 'uncertain';
+}
+
+/** A busy flag, a new tool call or an older identical "yes" cannot confirm delivery. */
+export function recordedReply(d: Pick<ThreadDetail, 'lastAsk' | 'lastAskAt'>, outgoing: OutgoingReply) {
+  return !!d.lastAskAt && d.lastAskAt >= outgoing.started && d.lastAskAt > (outgoing.previousAskAt ?? 0)
+    && d.lastAsk?.trim() === outgoing.text.trim();
+}
+
+export function deliveryNote(d: Pick<ThreadDetail, 'session' | 'deliver'>, route: ReturnType<typeof replyRoute>, tool: string) {
+  if (route === 'send' || route === 'codex') return '';
+  if (route === 'queue') return 'Waits for the next check-in. This won’t wake the agent.';
+  if (route === 'enable') return 'Applies to all projects. You choose when to send each reply.';
+  if (d.session.status?.status === 'unknown' || d.session.status?.disagreement)
+    return `Can’t verify this thread. Check again or reply in ${tool}.`;
+  if (d.session.tool === 'claude' && (d.session.live || d.session.busy))
+    return d.session.busy ? 'Claude is working. Reply there now or check again when it finishes.'
+      : 'This chat is open in Claude. Close it there, then choose Check again.';
+  if (d.session.tool === 'cursor') return 'Reply in Cursor. Check-in delivery is optional.';
+  return d.deliver.send.why || `Open the conversation in ${tool} to reply.`;
 }
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'sentence' });

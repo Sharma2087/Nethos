@@ -4,9 +4,9 @@
 import type { RecordCall, RecordMessage } from '../record/schema';
 import type { ThreadDetail } from './types';
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, openSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, closeSync, constants, existsSync, openSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { run } from '../util';
+import { git, run } from '../util';
 import { freshStatus } from '../status';
 import type { Session } from '../types';
 import { childEnv, claudeBinary, claudeError, codexBinary } from '../agent/cli';
@@ -25,13 +25,47 @@ function needsNativePrompt(s: Session) {
   return s.waiting || (s.status?.status === 'needs-you' && s.status.reason !== 'question');
 }
 
-export function canSend(s: Session, enabled: boolean): { ok: boolean; why: string } {
+const checkoutChanged = 'The checkout no longer matches this thread. Check its branch in the original app.';
+function branchMismatch(s: Session) {
+  return !!s.reportedBranch && !!s.branch && s.reportedBranch !== s.branch;
+}
+
+/** For older threads the displayed branch can be historical even after a fresh scan.
+ * Read HEAD in the actual checkout. Never switch branches to make a reply work. */
+export async function checkReplyCheckout(s: Session): Promise<void> {
+  const expected = s.reportedBranch ?? s.branch;
+  if (!s.worktreePath && !expected) return; // A plain folder has no Git branch to verify.
+  if (!s.worktreePath || !expected || branchMismatch(s)) throw new Error(checkoutChanged);
+  const head = await git(s.worktreePath, ['symbolic-ref', '--quiet', 'HEAD'], 3000);
+  if (head.code !== 0 || head.stdout.trim() !== 'refs/heads/' + expected) throw new Error(checkoutChanged);
+}
+
+export function replyIdentity(s: Session): string {
+  return createHash('sha256').update(JSON.stringify([
+    s.id, s.nativeId, s.tool, s.projectId, s.cwd, s.worktreePath, s.branch, s.reportedBranch,
+    s.transcriptPath, s.createdAt, s.updatedAt, s.model, s.effort, s.parentId,
+  ])).digest('hex');
+}
+
+function directBinary(s: Session): string | undefined {
+  try {
+    const bin = s.tool === 'claude' ? claudeBinary() : codexBinary();
+    if (!bin || !statSync(bin).isFile()) return;
+    accessSync(bin, constants.X_OK);
+    return bin;
+  } catch { return; }
+}
+
+/** Bulk scans check session eligibility only. Check the executable when opening a
+ * composer or dispatching, so we don't search the installation for every thread. */
+export function canSend(s: Session, enabled: boolean, verifyCli = true): { ok: boolean; why: string } {
   if (s.tool === 'cursor') return { ok: false, why: 'Reply in the Cursor conversation or leave a message for a Nethos check-in.' };
   if (s.tool !== 'claude' && s.tool !== 'codex') return { ok: false, why: `Sending to ${s.tool} isn’t supported.` };
   if (s.status?.status === 'unknown' || s.status?.disagreement || (s.status && !freshStatus(s.status, Date.now())))
     return { ok: false, why: 'Refresh the thread before starting a turn.' };
-  if (s.closed) return { ok: false, why: 'Restore tracking before starting a turn.' };
+  if (s.closed || s.tracking === 'stopped') return { ok: false, why: 'Restore tracking before starting a turn.' };
   if (s.kind !== 'main') return { ok: false, why: 'Only main conversations can start a turn here.' };
+  if (branchMismatch(s)) return { ok: false, why: checkoutChanged };
   if (needsNativePrompt(s)) return { ok: false, why: 'Review the pending prompt in the original app.' };
   if (s.busy || s.status?.status === 'working' || s.status?.status === 'self-waiting') return { ok: false, why: 'This thread already has a turn in progress.' };
   if (s.live) return { ok: false, why: `This thread is open in ${APP[s.tool]}. Starting another session could split its history.` };
@@ -39,6 +73,7 @@ export function canSend(s: Session, enabled: boolean): { ok: boolean; why: strin
   if (!sessionUUID.test(s.nativeId) || s.id !== s.tool + ':' + s.nativeId)
     return { ok: false, why: 'Nethos could not verify the original thread ID.' };
   if (!enabled) return { ok: false, why: 'Sending is off. Turn it on under Coordinate → Rules.' };
+  if (verifyCli && !directBinary(s)) return { ok: false, why: `Check the ${APP[s.tool]} CLI path in Settings before sending.` };
   return {
     ok: true,
     why:
@@ -51,28 +86,38 @@ export function canSend(s: Session, enabled: boolean): { ok: boolean; why: strin
 /** Codex can accept a follow-up for an open session without launching a competing turn.
  * Bind the action to the observed destination. Never resolve an ID from a display name. */
 export function codexQueueTarget(s: Session, phase: ThreadDetail['phase']): string | undefined {
-  if (s.tool !== 'codex' || s.kind !== 'main' || s.closed || !(s.live || s.busy) ||
+  // A recent open turn can be visible in the transcript before the local lock.
+  // Without that lock, require a CLI that can also ask the daemon to wake the thread.
+  const activeTranscript = s.status?.status === 'working' && s.status.sources.some(source => source.kind === 'session-file');
+  if (s.tool !== 'codex' || s.kind !== 'main' || s.closed || s.tracking === 'stopped' || branchMismatch(s) || !(s.live || s.busy || activeTranscript) ||
       !s.projectId || phase === 'approval' || needsNativePrompt(s) || s.status?.status === 'unknown' || s.status?.disagreement ||
       (s.status && !freshStatus(s.status, Date.now())) || s.id !== 'codex:' + s.nativeId ||
       !sessionUUID.test(s.nativeId)) return;
   const cwd = s.worktreePath ?? s.cwd;
   if (!cwd || !existsSync(cwd)) return;
-  return createHash('sha256').update(JSON.stringify([s.id, s.projectId, cwd, s.branch, s.reportedBranch])).digest('hex');
+  return replyIdentity(s);
 }
 
-let queueProbe: { bin: string; version: number; supported: Promise<boolean> } | undefined;
-export async function codexQueueBinary(): Promise<string | undefined> {
+interface QueueCli { bin: string; resume: boolean }
+let queueProbe: { bin: string; version: number; supported: Promise<QueueCli | undefined> } | undefined;
+export async function codexQueueBinary(session: Session): Promise<QueueCli | undefined> {
   const bin = codexBinary();
   if (!bin) return;
   try {
     const version = statSync(bin).mtimeMs;
     if (queueProbe?.bin !== bin || queueProbe.version !== version) {
       const supported = run(bin, ['queue', '--help'], { env: childEnv(bin), timeoutMs: 3000, maxBuffer: 65536 })
-        .then(r => r.code === 0 && /codex queue\b/i.test(r.stdout) && r.stdout.includes('--thread') && r.stdout.includes('--message'));
+        .then(r => {
+          // Wrappers can print help to stderr or use a platform-specific program name.
+          const help = r.stdout + '\n' + r.stderr;
+          if (r.code !== 0 || !/\bqueue\s/i.test(help) || !/\s--thread\s/.test(help) || !/\s--message\s/.test(help)) return;
+          return { bin, resume: /^\s*--resume(?:[ \t]{2,}[^<\s].*)?[ \t]*$/m.test(help) };
+        });
       queueProbe = { bin, version, supported };
     }
     const probe = queueProbe;
-    if (await probe.supported) return bin;
+    const cli = await probe.supported;
+    if (cli) return cli.resume || session.live || session.busy ? cli : undefined;
     if (queueProbe === probe) queueProbe = undefined;
   } catch {
     return;
@@ -81,10 +126,13 @@ export async function codexQueueBinary(): Promise<string | undefined> {
 
 /** A successful command confirms queue acceptance only. Never retry or echo CLI errors
  * (execFile can put the entire user message in an error). */
-export async function enqueueCodex(bin: string, session: Session, text: string): Promise<void> {
+export async function enqueueCodex({bin, resume}: QueueCli, session: Session, text: string): Promise<void> {
   if (!text.trim() || text.includes('\0') || Buffer.byteLength(text) > 32_768)
     throw new Error('Enter a text message up to 32 KB for Codex.');
-  const result = await run(bin, ['queue', '--thread', session.nativeId, '--message=' + text], {
+  if ((!resume && !session.live && !session.busy) || codexBinary() !== bin)
+    throw new Error('The Codex connection changed. Refresh before queueing.');
+  // With --resume the daemon can pick up a queued turn. A wake warning still means queued.
+  const result = await run(bin, ['queue', ...(resume ? ['--resume'] : []), '--thread', session.nativeId, '--message=' + text], {
     cwd: session.worktreePath ?? session.cwd, env: childEnv(bin), timeoutMs: 15_000, maxBuffer: 65536,
   });
   if (result.code !== 0) throw new Error('Couldn’t confirm the queue. Check this thread in Codex before retrying.');
@@ -150,7 +198,7 @@ export function replyArgs(s: Pick<Session, 'tool' | 'nativeId' | 'model' | 'effo
 
 /** Start the thread's next turn with `text`. Resolves once it is running, or with the error if it fails at once. */
 export function sendReply(s: Session, text: string, logFile: string, choice: ReplyChoice = {}): Promise<{ ok: boolean; error?: string }> {
-  const bin = s.tool === 'claude' ? claudeBinary() : codexBinary();
+  const bin = directBinary(s);
   if (!bin) return Promise.resolve({ ok: false, error: `${APP[s.tool]} CLI not found` });
   const args = replyArgs(s, choice);
   const out = openSync(logFile, 'a', 0o600);

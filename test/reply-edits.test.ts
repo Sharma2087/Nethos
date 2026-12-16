@@ -99,7 +99,12 @@ test('window-only editing protects queue, send and handover; a stale window keep
   t.mock.method(Engine.prototype, 'start', () => {});
   t.mock.method(Engine.prototype, 'current', async () => snapshot);
   t.mock.method(Follower.prototype, 'start', () => {});
-  t.mock.method(Coordinator.prototype, 'thread', async () => ({ session }));
+  t.mock.method(Coordinator.prototype, 'thread', async () => ({ session, deliver: { send: { ok:true } } }));
+  const calls:string[] = [];
+  t.mock.method(Coordinator.prototype, 'message', async (thread: string, _text:string, _choice:unknown, check: (snapshot:Snapshot) => void) => {
+    check(snapshot);
+    calls.push(thread);
+  });
   t.mock.method(Coordinator.prototype, 'editingQuestion', (_: Snapshot, thread: string) => (thread === id ? question : undefined));
   t.mock.method(Coordinator.prototype, 'recipientForItem', async () => id);
   saveSettings({ ...DEFAULT_SETTINGS, refreshSeconds: 0, sources: { claude: false, codex: false, cursor: false }, memory: { autoTidy: false } });
@@ -142,4 +147,31 @@ test('window-only editing protects queue, send and handover; a stale window keep
   assert.notEqual(current.key, b.key);
   question = 'new observation';
   assert.equal((await call('thread/queue', right, { thread: id, text: 'Late answer', editor: { key: current.key, window: right } })).status, 400);
+  const detail = await (await call('thread?id=' + id, left)).json();
+  assert.ok(detail.deliver.sendTarget);
+  const send = { thread:id, text:'Only once', editor: {key:detail.replyEdit.key,window:left}, attempt:randomUUID(), target:detail.deliver.sendTarget };
+  const stale = { ...send, attempt:randomUUID(), target:'another version' };
+  assert.equal((await call('thread/message',left,stale)).status,400);
+  assert.deepEqual(calls,[]);
+  assert.equal((await call('thread/message',left,send)).status,200);
+  const replay = await call('thread/message',left,send);
+  assert.equal(replay.status,400);
+  assert.match((await replay.json()).error,/already submitted/i);
+  assert.deepEqual(calls,[id]);
+});
+
+test('one POST replay cannot launch a second CLI, even when receipt delivery failed', async () => {
+  const { ReplyAttempts } = await import('../src/core/coord/reply-edits');
+  const attempts = new ReplyAttempts();
+  const key = randomUUID();
+  let calls = 0;
+  const post = () => attempts.once(key, async () => { calls++; return 'accepted'; });
+  const first = post();
+  await assert.rejects(post(), /already submitted/i);
+  assert.equal(await first,'accepted');
+  await assert.rejects(post(), /already submitted/i);
+  const lost = randomUUID();
+  await assert.rejects(attempts.once(lost, async () => { calls++; throw Error('timeout'); }), /timeout/);
+  await assert.rejects(attempts.once(lost,async () => calls++), /already submitted/i);
+  assert.equal(calls,2);
 });

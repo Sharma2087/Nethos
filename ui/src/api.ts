@@ -328,12 +328,12 @@ export const api = {
     if (project) params.set('project', project);
     return call<ModelCatalog>(`/api/models${params.size ? '?' + params : ''}`);
   },
-  threadMessage: (thread: string, text: string, choice: { model?: string; effort?: string; reviewGuard?: LoopDraftGuard; editor?:ReplyEditor } = {}) =>
-    call<{ ok: boolean }>('/api/thread/message', { method: 'POST', body: JSON.stringify({ thread, text, ...choice }) }),
-  threadQueue: (thread: string, text: string, reviewGuard?: LoopDraftGuard, editor?:ReplyEditor) => call<{ message: RecordMessage }>('/api/thread/queue', { method: 'POST', body: JSON.stringify({ thread, text, reviewGuard, editor }) }),
+  threadMessage: (thread: string, text: string, choice: { target?: string; model?: string; effort?: string; reviewGuard?: LoopDraftGuard; editor?:ReplyEditor }) =>
+    call<{ ok: boolean }>('/api/thread/message', { method: 'POST', body: JSON.stringify({ thread, text, ...choice, attempt: crypto.randomUUID() }) }),
+  threadQueue: (thread: string, text: string, reviewGuard?: LoopDraftGuard, editor?:ReplyEditor) => call<{ message: RecordMessage }>('/api/thread/queue', { method: 'POST', body: JSON.stringify({ thread, text, reviewGuard, editor, attempt: crypto.randomUUID() }) }),
   threadQueueCodex: (thread: string, target: string, text: string, reviewGuard?: LoopDraftGuard, editor?: ReplyEditor) =>
-    call<{ queued: true }>('/api/thread/codex-queue', { method: 'POST', body: JSON.stringify({ thread, target, text, reviewGuard, editor }) }),
-  threadQueueCancel: (thread: string, id: string) => call<{ ok: boolean }>('/api/thread/queue/cancel', { method: 'POST', body: JSON.stringify({ thread, id }) }),
+    call<{ queued: true }>('/api/thread/codex-queue', { method: 'POST', body: JSON.stringify({ thread, target, text, reviewGuard, editor, attempt: crypto.randomUUID() }) }),
+  threadQueueCancel: (thread: string, id: string) => call<{ ok: boolean; status: RecordMessage['status'] }>('/api/thread/queue/cancel', { method: 'POST', body: JSON.stringify({ thread, id }) }),
   evidence: (project: string, id: string) => call<import('../../src/core/coord/thread-evidence').ThreadEvidence>(`/api/thread/evidence?project=${encodeURIComponent(project)}&id=${encodeURIComponent(id)}`),
   peerReviews: (thread: string, identity: string, change?: {action: 'prepare'; id: string; reviewer: Reviewer; brief: string} | {action: 'attach'; id: string; findings: string}) =>
     call<PeerReview[]>(`/api/thread/reviews?${new URLSearchParams({thread, identity})}`, change ? {method: 'POST', body: JSON.stringify(change)} : {}),
