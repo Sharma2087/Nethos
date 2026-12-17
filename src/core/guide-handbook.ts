@@ -318,7 +318,7 @@ export const guideTasks: GuideTask[] = [
     match:/\b(?:all projects|project picker|switch projects?|fold(?:ed)? sidebar|(?:collapsed|hidden) sidebar|(?:hide|show|pin|preview) (?:the )?sidebar|search (?:for )?(?:a )?project)\b/i,
     steps:[
       'Hover over the sidebar button beside the window controls to preview the panel. Move away to hide it or click the button to keep it open.',
-      'Open the folder beside search for recent projects. Choose All projects or press ⌘K with the sidebar hidden to search by name or folder.',
+      'Open the folder for recent projects. Choose All projects or press ⌘K to search by name or folder, even when the sidebar is hidden.',
       'Select a project to open it. If you need to group folders, choose New project.',
     ],
   },

@@ -110,22 +110,6 @@ export function BriefingDialog({ project, view, thread, stale, close, copied }: 
   </WorkflowDialog>;
 }
 
-export function WorkflowProjectPicker({ projects, open, close }: {
-  projects: { id: string; name: string }[]; open: (id: string) => void; close: () => void;
-}) {
-  const [selected, setSelected] = useState('');
-  return <WorkflowDialog title="Open a project workflow" close={close}>
-    <form onSubmit={event => { event.preventDefault(); if (selected) open(selected); }}>
-      <label>Project<select className="field" value={selected} required autoFocus onChange={event => setSelected(event.target.value)}>
-        <option value="">Choose a project…</option>
-        {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-      </select></label>
-      <div className="workflow-dialog-actions"><span className="spacer" /><button type="button" className="btn" onClick={close}>Cancel</button>
-        <button className="btn primary" disabled={!selected}>Open workflow</button></div>
-    </form>
-  </WorkflowDialog>;
-}
-
 export function PreviewWindowDialog({ start, close, canKeepAwake, manualScans, reviewer }: {
   reviewer?:import('../../../src/core/record/merge-review').ReviewProvider|null;
   start: (until: number | undefined, awake: boolean) => Promise<void>; close: () => void; canKeepAwake: boolean; manualScans: boolean;

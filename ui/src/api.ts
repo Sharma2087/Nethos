@@ -107,9 +107,11 @@ export class BranchReviewError extends Error {
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const boundedRead = !init.method && /^\/api\/(overview|home|project|work|coord|landing)(?:\?|$)/.test(path);
+  const read = !init.method && /^\/api\/(overview|home|project|work|coord|landing|follow|health|branch-ci)(?:\?|$)/.exec(path);
+  const timeout = read && (read[1] === 'health' || read[1] === 'branch-ci') ? 120_000
+    : /[?&]tracker=(github|gitlab)(&|$)/.test(path) ? 90_000 : 30_000;
   const res = await fetch(path, {
-    ...(boundedRead ? {signal:AbortSignal.timeout(/[?&]tracker=(github|gitlab)(&|$)/.test(path) ? 90_000 : 30_000)} : {}),
+    ...(read ? {signal:AbortSignal.timeout(timeout)} : {}),
     ...init,
     headers: { 'content-type': 'application/json', 'x-nethos-token': TOKEN, ...(init.headers ?? {}) },
   });

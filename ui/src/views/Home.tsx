@@ -198,6 +198,7 @@ function HomeRow({ x, source, open, openThread, done, pinned }: HomeActions & {
   x: HomeItem; source?: HomeSource; pinned?: boolean;
 }) {
   const [reading, setReading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const agent = x.type === 'agent';
   const service = agent ? x.where : sourceMark(source);
   const slack = service === 'slack';
@@ -234,7 +235,10 @@ function HomeRow({ x, source, open, openThread, done, pinned }: HomeActions & {
       {agent && <Icon name="chevronRight" size={14}/>}
     </button>
     {!agent && <button className="home-done" title="Mark done until the next update" aria-label={'Mark done on Home · '+x.title}
-      onClick={()=>done(x.projectId,x.id)}><Icon name="check" size={15}/></button>}
+      disabled={saving} aria-busy={saving} onClick={async () => {
+        setSaving(true);
+        try { await done(x.projectId,x.id); } finally { setSaving(false); }
+      }}>{saving ? <Spinner /> : <Icon name="check" size={15}/>}</button>}
   </div>;
 }
 
@@ -316,8 +320,10 @@ function Projects({home,open,openThread,compact}: Pick<HomeActions,'open'|'openT
   const now = Date.now();
   const priority = compact ? home.projects.filter(p=>p.health==='failing' || p.followErrors || p.counts.ready ||
     pendingProjects.has(p.id) || (!home.threadCoverage && currentWorking(p,now))) : home.projects;
-  const quiet = home.projects.length - priority.length;
-  return <div className="home-projects">{(showAll ? home.projects : priority).map(p=>{
+  // A first project is still useful before any agents have checked in.
+  const visible = priority.length ? priority : home.projects.slice(0, 3);
+  const quiet = home.projects.length - visible.length;
+  return <div className="home-projects">{(showAll ? home.projects : visible).map(p=>{
     const pending = home.needs.filter(x=>x.projectId===p.id && x.ask);
     const working = home.threadCoverage ? 0 : currentWorking(p,Date.now());
     const active = expanded===p.id;
@@ -327,7 +333,7 @@ function Projects({home,open,openThread,compact}: Pick<HomeActions,'open'|'openT
         {p.health==='failing' && <button onClick={()=>open(p.id,'health')}>Checks failed</button>}
         {!!p.followErrors && <button onClick={()=>open(p.id,'inbox')}>Check Inbox</button>}
         {!!working && <button onClick={()=>open(p.id,'chats')}>{working} working</button>}
-        {!!p.counts.ready && <button onClick={()=>open(p.id,'merge')}>{p.counts.ready} ready</button>}
+        {!!p.counts.ready && <button onClick={()=>open(p.id,'merge')}>{n(p.counts.ready,'merge candidate')}</button>}
         {!!pending.length && <button aria-expanded={active} onClick={()=>setExpanded(active?undefined:p.id)}>
           {pending.length} waiting <Icon name={active?'chevronDown':'chevronRight'} size={14}/>
         </button>}
@@ -341,7 +347,7 @@ function Projects({home,open,openThread,compact}: Pick<HomeActions,'open'|'openT
   })}
     {quiet > 0 && <button className="home-show" aria-expanded={showAll} onClick={()=>setShowAll(!showAll)}>
       <Icon name={showAll ? 'chevronDown' : 'chevronRight'} size={14}/>
-      {showAll ? 'Hide quiet projects' : 'Show ' + quiet + (quiet === 1 ? ' quiet project' : ' quiet projects')}
+      {showAll ? 'Show fewer' : 'Show ' + quiet + (quiet === 1 ? ' more project' : ' more projects')}
     </button>}
   </div>;
 }
@@ -458,7 +464,7 @@ function dayLabel(at: number): string {
 }
 
 /** The last week across projects and sources, by day: what agents asked and did, and what came in. */
-function Timeline({ home, only, open, fixed }: { home: HomeView; only: TimeOnly; open: Open; fixed: boolean }) {
+function Timeline({ home, only, open, openThread, fixed }: Pick<HomeActions,'open' | 'openThread'> & { home: HomeView; only: TimeOnly; fixed: boolean }) {
   const [all, setAll] = useState(false);
   const [shared, setShared] = useState<string>();
   const list = home.timeline.filter((e) => timeFits(e, only));
@@ -488,13 +494,15 @@ function Timeline({ home, only, open, fixed }: { home: HomeView; only: TimeOnly;
             <div className="tl-date">{d}</div>
             {events.map((e, i) => {
               const k = EVENT[e.kind] ?? EVENT.finished;
+              const destination = e.kind === 'merged' ? 'health' : e.kind === 'feature-done' ? 'plan' : 'chats';
               const go = () => {
-                if (e.kind !== 'message') return open(e.projectId, 'chats');
+                if (e.threadId) return openThread(e.threadId);
+                if (e.kind !== 'message') return open(e.projectId, destination);
                 if (e.projectId === EVERYWHERE) return setShared(e.messageId);
                 readMessage(e.projectId, e.url, () => open(e.projectId, 'inbox', undefined, e.messageId));
               };
               return (
-                <button key={`${e.at}:${i}`} className="tl-row" onClick={go} title={e.kind === 'message' ? 'Open the thread' : `Open ${e.project}’s Threads tab`}>
+                <button key={`${e.at}:${i}`} className="tl-row" onClick={go} title={e.kind === 'message' || e.threadId ? 'Open the thread' : `Open ${e.project} · ${destination === 'health' ? 'Health' : destination === 'plan' ? 'Plan' : 'Threads'}`}>
                   <span className="tl-time num">{new Date(e.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</span>
                   <span className={`tl-kind ${e.kind === 'message' && e.ask ? 'accent' : k.tone}`}>
                     <span className="dot" />
@@ -1110,7 +1118,7 @@ export function HomeView({
       body = <Branches home={home} only={branchOnly} open={open} fixed={fixed} />;
     } else if (s.type === 'timeline') {
       head = home.timeline.length > 0 && <TimelineFilter home={home} only={timeOnly} setOnly={setTimeOnly} />;
-      body = <Timeline home={home} only={timeOnly} open={open} fixed={fixed} />;
+      body = <Timeline home={home} only={timeOnly} open={open} openThread={openThread} fixed={fixed} />;
     } else if (s.type === 'widget') {
       const r = s.widgetId ? shown[s.widgetId] : undefined;
       body = r ? (
@@ -1253,7 +1261,10 @@ export function HomeView({
     <div className="content home-content">
       <div className={`home${editing ? ' customizing' : ''}`}>
         <div className="home-intro">
-          {(home.threadCoverage || home.trouble?.length>0) && <div role="status" className="home-notice">
+          {error ? <div role="status" className="home-notice">
+            <span>Home couldn’t refresh. Showing results from {new Date(home.generatedAt).toLocaleString()}.</span>
+            <button onClick={retry}>Retry</button>
+          </div> : (home.threadCoverage || home.trouble?.length>0) && <div role="status" className="home-notice">
             <Icon name="activity" size={14}/>
             <span>{home.trouble?.join(' ') || (home.threadCoverage==='off' ? 'Agent scanning is off.' : 'Agent activity is unavailable.')}</span>
             <button onClick={openSettings}>Review sources</button>

@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { conflictsForThread, projectSessionTree } from '../ui/src/projectSessions';
+import { conflictsForThread, currentProjectSignals, projectSessionTree } from '../ui/src/projectSessions';
 import { retainedClause } from '../src/core/sources/types';
 import { threadReferenceIdentity } from '../src/core/project-links';
 import type { Session, Project } from '../src/core/types';
@@ -121,6 +121,9 @@ test('thread review shows the two Git conflicts once and drops a changed pair or
   const p = {id:'p', branches:[a,b].map(r => ({name:r.branch,head:r.head,exists:true,state:'active',sessionIds:r===a?[s.id]:[]})),
     signals:[{overlap},{overlap:{...overlap,a:b,b:a}}]} as unknown as Project;
   const check = () => conflictsForThread(p,s,'one');
+  const risk = {id:'behind',rule:'behind-base',severity:'warn',title:'Behind base',detail:'one'} as const;
+  p.signals.push(risk);
+  assert.deepEqual(currentProjectSignals(p), [p.signals[0],risk]);
   assert.deepEqual(check().map(c => [c.peer,c.count]),[['two','2 files']]);
   assert.deepEqual(conflictsForThread(p,s,'two'),[]);
   assert.deepEqual(conflictsForThread(p,{...s,reportedBranch:'other'},'one'),[]);
@@ -128,6 +131,7 @@ test('thread review shows the two Git conflicts once and drops a changed pair or
   assert.deepEqual(check(),[]);
   p.branches[1].sessionIds = [];
   p.branches[1].head = git('rev-parse','main');
+  assert.deepEqual(currentProjectSignals(p), [risk]);
   assert.deepEqual(check(),[]);
   p.branches[1].head = b.head;
   p.signals.length = 1;

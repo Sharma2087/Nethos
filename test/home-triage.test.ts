@@ -25,9 +25,16 @@ test('Home keeps recent and kept conversations in quiet projects, newest first, 
     current:async()=>({projects:[project], sessions, sources:[{ok:true}]}),
     summaries:()=>[{id:project.id, name:project.name, counts:{ active:0 }}],
   } as unknown as Engine;
-  const coord = {waitingEverywhere:async()=>[],eventsEverywhere:()=>[]} as unknown as Coordinator;
+  const events = ['newest', 'ambiguous', 'closed', 'other', 'missing'].map(threadId => ({
+    at, threadId, tool: 'codex', kind: 'asked', text: threadId,
+  }));
+  const coord = {waitingEverywhere:async()=>[],eventsEverywhere:()=>[
+    {projectId:project.id, events:[...events,{...events[0],tool:'claude'}]},
+  ]} as unknown as Coordinator;
   const view = await home(engine, coord, {everywhere:async()=>[]} as unknown as Follower);
   assert.deepEqual(view.projects.map(p=>p.id),['harbor']);
+  assert.equal(view.timeline.length,6);
+  assert.deepEqual(view.timeline.filter(event=>event.threadId).map(event=>[event.threadId,event.tool]),[['newest','codex']]);
   assert.deepEqual(view.recentSessions?.map(s=>[s.id,s.first]),[['newest',false],['older',true],['kept',false]]);
   const longer = await home(engine, { ...coord, settings: { lookbackDays: 10 } } as unknown as Coordinator,
     {everywhere:async()=>[]} as unknown as Follower);

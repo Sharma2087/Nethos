@@ -21,6 +21,7 @@ import type { Branch, Project, Session, Snapshot, Turn } from '../types';
 import type { FeatureView, WorkView } from '../work';
 import { sourceById } from '../sources';
 import { isOpen } from '../lifecycle';
+import { commitStatus, localTargetHead } from '../commit-status';
 import { DAY, HOUR, HOME, clip, clipEnds } from '../util';
 import type { CoordEvent, CoordSettings, CoordView, Decision, InboxItem, Phase, ThreadDetail, ThreadMessage, ThreadView, ThreadReviewView } from './types';
 import { asksYou, parseExcerpt, phaseOf, questionText } from './phase';
@@ -435,14 +436,18 @@ export class Coordinator extends EventEmitter {
   }
 
   private trackBranches(state: CoordState, p: Project, first: boolean, now: number): void {
-    const next: CoordState['branches'] = {};
+    // Lifecycle "merged" includes idle branches with no work of their own.
+    // Remember only tips previously outside this target. Older state files
+    // contain lifecycle labels, which cannot match a tip and establish a merge.
+    const next: CoordState['branches'] = Object.create(null);
+    const target = localTargetHead(p);
     for (const b of p.branches) {
-      if (b.isBase) continue;
-      const prev = state.branches[b.name];
-      if (prev && !first && prev !== 'merged' && prev !== 'closed' && b.state === 'merged') {
-        this.event(state, { at: now, kind: 'merged', branch: b.name, text: `${b.name} is merged into ${p.baseBranch}` });
+      if (!target || b.isBase || b.detached || !b.exists || !b.head || b.state === 'closed') continue;
+      const tip = JSON.stringify([p.baseBranch, b.head]);
+      if ((b.ahead ?? 0) > 0) next[b.name] = tip;
+      else if (!first && state.branches[b.name] === tip && b.inclusion?.merge && commitStatus(p, b).kind === 'merged') {
+        this.event(state, { at: now, kind: 'merged', branch: b.name, text: `${b.name} merged into ${p.baseBranch} via ${b.inclusion.merge.slice(0, 8)}` });
       }
-      next[b.name] = b.state;
     }
     state.branches = next;
   }

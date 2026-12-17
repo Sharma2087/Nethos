@@ -17,6 +17,7 @@ import { MergePlanContext, ReviewProviderContext, useReviewProvider } from './vi
 import type { ConflictPair } from '../../src/core/record/conflict-review';
 import { ProjectBase } from './BaseBranchSelect';
 import { ProjectReads, type Comparison } from './projectReads';
+import { currentProjectSignals } from './projectSessions';
 import { ProjectPicker } from './ProjectPicker';
 import { sidebarProjects } from './projectFolders';
 import { branchShows, buildView, DEFAULT_FILTERS, projectTools, resolveTools, type Filters } from './model';
@@ -44,7 +45,6 @@ import { ToolsPage } from './views/Tools';
 import { serviceNames, type DetectedService } from '../../src/core/tools-discovery';
 import { Icon, type IconName } from './icons';
 import { useAppearance } from './appearance';
-import { WorkflowProjectPicker } from './views/WorkflowDialogs';
 
 const SampleWorkspace = lazy(() => import('./views/SampleWorkspace').then((module) => ({ default: module.SampleWorkspace })));
 
@@ -257,6 +257,7 @@ export function App() {
   const [workResult, setWork] = useState<Work>();
   const [healthSource,showHealthSource]=useState<{project:string;address:string}>();
   const [healthResult, setHealth] = useState<BaseHealth>();
+  const [healthFailed, setHealthFailed] = useState(false);
   const [baseChange, setBaseChange] = useState<{ project: string; value: string }>();
   const changingBase = !!baseChange && baseChange.project === data?.project.id;
   const work = changingBase ? undefined : workResult;
@@ -264,6 +265,7 @@ export function App() {
   const [coord, setCoord] = useState<CoordView>();
   const [inboxFocus,focusInbox] = useState<{project:string; id?:string; message?:string}>();
   const [follow, setFollow] = useState<FollowView>();
+  const [followFailed, setFollowFailed] = useState(false);
   const [home, setHome] = useState<Home>();
   const [homeError, setHomeError] = useState<string>();
   // Home is where the app opens, unless you were last in a project.
@@ -297,9 +299,9 @@ export function App() {
     if (homeOpen || toolsOpen || tab!=='inbox') focusInbox(undefined);
   },[homeOpen,toolsOpen,tab]);
   const [homeEdit, setHomeEdit] = useState(0);
-  const [query, setQuery] = useState('');
-  const [allProjectsOpen, setAllProjectsOpen] = useState(false);
-  const searchRef = useRef<HTMLInputElement>(null);
+  type Setup = 'workflow' | 'tracker';
+  const [picker, setPicker] = useState<'browse' | Setup>();
+  const setupAfterMapping = useRef<Setup>();
   const sidebar = useSidebar();
   const { collapsed } = sidebar;
   const [notesOpen, setNotesOpen] = useState<'notes' | 'review'>();
@@ -307,8 +309,6 @@ export function App() {
   const [noticeDock,setNoticeDock] = useState<HTMLSpanElement | null>(null);
   const [guideDock, setGuideDock] = useState<HTMLDivElement | null>(null);
   const [guideRequest, setGuideRequest] = useState<GuideRequest>();
-  const [chooseWorkflow, setChooseWorkflow] = useState(false);
-  const workflowAfterMapping = useRef(false);
   const [reviewPair, setReviewPair] = useState<{ pair:ConflictPair; target:string }>();
   const [planSetup, setPlanSetup] = useState<PlanMode>(()=>rememberedView(projectId).mode);
   const [trackerTarget, setTrackerTarget] = useState<{ project: string; id: string }>();
@@ -347,9 +347,14 @@ export function App() {
     if (request === undefined) return;
     try {
       const result = await api.health(scope.project, force);
-      if (reads.current.acceptsHealth(scope, request, result.branch)) setHealth(result);
-    } catch (error) {
-      if (reads.current.acceptsHealth(scope, request, scope.base)) throw error;
+      if (!reads.current.acceptsHealth(scope, request, scope.base)) return;
+      setHealthFailed(result.branch !== scope.base);
+      setHealth(result.branch === scope.base ? result : undefined);
+    } catch {
+      if (reads.current.acceptsHealth(scope, request, scope.base)) {
+        setHealth(undefined);
+        setHealthFailed(true);
+      }
     } finally {
       if (scope.healthRequest === request) scope.checking = false;
     }
@@ -362,10 +367,19 @@ export function App() {
     },()=>{if(pidRef.current===pid&&n===coordRead.current)setCoordFailed(true);});
   }, []);
   const followRequest = useRef(0);
+  const publishFollow = useCallback((pid: string, view: FollowView) => {
+    if (pidRef.current !== pid) return;
+    followRequest.current++;
+    setFollowFailed(false);
+    setFollow(view);
+  }, []);
   const loadFollow = useCallback((pid: string) => {
     const request=++followRequest.current;
-    api.follow(pid).then((f) => pidRef.current === pid && request===followRequest.current && setFollow(f), () => {});
-  }, []);
+    api.follow(pid).then(
+      f => { if (request === followRequest.current) publishFollow(pid, f); },
+      () => { if (pidRef.current === pid && request === followRequest.current) setFollowFailed(true); },
+    );
+  }, [publishFollow]);
   const readWork = useCallback((scope:Comparison)=>{
     const n=++workRead.current;
     api.work(scope.project).then(next=>{
@@ -383,11 +397,11 @@ export function App() {
     if (!scope) return;
     setProjectFailed('');
     if (scope !== previous) {setWork(undefined);setWorkFailed(false);}
-    if (scope.healthKey !== previousHealth) setHealth(undefined);
-    setData(d);
+    if (scope.healthKey !== previousHealth) { setHealth(undefined); setHealthFailed(false); }
+    setData({ ...d, project: { ...d.project, signals: currentProjectSignals(d.project) } });
     if (refreshed && reads.current.acceptsWork(scope, refreshed.comparison)) receiveWork(scope, refreshed);
     else readWork(scope);
-    if (d.project.commonDir) void readHealth(scope).catch(() => {});
+    if (d.project.commonDir) void readHealth(scope);
     loadCoord(scope.project);
     loadFollow(scope.project);
   }, [receiveWork, readHealth, loadCoord, loadFollow, readWork]);
@@ -424,7 +438,9 @@ export function App() {
           setPlanSetup(last.mode);
           setAskBranch(undefined);
           setCoord(undefined);
+          setCoordFailed(false);
           setFollow(undefined);
+          setFollowFailed(false);
           setWork(undefined);
           setHealth(undefined);
           pidRef.current = pid;
@@ -470,7 +486,7 @@ export function App() {
         const scope = reads.current.active;
         if (scope && scope.project === e.project) {
           readWork(scope);
-          void readHealth(scope, true).catch(() => {});
+          void readHealth(scope, true);
         }
         return;
       }
@@ -510,11 +526,9 @@ export function App() {
       e.preventDefault();
       if (e.key === '\\') {
         sidebar.toggle();
-      } else if (collapsed) {
-        sidebar.dismiss();
-        setAllProjectsOpen(true);
       } else {
-        searchRef.current?.focus();
+        sidebar.dismiss();
+        setPicker('browse');
       }
     };
     window.addEventListener('keydown', onKey);
@@ -537,9 +551,12 @@ export function App() {
     }
     if (to) setTab(to as Tab);
     if (id === pidRef.current && data?.project.id === id) return true;
-    const last=rememberedView(id);
-    if(!to)setTab(last.tab??'overview');
-    setPlanSetup(last.mode);
+    // A retry already has a destination, including a pending tracker or loop setup.
+    if (id !== pidRef.current) {
+      const last=rememberedView(id);
+      if(!to)setTab(last.tab??'overview');
+      setPlanSetup(last.mode);
+    }
     setAskBranch(undefined);
     setProjectFailed('');
     setCoordFailed(false);
@@ -553,6 +570,7 @@ export function App() {
     setHealth(undefined);
     setCoord(undefined);
     setFollow(undefined);
+    setFollowFailed(false);
     let d: ProjectData;
     try {
       d = await api.project(id);
@@ -564,45 +582,71 @@ export function App() {
     return d.project.id === id && pidRef.current === id;
   };
 
+  const savingMessages = useRef(new Set<string>());
   const markDone = async (pid: string, itemId: string) => {
     // The same thread found by another source (a channel, and mentions anywhere) is done there too.
-    const it = home?.needs.find((n) => n.projectId === pid && n.id === itemId);
+    const it = home?.needs.find((n) => n.type === 'message' && n.projectId === pid && n.id === itemId);
+    if (!it) return;
+    const key = it.thread || JSON.stringify([pid, itemId]);
+    if (savingMessages.current.has(key)) return;
+    savingMessages.current.add(key);
     const copies = home?.needs.filter((n) => n === it || (it?.thread && n.thread === it.thread)) ?? [];
     const byProject = new Map<string, string[]>();
-    for (const c of copies.length ? copies : [{ projectId: pid, id: itemId }]) byProject.set(c.projectId, [...(byProject.get(c.projectId) ?? []), c.id]);
-    // Gone from Home at once; the server's answer follows.
-    setHome((h) => {
-      if (!h || !it) return h;
-      const t = { ...h.totals, replies: h.totals.replies - 1, asks: h.totals.asks - (it.ask ? 1 : 0) };
-      return { ...h, totals: t, needs: h.needs.filter((n) => !copies.includes(n)) };
-    });
+    for (const c of copies) byProject.set(c.projectId, [...(byProject.get(c.projectId) ?? []), c.id]);
+    let saved = 0;
     try {
-      let f: FollowView | undefined;
       for (const [p, ids] of byProject) {
-        const v = await api.followDo(p, 'done', { ids });
-        if (p === pid) f = v;
+        await api.followDo(p, 'done', { ids });
+        saved++;
       }
-      if (f && pid === pidRef.current) setFollow(f);
-      loadHome();
       notify('Done. A new reply brings it back.');
-    } catch (e) {
-      notify(String((e as Error).message));
+    } catch {
+      notify(saved ? 'Some copies are still open. Mark the remaining message done to retry.' : 'Couldn’t mark this message done. Try again.');
+    } finally {
+      // Only a fresh read knows which copies still exist after a partial save
+      // or a new reply. Keep the row and counts intact until we have one.
+      savingMessages.current.delete(key);
+      if (byProject.has(pidRef.current) || byProject.has('~everywhere') && pidRef.current) loadFollow(pidRef.current);
+      loadHome();
     }
   };
 
+  const openProjectFor = (id: string, purpose?: 'browse' | Setup) => {
+    if (purpose === 'workflow') {
+      setLoopTarget(id);
+      return selectProject(id, 'coord');
+    }
+    if (purpose === 'tracker') {
+      const selected = selectProject(id, 'plan');
+      setPlanSetup('trackers');
+      return selected;
+    }
+    return selectProject(id);
+  };
+
   const projectsSaved = async (defId: string) => {
+    const setup = setupAfterMapping.current;
+    setupAfterMapping.current = undefined;
     setEditor(undefined);
-    const ov = await api.overview();
-    setOverview(ov);
-    const target = ov.projects.find((p) => defId && p.def === defId) ?? ov.projects.find((p) => p.id === pidRef.current) ?? ov.projects[0];
-    const created=target && target.def===defId && !!defId && !editor?.id && !workflowAfterMapping.current;
-    if (created) offerSetup(target.id);
-    if (target && workflowAfterMapping.current && defId) {
-      setLoopTarget(target.id);
-      await selectProject(target.id, 'coord');
-    } else if (target) await selectProject(target.id,created?'overview':undefined);
-    workflowAfterMapping.current = false;
-    notify(defId ? 'Project saved' : 'Project removed. Its folders show on their own again.');
+    try {
+      const ov = await api.overview();
+      setOverview(ov);
+      const target = defId ? ov.projects.find(p => p.def === defId)
+        : ov.projects.find(p => p.id === pidRef.current) ?? ov.projects[0];
+      if (defId && !target) {
+        notify('Project saved. Rescan to find it in All projects.');
+        return;
+      }
+      if (target && setup && defId) await openProjectFor(target.id, setup);
+      else if (target) {
+        const created = !!defId && !editor?.id;
+        if (created) offerSetup(target.id);
+        await selectProject(target.id, created ? 'overview' : undefined);
+      }
+      notify(defId ? 'Project saved' : 'Project removed. Its folders show on their own again.');
+    } catch {
+      notify('Project list unavailable. Rescan to see your changes.');
+    }
   };
 
   const track: Track = async (change) => {
@@ -625,11 +669,8 @@ export function App() {
 
   const reloadHealth = async (force = false) => {
     if (!comparison || reads.current.active !== comparison) return;
-    try {
-      await readHealth(comparison, force);
-    } catch (e) {
-      if (reads.current.active === comparison) notify((e as Error).message);
-    }
+    setHealthFailed(false);
+    await readHealth(comparison, force);
   };
 
   const refresh = async () => {
@@ -674,9 +715,12 @@ export function App() {
   // When you last had each project open, kept per viewer: the "since you looked" strip counts from it.
   const [since, setSince] = useState<number>();
   useEffect(() => {
-    if (!projectId) return;
+    if (!entered || homeOpen || toolsOpen || sampleOpen || !projectId || !project) return;
+    let away = false;
     const read = () => stored<Record<string, number>>('nethos-seen', {})[projectId];
     const mark = () => {
+      if (away) return;
+      away = true;
       try {
         localStorage.setItem('nethos-seen', JSON.stringify({ ...stored<Record<string, number>>('nethos-seen', {}), [projectId]: Date.now() }));
       } catch {
@@ -685,6 +729,7 @@ export function App() {
     };
     // Back after a real break (half an hour away), the strip counts from when you left.
     const back = () => {
+      away = false;
       const seen = read();
       if (seen && Date.now() - seen >= 30 * 60_000) setSince(seen);
     };
@@ -698,7 +743,7 @@ export function App() {
       window.removeEventListener('focus', back);
       window.removeEventListener('beforeunload', mark);
     };
-  }, [projectId]);
+  }, [projectId, project?.id, entered, homeOpen, toolsOpen, sampleOpen]);
   // Health checks a repository's base branch; a project with none has no Health tab.
   const repo = !project || !!project.commonDir;
   useEffect(() => {
@@ -771,11 +816,10 @@ export function App() {
   const guideHost = <DesktopGuide dock={guideDock} request={guideRequest} section={guideProject ? helpSection : undefined}
     context={{ screen: !overview ? 'loading' : toolsOpen ? 'tools' : homeOpen ? 'home' : tab,
       project: guideProject, thread: data?.sessions.some(s => s.id === selectedChat && !s.closed) ? selectedChat : undefined }}
-    projects={overview?.projects ?? []} blocked={!!(sampleOpen || editor || settingsOpen || notesOpen || chooseWorkflow || thread || drawer || feature)}
+    projects={overview?.projects ?? []} blocked={!!(sampleOpen || editor || settingsOpen || notesOpen || picker || thread || drawer || feature)}
     explore={() => setSampleOpen('home')}
     navigate={(topic, id, planMode) => {
       if (['home', 'settings', 'usage', 'notifications', 'projects', 'tools'].includes(topic)) {
-        setQuery('');
         sidebar.peek();
       }
       if (topic === 'home') { goHome(); return; }
@@ -846,12 +890,13 @@ export function App() {
     </div>
   );
   const riskCount = project?.signals.filter((s) => s.severity === 'risk').length ?? 0;
+  const currentInbox = followFailed ? undefined : follow;
   const coordWaiting = coord && !coordFailed ? threadsForReview(coord.threads, clock, coord.items).length : 0;
   const allTabs: ProjectTab[] = [
     { id: 'overview', label: 'Overview' },
     { id: 'chats', label: 'Threads', pill: coordWaiting || undefined, accent: coordWaiting > 0 },
     { id: 'coord', label: 'Coordinate' },
-    { id: 'inbox', label: 'Inbox', pill: (follow ? follow.items.length + follow.related.length : 0) || undefined, accent: !!follow && [...follow.items, ...follow.related].some((i) => i.kind === 'ask') },
+    { id: 'inbox', label: 'Inbox', pill: (currentInbox ? currentInbox.items.length + currentInbox.related.length : 0) || undefined, accent: !!currentInbox && [...currentInbox.items, ...currentInbox.related].some((i) => i.kind === 'ask') },
     { id: 'plan', label: 'Plan' },
     { id: 'work', label: 'Branches' },
     { id: 'health', label: 'Health', pill: changingBase ? undefined : health?.verdict === 'failing' ? 'failing' : riskCount || undefined, risk: !changingBase && (health?.verdict === 'failing' || riskCount > 0) },
@@ -865,9 +910,20 @@ export function App() {
   const tabs = allTabs.filter((t) => repo || (t.id !== 'health' && t.id !== 'work'));
   const showFilters = tab === 'overview' && filtersOpen;
   const filterActive = filters.show!==DEFAULT_FILTERS.show || !allSelected || !!filters.q || filters.everything;
+  const openFromOverview = (destination: string) => {
+    if (!project) return;
+    if (destination === 'chats') {
+      originButton.current = document.activeElement as HTMLElement;
+      setChatByProject(previous => ({ ...previous, [project.id]: undefined }));
+      setFromOverview(project.id);
+      if (coordFailed) loadCoord(project.id);
+    }
+    if (destination === 'merge' || destination === 'plan' || destination === 'forecast') {
+      setPlanSetup(destination === 'plan' ? 'roadmap' : destination);
+      setTab('plan');
+    } else setTab(destination as Tab);
+  };
   const waitingAll = home?.needs.filter(x=>x.ask && !x.also).length ?? 0;
-  const q = query.trim().toLowerCase();
-  const matches = q ? overview.projects.filter((p) => p.name.toLowerCase().includes(q) || p.root.toLowerCase().includes(q)).slice(0, 40) : [];
   return (
     <ReviewProviderContext.Provider value={reviewProvider}>
     <MergePlanContext.Provider value={project?.commonDir && !changingBase ? {
@@ -917,123 +973,75 @@ export function App() {
             <span className="notice-dock" ref={setNoticeDock}/>
           </div>
           <div className="side-find">
-            <label className="side-search">
-              <Icon name="search" />
-              <input
-                ref={searchRef}
-                value={query}
-                placeholder="Search projects"
-                aria-label="Search projects"
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing) return;
-                  if (e.key === 'Escape' && query) {
-                    e.preventDefault();
-                    setQuery('');
-                    e.currentTarget.blur();
-                  }
-                  if (e.key === 'Enter' && matches[0]) {
-                    sidebar.dismiss();
-                    selectProject(matches[0].id);
-                    setQuery('');
-                  }
-                }}
-              />
-              {query ? (
-                <button className="side-search-clear" onClick={() => { setQuery(''); searchRef.current?.focus(); }} aria-label="Clear the search">
-                  ✕
-                </button>
-              ) : (
-                <kbd>⌘K</kbd>
-              )}
-            </label>
+            <button type="button" className="side-search" aria-haspopup="dialog" aria-label="Search projects"
+              onClick={() => { sidebar.dismiss(); setPicker('browse'); }}>
+              <Icon name="search" /><span>Search projects</span><kbd>⌘K</kbd>
+            </button>
             <ProjectPicker projects={overview.projects} current={sidebarProject}
-              select={id => { sidebar.dismiss(); void selectProject(id); }} create={() => setEditor({})}
-              openAll={allProjectsOpen} showAll={() => setAllProjectsOpen(true)} closeAll={() => setAllProjectsOpen(false)} />
+              select={id => { sidebar.dismiss(); void openProjectFor(id, picker); }}
+              create={() => {
+                setupAfterMapping.current = picker === 'browse' ? undefined : picker;
+                setEditor({});
+              }}
+              purpose={picker} openAll={!!picker} showAll={() => setPicker('browse')} closeAll={() => setPicker(undefined)} />
           </div>
           <div className="side-scroll">
-            {query ? (
-              <>
-                <div className="side-label">
-                  {matches.length ? `${matches.length} ${matches.length === 1 ? 'project' : 'projects'}` : 'No project matches'}
-                </div>
-                {matches.map((p) => (
-                  <button
-                    key={p.id}
-                    className={`proj${currentProject(p) ? ' sel' : ''}`}
-                    aria-current={currentProject(p) ? 'page' : undefined}
-                    onClick={() => {
-                      selectProject(p.id);
-                      setQuery('');
-                    }}
-                    title={p.root}
-                  >
-                    <span className="dot" style={{ background: dotColor(p) }} />
-                    <span className="name">{p.name}</span>
-                    {p.counts.active > 0 && <span className="count">{p.counts.active}</span>}
-                  </button>
-                ))}
-              </>
-            ) : (
-              <>
-                <button data-guide="home" className={`proj home-link${homeOpen && !toolsOpen ? ' sel' : ''}`} aria-current={homeOpen && !toolsOpen ? 'page' : undefined} onClick={goHome}>
-                  <Icon name="home" className="home-icon" />
-                  <span className="name">Home</span>
-                  {waitingAll > 0 && <span className="count alert">{waitingAll}</span>}
+            <button data-guide="home" className={`proj home-link${homeOpen && !toolsOpen ? ' sel' : ''}`} aria-current={homeOpen && !toolsOpen ? 'page' : undefined} onClick={goHome}>
+              <Icon name="home" className="home-icon" />
+              <span className="name">Home</span>
+              {waitingAll > 0 && <span className="count alert">{waitingAll}</span>}
+            </button>
+            <button data-guide="tools" className={`proj home-link${toolsOpen ? ' sel' : ''}`} aria-current={toolsOpen ? 'page' : undefined} onClick={() => setToolsOpen(true)} title={toolsTitle}>
+              <Icon name="plug" className="home-icon" />
+              <span className="name">Connected tools</span>
+              {!openedDirectory && discovered.length > 0 && <span className="count">{discovered.length} found</span>}
+            </button>
+            <SideSection
+              id="projects"
+              label="Projects"
+              count={(mine.length ? mine : visibleProjects).length}
+              pinned={(mine.length ? mine : visibleProjects).filter(holdsOpen).map(projButton)}
+              actions={<>
+                {!mine.length && quietToggle}
+                <button data-guide="projects" className="btn ghost small" onClick={() => setEditor({})} title="Name a project and pick the folders it covers">
+                  + New
                 </button>
-                <button data-guide="tools" className={`proj home-link${toolsOpen ? ' sel' : ''}`} aria-current={toolsOpen ? 'page' : undefined} onClick={() => setToolsOpen(true)} title={toolsTitle}>
-                  <Icon name="plug" className="home-icon" />
-                  <span className="name">Connected tools</span>
-                  {!openedDirectory && discovered.length > 0 && <span className="count">{discovered.length} found</span>}
-                </button>
-                <SideSection
-                  id="projects"
-                  label="Projects"
-                  count={(mine.length ? mine : visibleProjects).length}
-                  pinned={(mine.length ? mine : visibleProjects).filter(holdsOpen).map(projButton)}
-                  actions={<>
-                    {!mine.length && quietToggle}
-                    <button data-guide="projects" className="btn ghost small" onClick={() => setEditor({})} title="Name a project and pick the folders it covers">
-                      + New
-                    </button>
-                  </>}
-                >
-                  {(mine.length ? mine : visibleProjects).map(projButton)}
-                </SideSection>
-                {mine.length > 0 && visibleProjects.length + quiet > 0 && (
-                  <SideSection id="repos" label="Other repositories" count={visibleProjects.length} pinned={visibleProjects.filter(holdsOpen).map(projButton)} actions={quietToggle}>
-                    {visibleProjects.map(projButton)}
-                  </SideSection>
-                )}
-
-                <SideSection id="sources" label="Sources" count={overview.sources.length} pinned={<>
-                  {overview.sources.some(s => !!s.degraded?.length || (!s.ok && /format may have changed|^sqlite3 /i.test(s.detail))) &&
-                    <button className="source link-btn side-note warn-text" onClick={() => setSettingsOpen('sources')}>Review incomplete scan</button>}
-                  {!!overview.unassigned.length && <button className="source muted link-btn side-note" onClick={() => setEditor({})}>Map {overview.unassigned.length} unassigned {overview.unassigned.length === 1 ? 'thread' : 'threads'}</button>}
-                </>}>
-                {overview.sources.map((s) => (
-                  <Fragment key={s.tool}><div
-                    className="source"
-                    title={[!s.ok && /format may have changed|^sqlite3 /i.test(s.detail) ? 'Scan incomplete. Rescan or review sources in Settings.' : s.detail, s.seenVersion ? `Version ${s.seenVersion}` : '', s.degraded?.length ? `Could not read on the last scan: ${s.degraded.join(', ')}` : ''].filter(Boolean).join(' · ')}
-                  >
-                    <BrandMark name={s.tool} size={15}/>
-                    {s.label}
-                    <span className="detail" style={{ color: !s.ok ? 'var(--risk)' : s.degraded?.length ? 'var(--warn)' : undefined }}>{s.ok ? `${s.sessions} sessions${s.degraded?.length ? ' · partial' : ''}` : /format may have changed|^sqlite3 /i.test(s.detail) ? 'scan incomplete' : 'not found'}</span>
-                  </div>
-                  {(s.tool === 'claude' || s.tool === 'codex') && <div className="source-usage"><UsageBadge tool={s.tool} /></div>}
-                  </Fragment>
-                ))}
-                <div className="source muted side-note">
-                  Scanned {relativeTime(overview.generatedAt)} · {(overview.durationMs / 1000).toFixed(1)}s · last {overview.windowDays} days
-                </div>
-                {overview.unassigned.length > 0 && (
-                  <button className="source muted link-btn side-note" title="Threads whose folder is in no repository and no project of yours" onClick={() => setEditor({})}>
-                    {overview.unassigned.length} threads in no project · Map them
-                  </button>
-                )}
-                </SideSection>
-              </>
+              </>}
+            >
+              {(mine.length ? mine : visibleProjects).map(projButton)}
+            </SideSection>
+            {mine.length > 0 && visibleProjects.length + quiet > 0 && (
+              <SideSection id="repos" label="Other repositories" count={visibleProjects.length} pinned={visibleProjects.filter(holdsOpen).map(projButton)} actions={quietToggle}>
+                {visibleProjects.map(projButton)}
+              </SideSection>
             )}
+
+            <SideSection id="sources" label="Sources" count={overview.sources.length} pinned={<>
+              {overview.sources.some(s => !!s.degraded?.length || (!s.ok && /format may have changed|^sqlite3 /i.test(s.detail))) &&
+                <button className="source link-btn side-note warn-text" onClick={() => setSettingsOpen('sources')}>Review incomplete scan</button>}
+              {!!overview.unassigned.length && <button className="source muted link-btn side-note" onClick={() => setEditor({})}>Map {overview.unassigned.length} unassigned {overview.unassigned.length === 1 ? 'thread' : 'threads'}</button>}
+            </>}>
+            {overview.sources.map((s) => (
+              <Fragment key={s.tool}><div
+                className="source"
+                title={[!s.ok && /format may have changed|^sqlite3 /i.test(s.detail) ? 'Scan incomplete. Rescan or review sources in Settings.' : s.detail, s.seenVersion ? `Version ${s.seenVersion}` : '', s.degraded?.length ? `Could not read on the last scan: ${s.degraded.join(', ')}` : ''].filter(Boolean).join(' · ')}
+              >
+                <BrandMark name={s.tool} size={15}/>
+                {s.label}
+                <span className="detail" style={{ color: !s.ok ? 'var(--risk)' : s.degraded?.length ? 'var(--warn)' : undefined }}>{s.ok ? `${s.sessions} sessions${s.degraded?.length ? ' · partial' : ''}` : /format may have changed|^sqlite3 /i.test(s.detail) ? 'scan incomplete' : 'not found'}</span>
+              </div>
+              {(s.tool === 'claude' || s.tool === 'codex') && <div className="source-usage"><UsageBadge tool={s.tool} /></div>}
+              </Fragment>
+            ))}
+            <div className="source muted side-note">
+              Scanned {relativeTime(overview.generatedAt)} · {(overview.durationMs / 1000).toFixed(1)}s · last {overview.windowDays} days
+            </div>
+            {overview.unassigned.length > 0 && (
+              <button className="source muted link-btn side-note" title="Threads whose folder is in no repository and no project of yours" onClick={() => setEditor({})}>
+                {overview.unassigned.length} threads in no project · Map them
+              </button>
+            )}
+            </SideSection>
           </div>
           <div className="sidebar-foot">
             {sharing && <button className="btn small tonal" onClick={()=>setAwayOpen(true)}><Icon name="phone" size={14}/> {awayLabel}</button>}
@@ -1091,7 +1099,7 @@ export function App() {
               if(to==='inbox')focusInbox({project:id,id:sourceId,message});
               if(to==='chats')setChatByProject(previous => ({ ...previous, [id]: undefined }));
               const selected=selectProject(id,to==='merge'?'plan':to);
-              if(to==='merge')setPlanSetup('merge');
+              if(to==='merge' || to==='plan')setPlanSetup(to==='merge' ? 'merge' : 'roadmap');
               await selected;
               if (branch && pidRef.current===id) setDrawer(branch);
             }}
@@ -1183,7 +1191,7 @@ export function App() {
             {(tab === 'overview' || (tab === 'chats' && fromOverview === project.id)) &&
               <div className="content" style={tab === 'overview' ? undefined : {display:'none'}} key={'overview-' + project.id}>
               {tab === 'overview' && since && Date.now() - since >= 10 * 60_000 && (
-                <SinceStrip since={since} work={work} health={health} coord={coord} goto={(t) => setTab(t as Tab)} dismiss={() => setSince(undefined)} />
+                <SinceStrip since={since} work={work} health={health} coord={coordFailed ? undefined : coord} goto={openFromOverview} dismiss={() => setSince(undefined)} />
               )}
               {tab==='overview' && !coverage && setupOffer===project.id && <section className="card workflow-setup">
                 <strong>Would you like help setting up coding agents and a review workflow?</strong>
@@ -1195,17 +1203,7 @@ export function App() {
               </section>}
                 <OverviewView key={project.id} scanNotice={scanNotice}
                 resetFilters={filterActive ? () => setFilters(DEFAULT_FILTERS) : undefined}
-                inbox={follow} openInbox={(id,message)=>{focusInbox({project:project.id,id,message});setTab('inbox');}} previewJob={previewJob?.place === project.id ? previewJob : undefined} clearPreview={() => setPreviewJob(undefined)} v={view} filters={filters} open={setDrawer} openFeature={setFeature} goto={(t) => {
-                      if (t === 'chats') {
-                        originButton.current = document.activeElement as HTMLElement;
-                        setChatByProject(previous => ({ ...previous, [project.id]: undefined }));
-                        setFromOverview(project.id);
-                        if (coordFailed) loadCoord(project.id);
-                      }
-                      if(t==='merge'||t==='plan'||t==='forecast'){
-                        setPlanSetup(t==='merge'?'merge':t==='forecast'?'forecast':'roadmap');setTab('plan');
-                      }else setTab(t as Tab);
-                    }} health={health} work={work} coord={coordFailed ? undefined : coord} coordFailed={coordFailed} windowDays={overview?.windowDays} openThread={openOverviewChat} notify={notify} widgetAsk={widgetAsk?.projectId === project.id ? widgetAsk.ask : undefined} clearWidgetAsk={() => setWidgetAsk(undefined)} />
+                inbox={currentInbox} openInbox={(id,message)=>{focusInbox({project:project.id,id,message});setTab('inbox');}} previewJob={previewJob?.place === project.id ? previewJob : undefined} clearPreview={() => setPreviewJob(undefined)} v={view} filters={filters} open={setDrawer} openFeature={setFeature} goto={openFromOverview} health={health} work={work} coord={coordFailed ? undefined : coord} coordFailed={coordFailed} windowDays={overview?.windowDays} openThread={openOverviewChat} notify={notify} widgetAsk={widgetAsk?.projectId === project.id ? widgetAsk.ask : undefined} clearWidgetAsk={() => setWidgetAsk(undefined)} />
               </div>}
             <div key={tab} className={tab === 'chats' ? 'content chats-content' : 'content'} style={tab === 'overview' ? {display:'none'} : tab === 'ask' ? { overflow: 'hidden', paddingBottom: 18 } : undefined}>
               {tab === 'chats' && data && <ProjectChats key={project.id}
@@ -1220,7 +1218,9 @@ export function App() {
                 askAbout={askFromThread} openOriginal={readFullThread} track={track} />}
               {tab === 'coord' &&
                 (coord ? (
-                  <CoordinateView scanNotice={scanNotice}
+                  <CoordinateView scanNotice={coordFailed ? <>{scanNotice}<div className="read-retry" role="status">
+                    Thread status may be out of date. <button className="link-quiet" onClick={()=>loadCoord(project.id)}>Retry</button>
+                  </div></> : scanNotice}
                     sources={overview.sources}
                     exploreWorkflow={() => setSampleOpen('workflow')}
                     openFeatures={()=>{setPlanSetup('roadmap');setTab('plan');}}
@@ -1230,7 +1230,12 @@ export function App() {
                     openProjectLoop={id => { setLoopTarget(id); void selectProject(id, 'coord'); }}
                     project={project}
                     coord={coord}
-                    setCoord={setCoord}
+                    setCoord={next => {
+                      if (pidRef.current !== project.id) return;
+                      coordRead.current++;
+                      setCoordFailed(false);
+                      setCoord(next);
+                    }}
                     work={work}
                     notify={notify}
                     openBranch={setDrawer}
@@ -1265,12 +1270,21 @@ export function App() {
                 ) : (
                   <div className="empty" role="status">{coordFailed ? <>Couldn’t read thread status. <button className="btn small" onClick={()=>{setCoordFailed(false);loadCoord(project.id);}}>Retry threads</button></> : <><GuideBot working /> Reading where each thread stands…</>}</div>
                 ))}
-              {tab === 'inbox' && <InboxView openPlan={()=>{setPlanSetup('roadmap');setTab('plan');}} initialMessage={inboxFocus?.project===project.id ? inboxFocus.message : undefined} initialSource={inboxFocus?.project===project.id ? inboxFocus.id : undefined} project={project} view={follow} setView={v=>{if(pidRef.current===project.id){followRequest.current++;setFollow(v);}}} notify={notify} />}
+              {tab === 'inbox' && <>
+                {followFailed && <div className="read-retry" role="status">
+                  <span>{follow ? 'Inbox couldn’t refresh. Showing the last saved messages.' : 'Couldn’t load Inbox sources.'}</span>
+                  <button className="btn small" onClick={() => loadFollow(project.id)}>Retry</button>
+                </div>}
+                {(!followFailed || follow) && <InboxView openPlan={()=>{setPlanSetup('roadmap');setTab('plan');}}
+                  initialMessage={inboxFocus?.project===project.id ? inboxFocus.message : undefined}
+                  initialSource={inboxFocus?.project===project.id ? inboxFocus.id : undefined}
+                  project={project} view={follow} setView={v=>publishFollow(project.id,v)} notify={notify} />}
+              </>}
               {tab === 'plan' && (changingBase?<div className="empty" role="status"><Spinner /> Updating branch comparisons…</div>:<PlanView setupTracker={trackerTarget?.project === project.id ? trackerTarget.id : undefined} openThread={readFullThread} askLanding={context=>{askAbout(); setLandingBrief({project:project.id,context});}} key={JSON.stringify([project.id, project.baseBranch])} project={project} work={work} savePlan={savePlan} setWork={(next) => void receiveRefreshedWork(comparison, next).catch(e => notify(e.message))} openFeature={setFeature} openBranch={setDrawer} track={track} explore={() => setSampleOpen('home')} mode={planSetup} setMode={setPlanSetup} failed={workFailed} retry={()=>{setWorkFailed(false);if(comparison)readWork(comparison);}} />)}
               {changingBase && (tab === 'work' || tab === 'health') && <div className="empty" role="status"><Spinner /> Updating branch comparisons…</div>}
               {tab === 'work' && !changingBase && <WorkView key={project.id} v={view} open={setDrawer} track={track} notify={notify}
                 plan={()=>{setPlanSetup('merge');setTab('plan');}} health={()=>setTab('health')} />}
-              {tab === 'health' && !changingBase && <HealthView initialSource={healthSource?.project===project.id?healthSource.address:undefined} openThread={readFullThread} sources={overview.sources} key={comparison?.healthKey} project={project} health={health} reload={reloadHealth} v={view} open={setDrawer} notify={notify} />}
+              {tab === 'health' && !changingBase && <HealthView initialSource={healthSource?.project===project.id?healthSource.address:undefined} openThread={readFullThread} sources={overview.sources} key={comparison?.healthKey} project={project} health={health} failed={healthFailed} reload={reloadHealth} v={view} open={setDrawer} notify={notify} />}
               {tab === 'ask' && (
                 <AskView inbox={follow} initialPlan={!focusedAsk && landingBrief?.project===project.id ? landingBrief.context : undefined} returnToPlan={()=>{setPlanSetup('merge');setTab('plan');}} consumeQuestion={()=>setLandingBrief(undefined)}
                   project={project}
@@ -1307,21 +1321,14 @@ export function App() {
       </main>
 
       {sampleOpen && <Suspense fallback={null}><SampleWorkspace initialStep={sampleOpen} close={() => setSampleOpen(undefined)} finish={(target) => {
-        const id = overview?.projects.find((item) => item.id === pidRef.current)?.id ?? overview?.projects[0]?.id;
-        if (target === 'workflow') {
-          const current = !homeOpen && !toolsOpen ? project?.id : undefined;
-          const selected = current ?? (overview?.projects.length === 1 ? overview.projects[0].id : undefined);
-          if (selected) { setLoopTarget(selected); void selectProject(selected, 'coord'); }
-          else if (overview?.projects.length) setChooseWorkflow(true);
-          else { workflowAfterMapping.current = true; setEditor({}); }
-          return;
-        }
-        if (target === 'map' || !id) { setEditor({}); return; }
-        void selectProject(id, 'plan').then(() => { if (pidRef.current === id) setPlanSetup('trackers'); });
+        if (target === 'map') { setEditor({}); return; }
+        const current = !homeOpen && !toolsOpen ? project?.id : undefined;
+        const selected = current ?? (overview.projects.length === 1 ? overview.projects[0].id : undefined);
+        if (selected) void openProjectFor(selected, target);
+        else if (overview.projects.length) setPicker(target);
+        else { setupAfterMapping.current = target; setEditor({}); }
       }} /></Suspense>}
 
-      {chooseWorkflow && overview && <WorkflowProjectPicker projects={overview.projects} close={() => setChooseWorkflow(false)}
-        open={id => { setChooseWorkflow(false); setLoopTarget(id); void selectProject(id, 'coord'); }} />}
       {feature && project && work && !homeOpen && !toolsOpen && (
         <FeatureDrawer covered={!!(drawer || thread)} key={JSON.stringify([project.id, project.baseBranch, feature])} project={project} work={work} id={feature} close={() => setFeature(undefined)} savePlan={savePlan} openBranch={setDrawer} notify={notify} refreshWork={async (source) => {
           const next = await api.work(project.id, source, work.trackers.find(t=>t.id===source)?.connectionVersion);
@@ -1355,7 +1362,7 @@ export function App() {
           openBranch={name => inspectBranch({project:project.id, name})}/>
       )}
       {notesOpen && project && <NotesView key={project.id} project={project} initial={notesOpen} close={() => setNotesOpen(undefined)} />}
-      {editor && <ProjectEditor overview={overview} start={editor} close={() => { workflowAfterMapping.current = false; setEditor(undefined); }} saved={projectsSaved} />}
+      {editor && <ProjectEditor overview={overview} start={editor} close={() => { setupAfterMapping.current = undefined; setEditor(undefined); }} saved={projectsSaved} />}
       {awayOpen && <AwayDialog state={away} projects={overview.projects} close={()=>setAwayOpen(false)}/>}
       {settingsOpen && (
         <SettingsModal focusSources={settingsOpen==='sources'}
@@ -1384,7 +1391,7 @@ export function App() {
           }}
         />
       )}
-      {toast && <div className="toast">{toast}</div>}
+      {toast && <div className="toast" role="status">{toast}</div>}
     </div>
     </MergePlanContext.Provider>
     </ReviewProviderContext.Provider>

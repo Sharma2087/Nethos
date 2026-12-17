@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // Reuse the walkthrough's isolated server and window, with all session readers off.
-module.exports = async function checkSharedContext({ dir, nativeTheme, run, until, visible, click, has, key, checkSize, capture }) {
+module.exports = async function checkSharedContext({ dir, nativeTheme, run, until, visible, click, button, has, key, checkSize, capture }) {
   assert.match(path.basename(dir), /^nethos-walkthrough-/);
   assert.equal(process.env.NETHOS_DATA, path.join(dir, 'profile'));
   const folder = path.join(dir, 'harbor-api');
@@ -25,7 +25,11 @@ module.exports = async function checkSharedContext({ dir, nativeTheme, run, unti
   if (await run(() => !!document.querySelector('.widget-maker[open]'))) {
     await click('.widget-maker[open] [aria-label="Close"]');
   }
-  await click('button[data-guide="projects"]');
+  // A first-time tracker setup has to survive both folder mapping and a failed read.
+  await click('.guide-launch');
+  await button('Try sample workspace','.guide-choices');
+  await button('Ask','.sample-steps');
+  await button('Connect a tracker','.sample-footer');
   await visible('.project-editor[open] .folder-add input');
   await run(folder => {
     const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -36,7 +40,17 @@ module.exports = async function checkSharedContext({ dir, nativeTheme, run, unti
     }
   }, folder);
   await has('.project-preview-count', '0 threads');
+  await run(()=>{
+    const fetchLocal=window.fetch.bind(window);
+    window.restoreProjectRead=()=>{window.fetch=fetchLocal;delete window.restoreProjectRead;};
+    window.fetch=(url,init)=>new URL(url,location.href).pathname==='/api/project'
+      ? Promise.resolve(Response.json({error:'Offline'},{status:503})) : fetchLocal(url,init);
+  });
   await click('.project-editor .modal-foot .primary');
+  await visible('.loading [role=alert] button');
+  await run(()=>window.restoreProjectRead());
+  await click('.loading [role=alert] button');
+  await has('.plan-nav [aria-pressed=true]','Trackers');
   await click('.project-tabs button[data-guide="coord"]');
   await visible('.coord-bar .sc-trigger');
 

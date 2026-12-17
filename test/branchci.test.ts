@@ -121,12 +121,13 @@ test('branch CI: reads each tip commit, compares failures with base, notices unp
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'nethos-bci-')));
   const g = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim();
   let jobsVisible = false;
+  let baseRuns: CiRun[] = [];
   const fake = {
     id: 'fake',
     label: 'FakeCI',
     tokenHelp: '',
     target: (remote: string, url: string) => (url.startsWith('fake:') ? { provider: 'fake', host: 'fake.invalid', project: 'p', remote } : undefined),
-    runs: async (_t: unknown, ref: string) => (ref === 'base' ? [{ id: 'b1', status: 'failed' as const, sha: shas.base, at: 1 }] : []),
+    runs: async (_t: unknown, ref: string) => (ref === 'base' ? baseRuns : []),
     runsForSha: async (_t: unknown, sha: string) =>
       sha === shas.a ? [{ id: 'a1', status: 'failed' as const, sha, at: 2 }] : sha === shas.b ? [{ id: 'b2', status: 'success' as const, sha, at: 3 }] : [],
     failedJobs: async (_t: unknown, r: CiRun) => {
@@ -165,6 +166,8 @@ test('branch CI: reads each tip commit, compares failures with base, notices unp
       signals: [],
       lastActivityAt: 0,
     } as unknown as import('../src/core/types').Project;
+    const baseRun: CiRun = { id: 'b1', status: 'failed', sha: shas.base, at: 1 };
+    baseRuns = [baseRun];
     const [limited] = await branchCi(project, ['a']);
     const { ciCheck } = await import('../src/core/record/ready');
     assert.equal(limited.verdict, 'failing');
@@ -172,6 +175,26 @@ test('branch CI: reads each tip commit, compares failures with base, notices unp
     assert.doesNotMatch(limited.comparisonIssue!, /private provider/);
     assert.equal(ciCheck([limited]).state, 'unknown');
     jobsVisible = true;
+    const verified = new Map([[ciTargetKey(directBranchTargets(project)[0]), new Map([['a', shas.a]])]]);
+    // An accessible host may still have no final result for this exact base.
+    const unresolved: CiRun[][] = [
+      [], [{ ...baseRun, sha: 'older' }], [{ ...baseRun, status: 'running' }], [{ ...baseRun, status: 'canceled' }],
+    ];
+    for (const results of unresolved) {
+      baseRuns = results;
+      const [row] = await branchCi(project, ['a'], verified);
+      assert.equal(row.verdict, 'failing');
+      assert.deepEqual(row.failing, ['lint', 'test: api']);
+      assert.deepEqual([row.sameAsBase, row.newHere], [[], []]);
+      assert.ok(row.comparisonIssue);
+      assert.equal(ciCheck([row]).state, 'unknown');
+    }
+    // A rerun on the same base commit can change which failures are new.
+    baseRuns = [{ ...baseRun, status: 'success' }];
+    const [againstGreen] = await branchCi(project, ['a'], verified);
+    assert.deepEqual(againstGreen.newHere, ['lint', 'test: api']);
+    assert.equal(ciCheck([againstGreen]).state, 'fail');
+    baseRuns = [baseRun];
     const rows = await branchCi(project, ['a', 'b', 'c']);
     assert.deepEqual(
       rows.map((r) => [r.branch, r.verdict, r.pushed, r.sameAsBase, r.newHere]),

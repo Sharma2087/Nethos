@@ -394,7 +394,7 @@ function Rules({ project, coord, setCoord, notify }: Props) {
         <label className="rule-row">
           <span />
           <span>
-            <b>Show finished threads in workstreams for</b>{' '}
+            <b>Recent activity window</b>{' '}
             <select className="field small" value={s.lookbackDays} disabled={!!busy} onChange={(e) => set({ lookbackDays: Number(e.target.value) })}>
               {[1, 2, 3, 5, 7, 14].map((n) => (
                 <option key={n} value={n}>
@@ -402,7 +402,7 @@ function Rules({ project, coord, setCoord, notify }: Props) {
                 </option>
               ))}
             </select>
-            <span className="muted small">New activity brings quiet threads back.</span>
+            <span className="muted small">Applies to Home, Overview, Threads and Workstreams across projects. New activity brings quiet threads back.</span>
           </span>
         </label>
       </details>

@@ -47,7 +47,7 @@ export function compareFailures(failing: string[], base: string[]): { sameAsBase
   return { sameAsBase: failing.filter((f) => b.has(f)), newHere: failing.filter((f) => !b.has(f)) };
 }
 
-/** Finished commits never change, so their results are kept; running ones are asked again after a minute. */
+/** Settled runs can be retried by the host. Keep a shorter cache for work in progress. */
 const cache = new Map<string, { at: number; value: Omit<BranchCi, 'branch' | 'pushed'>; settled: boolean }>();
 
 async function failuresOf(p: (typeof CI_PROVIDERS)[number], t: CiTarget, runs: CiRun[], current:()=>boolean, token?: string) {
@@ -85,6 +85,9 @@ export async function branchCi(project: Project, branches: string[], verified?:V
   if(!targets.length)return [];
   const health = knownHealth(project);
   const baseSha = project.branches.find(b=>b.name===project.baseBranch)?.head || health?.head?.sha;
+  // knownHealth can be an hour old. Only reuse the exact base revision inside
+  // Health's normal refresh window. Older results need a fresh comparison.
+  const recent = health && health.head?.sha === baseSha && Date.now() - health.checkedAt < 90_000 ? health : undefined;
   const bases = new Map<string,ReturnType<typeof readBaseCi>>();
   const tokens = new Map<string,ReturnType<typeof readCiToken>>();
   const heads = new Map(project.branches.map((b) => [b.name, b.head]));
@@ -107,9 +110,9 @@ export async function branchCi(project: Project, branches: string[], verified?:V
       const row: BranchCi = { branch, sha, pushed, label: p.label, verdict: 'none', failing: [], sameAsBase: [], newHere: [], unit: 'jobs' };
       // Never send an unpublished branch name or its SHA to another repository.
       if (!remote) { out.push(row); continue; }
-      const ci = health?.ci.find((c) => c.access?.via==='direct' && c.target.host === t.host && c.target.project === t.project);
+      const ci = recent?.ci.find((c) => c.access?.via==='direct' && ciTargetKey(c.target) === ciTargetKey(t));
       const targetKey = t.host + '/' + t.project;
-      const key = JSON.stringify([project.id, root, version, targetKey, branch, sha, remote, project.baseBranch, baseSha, ci?.verdict, ci?.current.map(r => r.id)]);
+      const key = JSON.stringify([project.id, root, version, targetKey, branch, sha, remote, project.baseBranch, baseSha, ci?.verdict, ci?.current.map(r => [r.id,r.status,r.at])]);
       const hit = cache.get(key);
       // A settled result (every run on the tip finished) holds for half an hour, since a re-run can
       // change it; anything else (running, or an older commit's run standing in) for a minute.
@@ -156,8 +159,12 @@ export async function branchCi(project: Project, branches: string[], verified?:V
           const useTests = failures.tests.length > 0 && (!baseRed.length || base.tests.length > 0);
           row.unit = useTests ? 'tests' : 'jobs';
           row.failing = useTests ? failures.tests : failures.jobs;
-          if (!failures.complete || !base.complete || baseCi?.error || !baseCi?.connected) {
+          if (baseCi?.error || (baseCi && !baseCi.connected) || !failures.complete || !base.complete) {
             row.comparisonIssue = 'Couldn’t compare failures. Check run and job read access for both branches.';
+          } else if (baseCi?.verdict === 'running') {
+            row.comparisonIssue = 'Base CI is still running.';
+          } else if (!baseSha || !baseCi?.current.length || baseCi.verdict === 'unknown' || baseCi.current.some(r => r.sha !== baseSha)) {
+            row.comparisonIssue = 'No conclusive CI result for the current base commit.';
           } else {
             Object.assign(row, compareFailures(row.failing, useTests ? base.tests : base.jobs));
           }
@@ -166,7 +173,9 @@ export async function branchCi(project: Project, branches: string[], verified?:V
         const { branch: _b, pushed: _p, ...value } = row;
         if (cache.size > 2000) cache.clear();
         const settled = !row.stale && runs.length > 0 && runs.every((r) => FINAL.has(r.status));
-        if (!row.comparisonIssue) cache.set(key, { at: Date.now(), value, settled });
+        // A base read made during this request has no run identity in the cache
+        // key. A later rerun on that same commit can change the comparison.
+        if (!row.comparisonIssue && (verdict !== 'failing' || ci)) cache.set(key, { at: Date.now(), value, settled });
       } catch (e) {
         row.verdict = 'unknown';
         row.error = explainCiError(e, !!token, t.provider);

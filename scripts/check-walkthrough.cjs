@@ -95,6 +95,7 @@ app.whenReady().then(async () => {
     if(!process.env.NETHOS_TOUR_CAPTURES)return;
     await run(async selector=>{
       await document.fonts.ready;
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
       await Promise.all(document.querySelector(selector).getAnimations({subtree:true})
         .filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})));
     },selector);
@@ -500,8 +501,8 @@ app.whenReady().then(async () => {
   await capture('widget-canvas','.wc-demo');
   await key('Escape');
   console.log('Interactive widget examples passed');
-  await require('./check-shared-context.cjs')({dir, nativeTheme, run, until, visible, click, has, key, checkSize, capture});
-  await require('./check-project-views.cjs')({win, nativeTheme, run, until, visible, click, has, key, checkSize, capture});
+  await require('./check-shared-context.cjs')({dir, nativeTheme, run, until, visible, click, button, has, key, checkSize, capture});
+  await require('./check-project-views.cjs')({win, nativeTheme, run, until, visible, click, button, has, key, checkSize, capture});
   assert.deepEqual(failures,[]);
   console.log('Walkthrough passed');
 }).catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{server?.close();app.exit(process.exitCode||0);});

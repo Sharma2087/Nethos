@@ -3,7 +3,7 @@
 
 const assert = require('node:assert/strict');
 
-module.exports = async function checkProjectViews({win, nativeTheme, run, until, visible, click, has, key, checkSize, capture}) {
+module.exports = async function checkProjectViews({win, nativeTheme, run, until, visible, click, button, has, key, checkSize, capture}) {
   const tabs = ['overview','chats','coord','inbox','plan','work','health','ask'];
   const switcher = '.side-look [role="switch"]';
   for (const [scheme, glass, width] of [['dark', false, 1360],['light', false, 974],['light', true, 1040],['dark', true, 1100]]) {
@@ -205,4 +205,86 @@ module.exports = async function checkProjectViews({win, nativeTheme, run, until,
     await capture('dark-'+page,'.app');
   }
   console.log('Project navigation, section help and themes passed');
+
+  // Give the isolated workspace two matching names and interrupt reads and a save.
+  // Neither the synthetic message nor its acknowledgement reaches a connector.
+  win.setContentSize(1360,800);
+  await until(()=>innerWidth===1360);
+  await click('button[data-guide="home"]');
+  await run(()=>{
+    const fetchLocal=window.fetch.bind(window);
+    const fixture=window.reviewFixture={offline:true, restore:()=>{window.fetch=fetchLocal;}};
+    const unavailable=()=>Response.json({error:'Offline'},{status:503});
+    window.fetch=async (url,init)=>{
+      const path=new URL(url,location.href).pathname;
+      if(path==='/api/follow/done') {
+        if(fixture.offline) {
+          await new Promise(resolve=>{fixture.finish=resolve;});
+          fixture.stale=true;
+          return unavailable();
+        }
+        fixture.done=true;
+        return Response.json({});
+      }
+      if(fixture.offline && ['/api/follow','/api/health'].includes(path))return unavailable();
+      if(path==='/api/home' && fixture.stale)return unavailable();
+      const response=await fetchLocal(url,init);
+      if(path==='/api/overview') {
+        const overview=await response.json();
+        overview.projects.push({...overview.projects[0],id:'second-copy',root:'/Alternative/Harbor'});
+        return Response.json(overview);
+      }
+      if(path==='/api/home' && !fixture.done) {
+        const home=await response.json(), project=home.projects[0];
+        home.needs=[{type:'message',projectId:project.id,project:project.name,id:'mail:one',thread:'one',
+          title:'Mobile release check',where:'Gmail',at:Date.now(),ask:true}];
+        return Response.json(home);
+      }
+      return response;
+    };
+  });
+  await button('Rescan','.side-buttons');
+  await click('.home-row .home-done');
+  await until(()=>!!window.reviewFixture.finish);
+  await visible('.home-row .home-done:disabled');
+  await run(()=>window.reviewFixture.finish());
+  await has('.home-notice','Retry');
+  await visible('.home-row .home-done:enabled');
+  await run(()=>{window.reviewFixture.stale=false;});
+  await click('.home-notice button');
+  await has('.home-notice','Agent scanning is off');
+  await click('.side-search');
+  await until(()=>document.activeElement.matches('.project-library input'));
+  await run(()=>{
+    const input=document.activeElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Harbor');
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  await until(()=>document.querySelectorAll('.project-choices button').length===2);
+  await key('Enter');
+  await until(()=>document.activeElement.matches('.project-choices button'));
+  await has('.project-choices','/Alternative/Harbor');
+  await key('Escape');
+  await click('.home-project-name');
+  await click('.project-tabs button[data-guide="health"]');
+  await visible('.project-health .read-retry button');
+  await visible('.health-risks');
+  await run(()=>{window.reviewFixture.offline=false;});
+  await click('.project-health .read-retry button');
+  await visible('.project-health .health-local');
+  await click('.project-tabs button[data-guide="inbox"]');
+  await click('.content .read-retry button');
+  await until(()=>!document.querySelector('.content .read-retry'));
+  await click('button[data-guide="home"]');
+  await click('.home-row .home-done');
+  await until(()=>window.reviewFixture.done && !document.querySelector('.home-row .home-done'));
+  await click('.guide-launch');
+  await button('Try sample workspace','.guide-choices');
+  await button('Ask','.sample-steps');
+  await button('Connect a tracker','.sample-footer');
+  await visible('.project-library[open]');
+  await run(()=>[...document.querySelectorAll('.project-choices button')].find(b=>!b.innerText.includes('/Alternative/')).click());
+  await has('.plan-nav [aria-pressed=true]','Trackers');
+  await run(()=>{window.reviewFixture.restore();delete window.reviewFixture;});
+  console.log('Home save recovery, Health and Inbox retries, project disambiguation and tracker setup passed');
 };

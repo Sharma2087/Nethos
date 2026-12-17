@@ -176,8 +176,8 @@ export function threadChildren(node: ThreadNode, searching: boolean, toggle?: bo
   return { expanded, shown, remaining: all.length - shown.length };
 }
 
-/** The reader and Overview must agree on the set of verified pairs. */
-export function currentProjectConflicts(project: Project) {
+/** All tabs use the same verified pairs. Leave other risks and notes intact. */
+export function currentProjectSignals(project: Project) {
   const tips = new Map<string,string | undefined>();
   for (const b of project.branches) {
     if (!b.exists || b.detached || b.state === 'closed' || b.state === 'merged' || b.ahead === 0 && !b.isBase) continue;
@@ -185,7 +185,8 @@ export function currentProjectConflicts(project: Project) {
   }
   const seen = new Set<string>();
   return project.signals.filter(({overlap:o}) => {
-    if (!o || o.merge !== 'conflict' || !o.a.head || !o.b.head || o.a.branch === o.b.branch ||
+    if (o?.merge !== 'conflict') return true;
+    if (!o.a.head || !o.b.head || o.a.branch === o.b.branch ||
         tips.get(o.a.branch) !== o.a.head || tips.get(o.b.branch) !== o.b.head ||
         !o.conflictFiles?.length || (o.conflictFileCount ?? o.conflictFiles.length) < o.conflictFiles.length) return false;
     const key = JSON.stringify([o.a.branch,o.b.branch].sort());
@@ -193,6 +194,10 @@ export function currentProjectConflicts(project: Project) {
     seen.add(key);
     return true;
   });
+}
+
+export function currentProjectConflicts(project: Project) {
+  return currentProjectSignals(project).filter(s => s.overlap?.merge === 'conflict');
 }
 
 /** No inference from a shared name or path. Both branch tips must still match the Git check. */

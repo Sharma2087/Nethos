@@ -440,7 +440,7 @@ function CiChips({ rows }: { rows?: BranchCi[] }) {
         if (c.verdict === 'passing') return <span key={c.label} className="tag ok" title={`Pipeline passed${older}`}>✓ {name}{older}</span>;
         if (c.verdict === 'running') return <span key={c.label} className="tag info">{name} running{older}</span>;
         if (c.verdict === 'failing') {
-          if (c.comparisonIssue) return <span key={c.label} className="tag risk" title={c.comparisonIssue}>{name} failed · Check access{older}</span>;
+          if (c.comparisonIssue) return <span key={c.label} className="tag risk" title={c.comparisonIssue}>{name} failed · Base comparison unavailable{older}</span>;
           if (!c.newHere.length && c.sameAsBase.length)
             return <span key={c.label} className="tag" title={`Fails the same ${c.unit} as base:\n${few(c.sameAsBase)}`}>✕ {name}: same as base{older}</span>;
           return (
@@ -560,7 +560,7 @@ function MergeOrder({ project, work, openBranch, track }: { project: Project; wo
       </details>}
       {!!stalled.length && <details className="local-candidates">
         <summary>Inactive branches ({stalled.length})</summary>
-        <p>Hide a branch to stop tracking it until new activity. Restore it under Branches → Merged or hidden.</p>
+        <p>Hide a branch until new activity. Restore it under Branches → Hidden or unavailable.</p>
         {stalled.map(m=><MergeRow key={m.branch} m={m} byId={byId} openBranch={openBranch} track={track} base={base}/>)}
       </details>}
     </>

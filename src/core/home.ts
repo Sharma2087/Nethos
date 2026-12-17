@@ -78,6 +78,8 @@ export interface HomeBranch {
 
 /** One moment on Home's timeline: something an agent did or asked, or a message that came in. */
 export interface HomeEvent {
+  /** Only present when the original conversation is still unambiguous and open. */
+  threadId?: string;
   at: number;
   /** Agent events use the coordinator's kinds; messages are `message`. */
   kind: 'approval-handled' | 'asked' | 'approval' | 'answered' | 'resumed' | 'finished' | 'stopped' | 'unblocked' | 'feature-done' | 'merged' | 'sent' | 'queued' | 'delivered' | 'message';
@@ -403,7 +405,12 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
   for (const c of coord.eventsEverywhere(weekAgo)) {
     const pid = own(c.projectId);
     if (!shown.has(pid)) continue;
-    for (const e of c.events) timeline.push({ at: e.at, kind: e.kind, text: plainText(e.text).slice(0, 200), projectId: pid, project: names.get(pid) ?? '', tool: e.tool, branch: e.branch });
+    for (const e of c.events) {
+      const thread = e.threadId && available.get(e.threadId);
+      const threadId = thread && thread.projectId === c.projectId && (!e.tool || e.tool === thread.tool) ? thread.id : undefined;
+      timeline.push({ at: e.at, kind: e.kind, text: plainText(e.text).slice(0, 200),
+        projectId: projectById.has(c.projectId) ? c.projectId : pid, project: names.get(pid) ?? '', tool: e.tool, branch: e.branch, threadId });
+    }
   }
   for (const x of needs) {
     if (x.type !== 'message' || x.also || x.at < weekAgo) continue;

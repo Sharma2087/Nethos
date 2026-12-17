@@ -115,6 +115,20 @@
 .health-log > div { padding-top: 12px; }
 .health-waiting { padding: 4px 0 12px; }
 .health-waiting summary { margin-bottom: 8px; }
+.bci-row .bci-branch {
+  flex: 1 1 260px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.bci-branch:hover .bci-name { text-decoration: underline; }
 .health-risks { margin-top: 20px; }
 .project-health .risk-filters { gap: 8px 12px; }
 .health-risks .risk-filters .field { width: auto; max-width: 100%; margin-left: auto; font-size: 12px; height: 28px; }

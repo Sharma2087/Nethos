@@ -209,6 +209,50 @@ test('mailbox cancellation refreshes the window count without inventing a timeli
   assert.deepEqual((await f.record.inbox({ cwd: f.root, thread: f.session.id })).messages, []);
 });
 
+test('merge history requires a previously outstanding tip and a merge into the same target', async t => {
+  const f = await fixture();
+  t.after(f.restore);
+  const branch = (name: string, digit: string, ahead: number): Project['branches'][number] => ({
+    name, head: digit.repeat(40), ahead, isBase: name === 'main', exists: true, state: 'working',
+    worktrees: [], sessionIds: [], tools: [], lastActivityAt: f.now, activity: 'active', features: [], dirty: 0,
+  });
+  const base = branch('main', 'a', 0);
+  const topic = branch('topic', 'b', 1);
+  const untouched = branch('untouched', 'a', 0);
+  const contained = branch('contained', 'c', 1);
+  const older = branch('older', 'd', 0);
+  older.inclusion = { merge: 'e'.repeat(40) };
+  f.project.branches.push(base, topic, untouched, contained, older);
+  await f.coord.observe(f.snapshot, f.project);
+
+  // A restart preserves the observation. An active agent can keep working
+  // after its tip lands, then stop without creating a second event.
+  const coord = new f.Coordinator(f.engine);
+  const merged = () => coord.eventsEverywhere(0)[0].events.filter(e => e.kind === 'merged').map(e => e.branch);
+  base.head = 'f'.repeat(40);
+  topic.ahead = 0;
+  topic.inclusion = { merge: base.head };
+  untouched.noCommits = true;
+  contained.ahead = 0;
+  untouched.state = contained.state = older.state = 'merged';
+  await coord.observe(f.snapshot, f.project);
+  assert.deepEqual(merged(), ['topic']);
+  topic.state = 'merged';
+  await coord.observe(f.snapshot, f.project);
+  assert.deepEqual(merged(), ['topic']);
+
+  const other = branch('other', '1', 2);
+  f.project.branches.push(other);
+  await coord.observe(f.snapshot, f.project);
+  f.project.baseBranch = base.name = 'release';
+  base.head = '2'.repeat(40);
+  other.state = 'merged';
+  other.ahead = 0;
+  other.inclusion = { merge: base.head };
+  await coord.observe(f.snapshot, f.project);
+  assert.deepEqual(merged(), ['topic']);
+});
+
 test('a secondary checkout’s same-named branch neither suppresses its thread nor lends it primary evidence', async (t) => {
   const f = await fixture();
   t.after(f.restore);

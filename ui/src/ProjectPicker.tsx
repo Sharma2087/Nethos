@@ -14,6 +14,7 @@ interface PickerProps {
   select: (id: string) => void;
   create: () => void;
   openAll: boolean;
+  purpose?: 'browse' | 'tracker' | 'workflow';
   closeAll: () => void;
   showAll: () => void;
 }
@@ -44,12 +45,14 @@ function pickerLayer(dialog: React.ReactElement) {
   return typeof document === 'undefined' ? dialog : createPortal(dialog, document.body);
 }
 
-export function ProjectPicker({ projects, current, select, create, openAll, closeAll, showAll }: PickerProps) {
+export function ProjectPicker({ projects, current, select, create, openAll, purpose, closeAll, showAll }: PickerProps) {
   const [anchor, setAnchor] = useState<{ left: number; top: number; maxHeight: string }>();
   const [query, setQuery] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const open = openAll || !!anchor;
+  const title = purpose === 'tracker' ? 'Choose a project for your tracker'
+    : purpose === 'workflow' ? 'Choose a project for your loop' : 'All projects';
 
   useEffect(() => {
     const node = dialog.current;
@@ -87,7 +90,7 @@ export function ProjectPicker({ projects, current, select, create, openAll, clos
       <Icon name="folder" />
     </button>
     {open && pickerLayer(<dialog ref={dialog} className={`project-picker ${openAll ? 'project-library' : 'project-quick'}`}
-      style={openAll ? undefined : anchor} aria-label={openAll ? 'All projects' : 'Projects'}
+      style={openAll ? undefined : anchor} aria-label={openAll ? title : 'Projects'}
       onCancel={event => { event.preventDefault(); close(); }}
       onClick={event => {
         if (event.target !== event.currentTarget) return;
@@ -116,7 +119,7 @@ export function ProjectPicker({ projects, current, select, create, openAll, clos
         options[(next + options.length) % options.length]?.focus();
       }}>
       {openAll && <>
-        <header><h2>All projects</h2>
+        <header><h2>{title}</h2>
           <button type="button" className="btn ghost small" aria-label="Close projects" onClick={close}><Icon name="close" /></button>
         </header>
         <input ref={search} type="search" className="field" value={query} onChange={event => setQuery(event.target.value)}

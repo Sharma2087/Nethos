@@ -53,7 +53,7 @@ export function ciCheck(rows: BranchCi[] | undefined, skipped?: string): ReadyCh
   const fails = fresh.filter((r) => r.verdict === 'failing' && r.newHere.length);
   if (fails.length) return check('ci', 'fail', `CI: ${n(fails.reduce((s, r) => s + r.newHere.length, 0), `new failing ${fails[0].unit === 'tests' ? 'test' : 'job'}`)}`);
   if (fresh.some((r) => r.verdict === 'failing' && (r.comparisonIssue || !r.failing.length || r.sameAsBase.length !== r.failing.length)))
-    return check('ci', 'unknown', 'CI failed (comparison unavailable, check job read access)');
+    return check('ci', 'unknown', 'CI failed (comparison with base unavailable)');
   if (fresh.some((r) => r.verdict === 'running')) return check('ci', 'unknown', 'CI unknown (still running)');
   const good = fresh.filter((r) => r.verdict === 'passing' || (r.verdict === 'failing' && !r.newHere.length));
   if (good.length) return check('ci', 'pass', good.some((r) => r.verdict === 'failing') ? 'CI fails only where base fails too' : 'CI passes');

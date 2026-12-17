@@ -39,6 +39,7 @@ function BranchPipelines({
   checkedAt: number;
 }) {
   const [results, setResults] = useState<BranchCi[] | null>();
+  const [attempt,retry] = useState(0);
   useEffect(() => {
     let live = true;
     setResults(undefined);
@@ -49,8 +50,11 @@ function BranchPipelines({
     return () => {
       live = false;
     };
-  }, [project.id, checkedAt]);
-  if (results === null) return <div role="status">Couldn’t check branches. Try again in Health.</div>;
+  }, [project.id, checkedAt, attempt]);
+  if (results === null) return <div className="read-retry" role="status">
+    <span>Couldn’t read branch pipelines.</span>
+    <button className="btn small" onClick={() => retry(n => n + 1)}>Retry</button>
+  </div>;
   if (!results) {
     return (
       <div className="muted">
@@ -72,31 +76,33 @@ function BranchPipelines({
         {rows.filter((r) => r.stale).length} older runs
       </div>
       {rows.map((r) => (
-        <div key={`${r.branch}:${r.label}`} className="bci-row" onClick={() => open(r.branch)}>
-          <span
-            className={`run ${r.verdict === 'passing' ? 'success' : r.verdict === 'failing' ? 'failed' : r.verdict === 'running' ? 'running' : 'other'}`}
-          >
-            {r.verdict === 'passing' ? '✓' : r.verdict === 'failing' ? '✕' : r.verdict === 'running' ? '…' : '·'}
-          </span>
-          <span className="mono bci-name">{r.branch}</span>
-          <span className="muted">{r.label?.replace(/ Actions$/, '')}</span>
-          <span className="bci-what">
-            {r.verdict === 'failing'
-              ? r.comparisonIssue ? 'Failed · ' + r.comparisonIssue : !r.failing.length
-                ? 'Failed'
-                : r.newHere.length
-                  ? `${r.newHere.length} new: ${r.newHere.slice(0, 2).join(', ')}${r.newHere.length > 2 ? ', …' : ''}${r.sameAsBase.length ? ` · ${r.sameAsBase.length} same as base` : ''}`
-                  : `same ${r.unit} as base: ${r.sameAsBase.slice(0, 2).join(', ')}`
-              : r.verdict === 'none'
-                ? r.pushed
-                  ? 'no pipeline for this commit'
-                  : 'not pushed'
-                : r.verdict}
-            {r.stale ? ' (older commit)' : ''}
-          </span>
+        <div key={`${r.branch}:${r.label}`} className="bci-row">
+          <button className="bci-branch" onClick={() => open(r.branch)}>
+            <span
+              className={`run ${r.verdict === 'passing' ? 'success' : r.verdict === 'failing' ? 'failed' : r.verdict === 'running' ? 'running' : 'other'}`}
+            >
+              {r.verdict === 'passing' ? '✓' : r.verdict === 'failing' ? '✕' : r.verdict === 'running' ? '…' : '·'}
+            </span>
+            <span className="mono bci-name">{r.branch}</span>
+            <span className="muted">{r.label?.replace(/ Actions$/, '')}</span>
+            <span className="bci-what" title={r.comparisonIssue}>
+              {r.verdict === 'failing'
+                ? r.comparisonIssue ? 'Failed · ' + r.comparisonIssue : !r.failing.length
+                  ? 'Failed'
+                  : r.newHere.length
+                    ? `${r.newHere.length} new: ${r.newHere.slice(0, 2).join(', ')}${r.newHere.length > 2 ? ', …' : ''}${r.sameAsBase.length ? ` · ${r.sameAsBase.length} same as base` : ''}`
+                    : `same ${r.unit} as base: ${r.sameAsBase.slice(0, 2).join(', ')}`
+                : r.verdict === 'none'
+                  ? r.pushed
+                    ? 'no pipeline for this commit'
+                    : 'not pushed'
+                  : r.verdict}
+              {r.stale ? ' (older commit)' : ''}
+            </span>
+          </button>
           {r.url && (
-            <a className="muted" href={r.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
-              open
+            <a className="muted" href={r.url} target="_blank" rel="noreferrer" aria-label={'Open pipeline for ' + r.branch}>
+              Open pipeline
             </a>
           )}
         </div>
@@ -111,6 +117,7 @@ export function HealthView({
   openThread,
   project,
   health,
+  failed,
   reload,
   v,
   open,
@@ -121,6 +128,7 @@ export function HealthView({
   sources?: SourceHealth[];
   openThread: (id: string) => void;
   health?: BaseHealth;
+  failed?: boolean;
   reload: (force?: boolean) => void;
   v: ViewModel;
   open: (b: string) => void;
@@ -168,11 +176,20 @@ export function HealthView({
       ))}
     </details>
   );
+  const risks = <section className="health-risks" aria-label="Branch risks">
+    <SignalsView v={v} open={open} openThread={openThread} />
+  </section>;
   if (!health) {
     return (
-      <div className="empty">
+      <div className="project-health">
+        <div role="status" className="read-retry">
+          {failed ? <>
+            <span>Couldn’t check <code>{project.baseBranch}</code>. Branch risks come from the local scan.</span>
+            <button className="btn small" onClick={() => reload(true)}>Retry</button>
+          </> : <span><Spinner /> Checking {project.baseBranch}…</span>}
+        </div>
+        {risks}
         {diagnostics}
-        <Spinner /> Checking {project.baseBranch}…
       </div>
     );
   }
@@ -210,9 +227,7 @@ export function HealthView({
           {showBranches && <BranchPipelines project={project} open={open} checkedAt={h.checkedAt} />}
         </details>
       )}
-      <section className="health-risks" aria-label="Branch risks">
-        <SignalsView v={v} open={open} openThread={openThread} />
-      </section>
+      {risks}
       {diagnostics}
     </div>
   );

@@ -104,7 +104,7 @@ For optional check-in instructions, open **Connected tools → Advanced connecti
 | Ask about the project or save a recurring check | [Ask](#asking) or [Ask for a widget](#ask-across-projects-and-make-widgets) |
 | Check which account can read a service | [Connected tools](#connect-a-tool) |
 
-**Switch projects.** Hover over the sidebar button beside the window controls to see your projects. Move away to hide the sidebar or click the button to keep it open. Press `⌘\` to toggle the sidebar. The folder beside search shows your current project and recent ones. Choose **All projects** or press `⌘K` with the sidebar hidden to search by name or folder. Choose **New project** to group folders.
+**Switch projects.** Press `⌘K` or choose **Search projects** to find a project by name or folder. If several match, check the folder and select the right one. The folder icon shows recent projects, **All projects** and **New project**. Hover over the sidebar button beside the window controls to preview the sidebar. Click it or press `⌘\` to keep it open or hide it.
 
 Nethos reads local session records and groups related Git checkouts. A repository’s worktrees can appear under a single project. Use **Projects → + New** to group folders yourself. Check the selected base branch beside the project name before interpreting Git results.
 
