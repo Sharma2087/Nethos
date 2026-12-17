@@ -10,6 +10,7 @@ import path from 'node:path';
 import type { Branch, Project, Session, Snapshot, Turn } from '../src/core/types';
 import type { Engine } from '../src/core/engine';
 import { reviewDays, reviewThread, threadReview, type ReviewEvidence } from '../src/core/coord/review';
+import { stopFromReview } from '../ui/src/threadReviewState';
 
 const DATA = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'nethos-coord-review-')));
 process.env.NETHOS_DATA = DATA;
@@ -45,6 +46,7 @@ test('active, open, approval, waiting, queued and uncertain reads never become h
   for (const [change, evidence] of cases) {
     const row = reviewThread(p, { ...s, ...change }, { ...done, ...evidence }, NOW);
     assert.equal(row.canHide, false, JSON.stringify([change, evidence]));
+    assert.equal(row.trackingIdentity, undefined);
     assert.ok(row.kind === 'protected' || row.kind === 'unknown');
   }
   const asked = reviewThread(p, s, { ...done, turn: { open: false, endedAt: NOW - 40 * DAY, reply: 'Should I merge it?' } }, NOW);
@@ -118,4 +120,25 @@ test('hiding stays reversible in Nethos tracking and new thread activity reopens
   assert.equal(sessionClosed(tracking, { ...s, updatedAt: Date.now() + 120000 }), false);
   setSessionsClosed([s.id], false);
   assert.equal(sessionClosed(readTracking(), s), false);
+});
+
+test('manually stopping an unmerged thread survives activity and rescans, and restores by original identity', async () => {
+  const { applyThreadTracking, changeTracking, readTracking } = await import('../src/core/tracking');
+  const p = project({ branches: [branch({ ahead: 3 })] });
+  const s = session();
+  const inspect = () => threadReview(p, [s], new Map([[s.id, done]]), 14, NOW);
+  const row = inspect().threads[0];
+  assert.equal(row.kind, 'unmerged');
+  assert.equal(row.canHide, false);
+  const change = stopFromReview(p.id, row, inspect());
+  changeTracking(p, s, change);
+  s.updatedAt += DAY;
+  const rescan = () => applyThreadTracking(p, new Map([[s.id, s]]), readTracking());
+  rescan();
+  assert.equal(s.tracking, 'stopped');
+  assert.equal(inspect().threads.length, 0);
+  changeTracking(p, s, { ...change, updatedAt: s.updatedAt, expected: 'stopped', action: 'restore' });
+  rescan();
+  assert.equal(s.tracking, undefined);
+  assert.equal(inspect().threads[0].id, s.id);
 });

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { trackerRoute } from '../../../src/core/repository-choice';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, type FeatureView, type Lane, type PlanFile, type Project, type WorkView } from '../api';
 import { Progress, Spinner, ToolTag } from '../bits';
@@ -18,7 +19,7 @@ import { JiraIssueInfo } from './JiraIssueInfo';
 import './feature-progress.css';
 
 const WHY: Record<string, string> = { plan: 'you set this', tracker: 'linked in the tracker', tickets: 'a ticket depends on it', stacked: 'a branch is built on its branch' };
-const REMOTE = new Set(['jira', 'linear', 'github']);
+const REMOTE = new Set(['jira', 'linear', 'github', 'gitlab']);
 const stamp = (time: number) => new Date(time).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 const day = (at: number) => new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: new Date(at).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 
@@ -221,7 +222,7 @@ export function FeatureDrawer({
               {sources.map((source) => {
                 const fullRead = source.lastCompleteAt ?? (source.complete !== false && !source.error ? source.fetchedAt : undefined);
                 return <div key={source.id}>
-                  <span>{source.label} · {fullRead ? <>Last complete read <time dateTime={new Date(fullRead).toISOString()}>{stamp(fullRead)}</time></> : 'No complete read yet'}</span>
+                  <span>{source.label}{trackerRoute(source) && ' · ' + trackerRoute(source)} · {fullRead ? <>Last complete read <time dateTime={new Date(fullRead).toISOString()}>{stamp(fullRead)}</time></> : 'No complete read yet'}</span>
                   {(source.error || source.complete === false) && <span className="warn-text"> · {source.error ? 'Refresh failed' : 'Latest read is partial'}{source.attemptedAt ? ` at ${stamp(source.attemptedAt)}` : ''}</span>}
                 </div>;
               })}

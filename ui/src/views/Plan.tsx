@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { trackerRoute } from '../../../src/core/repository-choice';
+import { IntegrationDesk } from './IntegrationDesk';
 import { LandingPlan } from './LandingPlan';
 import { useViewSection } from './ViewHelp';
 import { CopyImage } from './CopyImage';
@@ -700,6 +702,7 @@ export function PlanView(props:PlanProps) {
       <button className="btn small" onClick={retry}>Retry trackers</button>
     </div>}
     {mode==='merge' ? <>
+      {project.commonDir && <IntegrationDesk key={project.id} project={project}/>}
       {askLanding && openThread && <LandingPlan key={project.id} project={project} suggested={current && work ? work.merge.ready.map(r=>r.branch) : []} ask={askLanding} openThread={openThread} openBranch={openBranch}/>}
       {current && work && !!candidates.length && <details className="landing-suggestions" open={showCandidates} onToggle={e=>setShowCandidates(e.currentTarget.open)}>
         <summary>Local candidates · {work.merge.ready.length ? work.merge.ready.length+' suggested' : 'No idle branches to suggest'}</summary>
@@ -718,26 +721,26 @@ function PlanReports({project,work,setupTracker,failed,savePlan,setWork,openFeat
   receive.current = setWork;
   const generation = useRef(0);
   const refreshing = useRef(false);
-  const refreshQueued = useRef(false);
+  const refreshQueued = useRef<boolean|string>(false);
   const on = work.trackers.filter((t) => t.enabled);
-  const remote = on.filter((t) => ['jira', 'linear', 'github'].includes(t.id));
+  const remote = on.filter((t) => ['jira', 'linear', 'github', 'gitlab'].includes(t.id));
   const failing = on.filter((t) => t.error || t.complete === false);
-  const trigger = useRef<(force: boolean) => void>(() => {});
+  const trigger = useRef<(force: boolean|string) => void>(() => {});
   // A saved filter change can keep the same number of sources. Discard reads of the prior scope.
-  const scopeKey = JSON.stringify(on.map(t => [t.id, t.config]));
+  const scopeKey = JSON.stringify(on.map(t => [t.id, t.config, t.gitlab, t.github, t.connectionVersion]));
   useEffect(() => {
     const run = ++generation.current;
     refreshing.current = false;
     refreshQueued.current = false;
     setSyncing(false);
-    function load(force: boolean) {
+    function load(force: boolean|string) {
       if (refreshing.current) {
-        if (force) { refreshQueued.current = true; setSyncing(true); }
+        if (force) { refreshQueued.current = force; setSyncing(true); }
         return;
       }
       refreshing.current = true;
       if (force) setSyncing(true);
-      api.work(project.id, force).then((next) => {
+      api.work(project.id, force, remote.find(t=>t.id===force)?.connectionVersion).then((next) => {
         if (generation.current !== run) return;
         receive.current(next);
         setSyncError(undefined);
@@ -747,8 +750,9 @@ function PlanReports({project,work,setupTracker,failed,savePlan,setWork,openFeat
         if (generation.current !== run) return;
         refreshing.current = false;
         if (refreshQueued.current) {
+          const queued = refreshQueued.current;
           refreshQueued.current = false;
-          load(true);
+          load(queued);
           return;
         }
         setSyncing(false);
@@ -765,6 +769,8 @@ function PlanReports({project,work,setupTracker,failed,savePlan,setWork,openFeat
   const sprint = mode === 'roadmap' ? sprintSource(on) : undefined;
   const otherSources = on.filter(t => t !== sprint && (t.features || remote.includes(t) || t.error || t.complete === false));
   const otherRemote = remote.filter(t => t !== sprint);
+  const manual = otherRemote.filter(t => t.gitlab?.via === 'claude' || t.github?.via === 'claude' || t.github?.via === 'codex');
+  const onlyManual = manual.length === 1 && remote.length === 1 ? manual[0] : undefined;
   const onlySprint = sprint && !otherSources.length && !work.features.some(f => f.tracker !== 'jira' && f.tracker !== 'plan');
   const roadmap = mode === 'roadmap' && <Roadmap projectName={project.name} work={work} savePlan={savePlan} openFeature={openFeature} openBranch={openBranch}
     planningOpen={onlySprint ? planningOpen : undefined} />;
@@ -781,13 +787,16 @@ function PlanReports({project,work,setupTracker,failed,savePlan,setWork,openFeat
           <strong>{sprint ? 'Other work sources' : 'Work sources'}</strong>
           <p className="muted">
             {found.length || remote.length ? otherSources.map(t =>
-              [t.label, scopeSummary(t), `${t.features} feature${t.features === 1 ? '' : 's'}`, `${t.tickets} ticket${t.tickets === 1 ? '' : 's'}`].filter(Boolean).join(' · ')).join('  /  ') : 'Add a tracker or repository ledger'}
+              [t.label, trackerRoute(t), scopeSummary(t),
+                t.error && !t.fetchedAt ? 'Read unavailable' : t.complete === false && !t.tickets ? 'Count unavailable' : `${t.tickets} ticket${t.tickets === 1 ? '' : 's'}`,
+                manual.includes(t) && !onlyManual && 'Refresh in Trackers'].filter(Boolean).join(' · ')).join('  /  ') : 'Add a tracker or repository ledger'}
             {lastRead && <> · {otherRemote.length > 1 ? 'Oldest complete read' : 'Last complete read'} <time dateTime={new Date(lastRead).toISOString()} title={new Date(lastRead).toLocaleString()}>{Date.now() - lastRead < 60_000 ? 'just now' : `${ago(lastRead)} ago`}</time></>}
           </p>
           {(failing.length > 0 || syncError) && <p className="warn-text" role="status">{syncError || `${failing.map((t) => t.label).join(', ')} has incomplete or stale data. See Trackers for details.`}</p>}
         </div>
-        {!sprint && <button className="btn small ghost" onClick={() => setMode('trackers')}>{found.length ? 'Edit scope' : 'Set up tracker'}</button>}
-        {!sprint && remote.length > 0 && <button className="btn small" disabled={syncing} onClick={() => trigger.current(true)}>{syncing ? 'Refreshing…' : 'Refresh trackers'}</button>}
+        {(!sprint || otherRemote.length>0) && <button className="btn small ghost" onClick={() => setMode('trackers')}>{remote.length ? 'Manage trackers' : found.length ? 'Edit scope' : 'Set up tracker'}</button>}
+        {!sprint && (onlyManual || remote.length > manual.length) && <button className="btn small" disabled={syncing}
+          onClick={() => trigger.current(onlyManual?.id || true)}>{syncing ? 'Refreshing…' : onlyManual ? 'Read with ' + trackerRoute(onlyManual) : manual.length ? 'Refresh automatic sources' : 'Refresh trackers'}</button>}
       </div>}
       {mode==='forecast' && (found.length>0 || work.features.length>0) && <VelocityStrip projectName={project.name} work={work} />}
       {mode === 'roadmap' && !work.features.length && !remote.length && <GetStarted project={project} work={work} setWork={setWork} setup={() => setMode('trackers')} explore={explore} />}

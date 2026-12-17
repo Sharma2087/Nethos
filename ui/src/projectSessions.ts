@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { comparePriority, type Priority } from '../../src/core/coord/priority';
 import { activityCopy, activityGroup, activityStatus, sessionActivity, type Activity } from './overviewFocus';
 import type { Session, CoordView, Project } from './api';
 import { sessionHierarchy } from '../../src/core/session-hierarchy';
@@ -35,7 +36,7 @@ function sessionRows(sessions: Session[], coord: CoordView | undefined, term: st
     const evidence = activityStatus(entry, now);
     const days = coord?.settings?.lookbackDays || 3;
     const group = activityGroup(entry, evidence.kind, now, days);
-    const status = group === 'Needs you' ? entry.request?.kind === 'asked' ? 'Question' : 'Approval'
+    const status = group === 'Needs you' ? (entry.request?.kind ?? entry.pending) === 'asked' ? 'Question' : 'Approval'
       : group === 'Paused' ? evidence.kind === 'stopped' ? 'Interrupted' : evidence.label
       : evidence.kind === 'unknown' ? '' : evidence.label;
     const client = sessionClient(session);
@@ -72,6 +73,7 @@ export interface ThreadNode extends SessionRow {
   latest: number;
   selectedPath: boolean;
   pendingChildren: number;
+  reviewPriority?: Priority;
   earlier?: boolean;
 }
 
@@ -98,15 +100,23 @@ export function projectSessionTree(sessions: Session[], coord: CoordView | undef
     nested.add(session.id);
   }
   const visible = new Set<string>();
+  // A pinned request brings its family with it. Leave other conversations in recency order.
+  const priorityFirst = (a: ThreadNode, b: ThreadNode) => {
+    if (a.reviewPriority && b.reviewPriority) return comparePriority(a.reviewPriority, b.reviewPriority);
+    return Number(!!b.reviewPriority) - Number(!!a.reviewPriority);
+  };
   function build(session: Session, earlier = false): ThreadNode | undefined {
     const row = byId.get(session.id)!;
     const lanes = (children.get(session.id) ?? []).map(s => build(s)).filter((n): n is ThreadNode => !!n);
     const prior = (history.get(session.id) ?? []).map(s => build(s, true)).filter((n): n is ThreadNode => !!n);
-    const related = lanes.concat(prior);
+    const related = lanes.sort(priorityFirst).concat(prior.sort(priorityFirst));
     if (searching && !matches.has(session.id) && !related.length) return;
     visible.add(session.id);
     let section = row.group, latest = session.updatedAt;
+    let reviewPriority = row.group === 'Needs you' && row.entry.priority?.tier ? row.entry.priority : undefined;
     for (const node of related) {
+      if (node.reviewPriority && (!reviewPriority || comparePriority(node.reviewPriority, reviewPriority) < 0))
+        reviewPriority = node.reviewPriority;
       if (rank(node.section) < rank(section)) section = node.section;
       latest = Math.max(latest, node.latest);
     }
@@ -117,7 +127,7 @@ export function projectSessionTree(sessions: Session[], coord: CoordView | undef
       return;
     }
     const pendingChildren = related.reduce((n, child) => n + child.pendingChildren + Number(child.group === 'Needs you'), 0);
-    return { ...row, children: lanes, history: prior, section, latest, earlier, selectedPath, pendingChildren };
+    return { ...row, children: lanes, history: prior, section, latest, earlier, selectedPath, pendingChildren, reviewPriority };
   }
   const roots: ThreadNode[] = [];
   for (const {session} of rows) {
@@ -125,9 +135,13 @@ export function projectSessionTree(sessions: Session[], coord: CoordView | undef
     const root = build(session);
     if (root) roots.push(root);
   }
-  roots.sort((a, b) => b.latest - a.latest);
+  roots.sort((a, b) => priorityFirst(a, b) || b.latest - a.latest);
   const results = rows.filter(row => visible.has(row.session.id) && (!searching || matches.has(row.session.id)));
-  const waiting = results.filter(row => row.group === 'Needs you');
+  const waiting = results.filter(row => row.group === 'Needs you').sort((a,b) => {
+    const x = a.entry.priority, y = b.entry.priority;
+    if (x?.tier && y?.tier) return comparePriority(x,y);
+    return (y?.tier ?? 0) - (x?.tier ?? 0);
+  });
   // A new background log is useful inside its conversation, never as a reply target.
   const next = searching ? results[0] : waiting[0] ?? threadGroups.map(group => results.find(row =>
     row.group === group && row.session.kind === 'main' && !row.session.meta?.previousFor)).find(Boolean);

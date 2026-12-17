@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { test } from 'node:test';
-import { HARBOR_THREADS, finishSampleTurn, sampleWorkflow } from '../ui/src/sampleWorkflow';
+import { HARBOR_NIGHT, HARBOR_THREADS, finishSampleTurn, sampleWorkflow } from '../ui/src/sampleWorkflow';
 import assert from 'node:assert/strict';
 import { SAMPLE_PROJECTS, SAMPLE_THREADS, sampleReceipt, sampleRelease } from '../ui/src/sampleWorkspace';
 import { populationOf } from '../src/core/work/population';
@@ -63,6 +63,19 @@ test('Harbor’s workflow joins the same sample recipients and keeps a meeting d
   assert.equal(finished?.evidenceHead, undefined);
   assert.deepEqual(after.rows.filter(row => row.tool !== 'claude'), before.rows.filter(row => row.tool !== 'claude'));
   assert.equal(after.history.at(-1)?.threadId, finished?.id);
+});
+
+test('the tour connects overnight evidence to each question and leaves the sprint blocker for the user', () => {
+  const [fixture, decision] = HARBOR_NIGHT;
+  assert.deepEqual(HARBOR_NIGHT.map(row => row.at), ['1:13 AM', '2:18 AM']);
+  assert.equal(fixture.thread.tool, 'Claude');
+  assert.match(fixture.reply, /fixture/);
+  assert.ok(fixture.evidence.includes(fixture.thread.branch));
+  assert.match(fixture.evidence, /Exit code 0.*matching message/);
+  assert.deepEqual(HARBOR_NIGHT.filter(row => !row.reply).map(row => row.question), [SAMPLE_THREADS[0].question]);
+  const blocker = sprintRows(sampleSprint().items).find(row => row.blocks.length);
+  assert.equal(decision.thread.ticket, blocker?.ticket.id);
+  assert.ok(decision.evidence.includes(decision.thread.ticket));
 });
 
 test('the Harbor tutorial follows a dependency outside To do without shrinking sprint totals', () => {

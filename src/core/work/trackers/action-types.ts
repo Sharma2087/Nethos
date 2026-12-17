@@ -52,7 +52,7 @@ export interface TrackerFocus {
 }
 export interface TrackerSetupOptions {
   boards?: ScopeOption[];
-  jiraDirectory?: { sites: string[]; site?: string; connector: string };
+  jiraDirectory?: { sites: string[]; site?: string; connector: string; inboxProject?: string | null };
   /** Requested separately, after choosing the project or team. */
   focus?: TrackerFocus;
   projects: { id: string; key?: string; label: string }[];

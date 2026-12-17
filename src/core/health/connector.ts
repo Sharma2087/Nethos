@@ -119,7 +119,7 @@ export function rawClaudeResult(output: string, tool: string, args: Args): unkno
 
 /** One user-initiated Claude turn. Reject tool calls with even one extra argument. */
 export async function claudeCheck(cwd: string, tool: string, args: Args, bin = claudeBinary(), account = false) {
-  if (!bin || !/^mcp__[\w-]+__(list_pipelines|actions_list)$/.test(tool)) throw invalid();
+  if (!bin || !/^mcp__[\w-]+__(list_pipelines|actions_list|get_project|list_branches|list_merge_requests|get_merge_request|get_pipeline|list_work_items|list_issues)$/.test(tool)) throw invalid();
   const dir = mkdtempSync(path.join(tmpdir(), 'nethos-check-'));
   try {
     const gate = path.join(dir, 'read.cjs');

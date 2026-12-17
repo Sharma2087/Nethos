@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { canRestoreRequest } from '../../../src/core/coord/request-state';
 import { BrandMark } from '../BrandMark';
 import { useStatusClock } from '../StatusChip';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -15,6 +16,7 @@ import { activityCopy } from '../overviewFocus';
 import { branchByThread, commitStatus } from '../../../src/core/commit-status';
 import { projectSessionTree, threadChildren, threadGroups, threadPreview, type ThreadNode } from '../projectSessions';
 import { ThreadDrawer } from './ThreadDrawer';
+import type { ReaderActivity } from '../codexDisplay';
 import './project-chats.css';
 
 type Props = Pick<ComponentProps<typeof ThreadDrawer>, 'projects' | 'askAbout' | 'stamp' | 'notify' | 'openBranch' | 'projectSnapshot'> & {
@@ -31,6 +33,7 @@ type Props = Pick<ComponentProps<typeof ThreadDrawer>, 'projects' | 'askAbout' |
 
 export function ProjectChats({ scanNotice, sessions, coord, selected, select, openOriginal, backToOverview, track, windowDays, ...reader }: Props) {
   const [collapsed, collapse] = useState(false);
+  const [readerActivity, setReaderActivity] = useState<ReaderActivity>();
   const [query, setQuery] = useState('');
   const [limits, setLimits] = useState<Record<string, number>>({});
   const list = useRef<HTMLElement>(null);
@@ -77,6 +80,23 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
   };
   const { roots: rows, waiting, next, parent } = useMemo(() => projectSessionTree(sessions, coord, query, clock, path, days),
     [sessions, coord, query, clock, path, days]);
+  const setAside = useMemo(() => {
+    if (!coord || !project || searching) return [];
+    const byId = new Map(coord.threads.map(t => [t.id, t]));
+    return coord.items.filter(item => {
+      const turn = byId.get(item.threadId);
+      return turn && canRestoreRequest(turn, clock, item);
+    });
+  }, [coord, project, searching, clock]);
+  const reopen = async (item: string) => {
+    if (!project || restoring) return;
+    setRestoring(true);
+    try {
+      await api.coordDo(project.id, 'resolve', { item, action:'reopen' });
+      reader.notify('Restored to Needs you.');
+    } catch (error) { reader.notify((error as Error).message); }
+    finally { setRestoring(false); }
+  };
   const preview = next && threadPreview(next);
   const [toggles, toggle] = useState<Map<string, boolean>>(() => new Map());
   // Reveal a new destination even when its ancestor was manually collapsed.
@@ -107,7 +127,9 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
   const current = sessions.find(s => s.id === selected && !s.closed);
   const renderNode = (node: ThreadNode, depth: number): ReactNode => {
     const { session, client, status, location, children, disambiguation } = node;
-    const { id, title, updatedAt } = session;
+    const { id, title } = session;
+    const live = id === selected && readerActivity?.id === id ? readerActivity : undefined;
+    const updatedAt = live?.at ?? session.updatedAt;
     const name = title || 'Untitled thread';
     const branch = session.branch || session.reportedBranch;
     const ref = linked(session);
@@ -131,13 +153,15 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
       </>;
     };
     const pending = node.pendingChildren > 0 && !expanded;
-    const report = node.entry.thread?.phase === 'finished' && !pending && !landed && !disambiguation
+    const report = !live && node.entry.thread?.phase === 'finished' && !pending && !landed && !disambiguation
       ? activityCopy(node.entry).report : undefined;
-    const prompt = node.group === 'Needs you' && node.entry.request?.kind === 'asked' && !pending && !disambiguation
+    const prompt = !live && node.group === 'Needs you' && node.entry.request?.kind === 'asked' && !pending && !disambiguation
       ? threadPreview(node).title : undefined;
     const hint = pending ? node.pendingChildren + (node.pendingChildren === 1 ? ' request inside' : ' requests inside') : disambiguation ||
+      (node.group === 'Needs you' && node.entry.priority?.tier ? node.entry.priority.reason : '') ||
       (node.group === 'Working' || node.group === 'Kept' ? location : status || location);
-    const activity = node.group === 'Working' ? 'Working' : status;
+    const activity = live?.label ?? (node.group === 'Working' ? 'Working' : status);
+    const signal = live ? (live.kind === 'running' ? 'Working' : undefined) : node.group;
     return <div key={id} className="thread-tree-node">
       <div className="thread-tree-line">
         {!!descendants.length && <button type="button" className="thread-tree-toggle" aria-expanded={expanded}
@@ -153,12 +177,13 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
           <span className="chat-row-title">
             {!depth && <BrandMark name={session.tool} size={15}/>}
             <strong>{node.earlier ? 'Earlier transcript' : name}</strong>
-            {(node.group === 'Needs you' || node.group === 'Working') && <i className="thread-tree-state" data-group={node.group} aria-label={activity} role="img" title={activity}/>}
+            {(signal === 'Needs you' || signal === 'Working') && <i className="thread-tree-state" data-group={signal} aria-label={activity} role="img" title={activity}/>}
             {updatedAt > 0 && <span>{since(updatedAt)}</span>}
           </span>
           {!node.earlier && <span className="chat-row-context">
             {!depth && !pending && !report && <span>{toolLabel(session.tool)}</span>}
             {pending ? <span className="chat-row-location warn-text">{hint}</span>
+              : live ? <span className="chat-row-location">{live.label}</span>
               : report ? <span className="chat-row-excerpt" title={toolLabel(session.tool) + ' · ' + report}>“{report}”</span>
               : prompt ? <><span className="chat-row-location">{hint}</span>
                 <span className="chat-row-excerpt chat-row-prompt" title={prompt}>{prompt}</span></>
@@ -223,6 +248,16 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
           </>}
         </section>;
       })}
+      {!!setAside.length && <details className="hidden-threads">
+        <summary>Set aside ({setAside.length})</summary>
+        {setAside.map(item => <div key={item.id}>
+          <button className="link-quiet" title={item.question} onClick={() => select(item.threadId)}>
+            <BrandMark name={item.tool} size={14}/><span>{item.title}</span>
+          </button>
+          <button className="btn ghost small" aria-label={'Restore question · ' + item.title}
+            disabled={restoring} onClick={() => void reopen(item.id)}>Restore</button>
+        </div>)}
+      </details>}
       {!!unavailable.length && <section className="hidden-threads"><h3>Kept · source unavailable</h3>
         {unavailable.map(t => <div key={t.identity}>
           <span title={t.title}>{t.title} · {toolLabel(t.tool)}</span>
@@ -252,7 +287,7 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
       {project && <ProjectThreadLinks project={project.id} openThread={openOriginal}/>}
       </div>
     </nav>
-    {current ? <ThreadDrawer {...reader} embedded id={current.id} close={close} onTracked={(change,title) => {
+    {current ? <ThreadDrawer {...reader} coordinator={coord} embedded id={current.id} onReaderActivity={setReaderActivity} close={close} onTracked={(change,title) => {
       if(change.action === 'stop') {
         setUndo({change,title});
         if (latestSelection.current !== change.id) return;

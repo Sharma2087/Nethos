@@ -3,10 +3,33 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createThreadReviewCache, readReviewDays, saveReviewDays, threadReviewReminder } from '../ui/src/threadReviewState';
+import { createThreadReviewCache, readReviewDays, saveReviewDays, stopFromReview, threadReviewReminder } from '../ui/src/threadReviewState';
 import type { ThreadReviewView } from '../src/core/coord/types';
 
 const view = (projectId = 'a', days = 14): ThreadReviewView => ({ projectId, generatedAt: 2_000_000_000, days, scope: 'observed', scanWindowDays: 30, checked: 0, hidden: 0, recent: 0, truncated: 0, threads: [] });
+
+test('stop tracking rejects stale, protected, ambiguous and cross-project confirmations', () => {
+  const selected = { id: 'test', trackingIdentity: 'identity', tool: 'claude' as const, title: 'Synthetic', updatedAt: 100, kind: 'unknown' as const, phase: 'finished' as const, reasons: [], canHide: false };
+  const check = (threads: ThreadReviewView['threads'], project?: string) => stopFromReview('a', selected, { ...view(project), threads });
+  assert.deepEqual(check([selected]), { project: 'a', id: 'test', identity: 'identity', updatedAt: 100, action: 'stop', expected: 'auto' });
+  assert.throws(() => check([selected], 'other'), /changed/);
+  assert.throws(() => check([]), /changed/);
+  assert.throws(() => check([selected, selected]), /changed/);
+  assert.throws(() => check([{ ...selected, updatedAt: 101 }]), /changed/);
+  assert.throws(() => check([{ ...selected, trackingIdentity: 'different' }]), /changed/);
+  assert.throws(() => check([{ ...selected, kind: 'protected' }]), /changed/);
+  assert.throws(() => check([{ ...selected, phase: 'asked' }]), /changed/);
+});
+
+test('tracking changes invalidate every age filter for only the affected project', async () => {
+  const cache = createThreadReviewCache();
+  const fetch = async (project: string, days: number) => view(project, days);
+  await Promise.all([cache.read('a', 7, fetch), cache.read('a', 14, fetch), cache.read('ab', 7, fetch)]);
+  cache.invalidate('a');
+  assert.equal(cache.peek('a', 7), undefined);
+  assert.equal(cache.peek('a', 14), undefined);
+  assert.equal(cache.peek('ab', 7)?.projectId, 'ab');
+});
 
 test('review thresholds persist per project and storage failures keep the fourteen-day default usable', () => {
   const values = new Map<string, string>();

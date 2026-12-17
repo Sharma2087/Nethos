@@ -9,16 +9,53 @@
   --action-ink:var(--panel);
   accent-color:var(--ink);
 }
-.rl-entry,.rl-line,.rl-actions,.rl-window > :is(header,footer) {
+.rl-line,.rl-actions,.rl-window > :is(header,footer) {
   display:flex;
   gap:12px;
   flex-wrap:wrap;
   align-items:center;
   justify-content:space-between;
 }
-.rl-entry {padding:0 0 16px;border-bottom:1px solid var(--line)}
+.rl-entry {min-width:0;padding:0 0 16px;border-bottom:1px solid var(--line)}
 .rl-entry h3,.rl-window h3 {font-size:16px;font-weight:600}
 .rl-entry p {color:var(--ink-2);padding-top:4px;font-size:13px}
+.rl-entry > header > div {flex:1 1 260px}
+.rl-entry > header + :is(button,details) {margin-top:12px}
+.rl-entry summary {padding:8px 0;color:var(--ink-2);font-size:13px}
+.rl-entry summary:hover {color:var(--ink)}
+.rl-overview-row {
+  display:grid;
+  width:100%;
+  grid-template-columns:minmax(0,1fr) auto auto;
+  align-items:center;
+  gap:4px 12px;
+  padding:12px 6px;
+  border:0;
+  border-top:1px solid var(--line);
+  color:var(--ink-2);
+  background:transparent;
+  text-align:left;
+  font:inherit;
+  cursor:pointer;
+}
+.rl-overview-row:hover {background:var(--panel-2);color:var(--ink)}
+.rl-overview-main {display:grid;gap:3px;min-width:0}
+.rl-overview-main strong {
+  color:var(--ink);
+  font-size:14px;
+  font-weight:550;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.rl-overview-main small,.rl-overview-time {font-size:12px}
+.rl-overview-time {font-variant-numeric:tabular-nums}
+.rl-entry :is(button,summary):focus-visible {outline:2px solid var(--ink);outline-offset:2px}
+@container coord (max-width:640px) {
+  .rl-overview-row {grid-template-columns:minmax(0,1fr) auto}
+  .rl-overview-time {grid-column:1}
+  .rl-overview-row svg {grid-column:2;grid-row:1 / span 2}
+}
 .rl-window {
   width:min(624px,calc(100vw - 32px));
   max-height:min(840px,calc(100dvh - 32px));
@@ -26,7 +63,8 @@
   padding:0;
   border:1px solid var(--line-strong);
   border-radius:16px;
-  background:var(--overlay);
+  /* Glass is translucent. Keep the transcript from showing through the dialog. */
+  background:linear-gradient(var(--overlay),var(--overlay)),var(--bg);
   box-shadow:var(--shadow);
   color:var(--ink);
   font:14px/1.45 var(--sans);
@@ -55,8 +93,11 @@
 .rl-main > * + *,.rl-window .rl-setup > * + * {margin-top:16px}
 .rl-window .rl-setup > p {margin-top:8px;font-size:13px}
 .rl-setup small {margin-top:4px}
+.rl-window .rl-list .rl-held {color:var(--warn);margin-top:4px}
+.rl-window .rl-list .rl-waiting {color:var(--ink-2);margin-top:4px}
 .rl-label,.rl-rule label:not(.rl-option) {display:grid;gap:4px;font-weight:500;min-width:0}
 .rl-label small {font-weight:400}
+.rl-goal-label {min-height:28px;margin-bottom:4px}
 .rl-window .field {display:block;min-width:0;width:100%;line-height:1.45;min-height:36px;font-size:14px;font-weight:400}
 .rl-window textarea {resize:vertical}
 .rl-search {margin-top:8px}
@@ -69,7 +110,19 @@
 .rl-option input,.rl-pick input {flex:none;margin:3px 0 0}
 .rl-pick:hover,.rl-pick:focus-within {background:var(--panel-2)}
 .rl-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.rl-rules,.rl-rule,.rl-summary,.rl-detail {display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.rl-rules,.rl-rule,.rl-summary {display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.rl-rules,.rl-options {padding-top:14px;border-top:1px solid var(--line)}
+.rl-options {display:grid;gap:10px}
+.rl-rules > .rl-line {gap:8px}
+.rl-rules > .rl-line strong {font-weight:600}
+.rl-rules .rl-option small {margin:3px 0 0}
+.rl-rule strong,.rl-library strong {font-weight:550}
+.rl-rule p,.rl-summary p,.rl-route p,.rl-library p {line-height:1.55}
+.rl-window .rl-library {font-size:13px}
+.rl-library section {padding:12px 0;display:grid;gap:4px}
+.rl-library section + section {border-top:1px solid var(--line)}
+.rl-library .rl-actions {margin-top:4px}
+.rl-library[open] {max-height:240px;overflow:auto;overscroll-behavior:contain}
 .rl-rule {border-left:2px solid var(--line-strong);padding-left:16px}
 .rl-rule small + p {margin-top:-8px}
 .rl-rules .link-quiet {justify-self:start}
@@ -83,58 +136,61 @@
 .rl-actions {justify-content:start}
 .rl-actions:empty {display:none}
 
-.rl-window .rl-rail {list-style:none;padding-top:8px}
-.rl-day {margin-top:8px;font-weight:500;font-size:12px;color:var(--ink-3)}
-.rl-rail li {--rail:84px}
-.rl-rail details {position:relative}
-.rl-rail details::before {
+.rl-route {font-size:13px;scroll-margin-block:16px}
+.rl-route > summary {font-weight:500;min-height:24px}
+.rl-route[open] > summary {margin-bottom:4px}
+.rl-route-flow {display:grid;gap:0}
+.rl-route-flow > div {
+  position:relative;
+  display:grid;
+  grid-template-columns:16px minmax(0,1fr);
+  gap:10px;
+  align-items:start;
+  padding:8px 0;
+  line-height:20px;
+  color:var(--ink-2);
+}
+.rl-route-flow .icon {margin-top:2px;color:var(--ink-2)}
+.rl-route-flow strong {font-weight:550;color:var(--ink)}
+.rl-route-flow > div + div::before {
   content:'';
   position:absolute;
-  inset:32px auto -6px var(--rail);
-  border-left:1px solid var(--line);
-  pointer-events:none;
+  left:7.5px;
+  bottom:calc(100% - 7px);
+  height:14px;
+  border-left:1px solid var(--line-strong);
 }
-.rl-rail li:last-child details::before,.rl-rail li:has(+ li .rl-day) details::before {bottom:0}
-.rl-rail summary {
-  display:grid;
-  grid-template-columns:calc(var(--rail) - 20px) 16px minmax(0,1fr) 16px;
-  gap:12px;
-  padding:12px 0;
-  color:var(--ink);
-  font-weight:500;
-  line-height:20px;
-  list-style:none;
+.rl-route-flow .rl-route-branch {padding-left:28px}
+.rl-route-flow .rl-route-branch::before {
+  bottom:auto;
+  top:-7px;
+  height:24px;
+  width:16px;
+  border-bottom:1px solid var(--line-strong);
+  border-bottom-left-radius:6px;
 }
-.rl-rail summary::-webkit-details-marker {display:none}
-.rl-rail summary small,.rl-rail time {font-size:12px;font-weight:400;color:var(--ink-3)}
-.rl-rail .icon {margin-top:2px;color:var(--ink-3)}
-.rl-rail [data-kind='review'] .rl-mark,.rl-rail [data-kind='send'] .rl-mark {color:var(--ink)}
-.rl-rail [data-kind='owner'] .rl-mark,.rl-rail [data-kind='wait'] .rl-mark {color:var(--warn)}
-.rl-rail [data-kind='confirmed'] .rl-mark {color:var(--live)}
-.rl-rail [data-kind='error'] .rl-mark {color:var(--risk)}
-.rl-rail details:not([open]) .rl-question {
-  display:-webkit-box;
-  -webkit-line-clamp:2;
-  -webkit-box-orient:vertical;
-  overflow:hidden;
+.rl-route-flow .rl-route-branch:not(:last-child)::after {
+  content:'';
+  position:absolute;
+  left:7.5px;
+  inset-block:-7px 0;
+  border-left:1px solid var(--line-strong);
 }
-.rl-rail details[open] .rl-question,.rl-rail details:not([open]) .rl-decision {display:none}
-.rl-rail summary:hover span {text-decoration:underline;text-underline-offset:3px}
-.rl-rail details[open] .rl-arrow {transform:rotate(90deg)}
-.rl-detail {padding:0 0 16px calc(var(--rail) + 20px)}
-.rl-detail small {margin-bottom:4px;font-weight:500}
+.rl-route-flow .rl-route-branch .icon {color:var(--live)}
+.rl-route-flow .rl-route-branch:last-child .icon {color:var(--warn)}
+.rl-window .rl-route-flow small {font-size:13px;line-height:1.5;color:var(--ink-2)}
+.rl-route .rlt-decision {font-size:14px}
+.rl-route[data-example] > summary,
+.rl-main:has(> .rl-fold .rl-route[data-example]) > :not(.rl-fold:has(.rl-route[data-example])),
+.rl-fold:has(.rl-route[data-example]) > summary,
+:is(.rl-summary,.rl-setup):has(> .rl-route[data-example]) > :not(.rl-route),
+.rl-window:has(.rl-route[data-example]) > footer {display:none}
+.rl-window :is(.rl-setup,.rl-summary) > .rl-route[data-example] {margin:0}
 @media(max-width:520px) {
   .rl-window {width:calc(100vw - 16px);max-height:calc(100dvh - 16px)}
   .rl-main,.rl-window > :is(header,footer) {padding:12px 16px}
   .rl-window > footer small {flex-basis:100%}
   .rl-pair {grid-template-columns:1fr}
-  .rl-detail {padding-left:8px}
-  .rl-rail details::before {display:none}
-  .rl-rail summary {grid-template-columns:16px minmax(0,1fr) 16px;gap:4px 8px}
-  .rl-rail summary time {grid-column:2 / -1;grid-row:1}
-  .rl-rail summary .rl-mark {grid-row:2}
-  .rl-rail summary span {grid-column:2;grid-row:2}
-  .rl-rail summary .rl-arrow {grid-column:3;grid-row:2}
 }
 .rl-window textarea.field {font-family:var(--sans)}
-.rl-window .rl-rule textarea.field[placeholder] {font-family:var(--mono)}
+.rl-window textarea.rl-command {font-family:var(--mono)}

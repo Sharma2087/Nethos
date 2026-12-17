@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { preferredRepository } from '../../repository-choice';
 import type { TicketStatus } from '../ledger';
+import { github, githubApi, parseRemote, readCiToken, type CiTarget } from '../../health/ci';
+import { ciTargets, healthRoutes, type Access } from '../../health/routes';
+import type { TrackerAccess } from './access';
+import { connectedIssues } from './github-connected';
 import { keyOf } from './tasks';
 import type { Tracker, TrackerConfig, TrackerContext, TrackerFeature, TrackerTicket } from './types';
 
@@ -10,7 +15,7 @@ import type { Tracker, TrackerConfig, TrackerContext, TrackerFeature, TrackerTic
  * you pick, or each issue that has sub-issues). Public repositories need no token. Read-only: GET.
  */
 
-interface Issue {
+export interface Issue {
   number: number;
   title: string;
   html_url: string;
@@ -34,7 +39,7 @@ interface Milestone {
   updated_at: string;
 }
 
-const API = 'https://api.github.com';
+const API = githubApi('github.com');
 /** Issues read per repository; the newest come first. */
 const CAP = 3000;
 
@@ -42,23 +47,96 @@ const apiBase = (c: TrackerConfig) => String(c.api || API).replace(/\/+$/, '');
 
 /** owner/name from a GitHub remote: https://github.com/o/r.git, git@github.com:o/r.git, ssh://git@github.com/o/r. */
 export function githubRepo(url: string, host = 'github.com'): string | undefined {
-  const h = host.replace(/\./g, '\\.');
-  return url.match(new RegExp(`${h}[/:]([\\w.-]+)/([\\w.-]+?)(?:\\.git)?/?$`))?.slice(1, 3).join('/');
+  const remote = parseRemote(url);
+  return remote?.host === host && remote.path.split('/').length === 2 ? remote.path : undefined;
+}
+
+export interface GitHubSource {
+  repo?: string;
+  via?: Access['via'];
+  choices: {repo:string; via:Access['via']}[];
+  target?: CiTarget;
+  route?: Access;
+  shared?: boolean;
+  version: number;
+}
+
+type Project = TrackerContext['project'];
+
+/** Prefill the API host for a new tracker only. An existing tracker can
+ * deliberately follow a repository on a different GitHub installation. */
+export function suggestedGitHubApi(project: Project) {
+  const targets = ciTargets(project).filter(t => t.provider === 'github');
+  if (targets.every(t => t.host === 'github.com')) return;
+  const chosen = preferredRepository(targets, t => healthRoutes.route(project,t));
+  if (chosen && chosen.host !== 'github.com') return githubApi(chosen.host);
+}
+
+/** The tracker can explicitly follow a different repository. Otherwise only
+ * an unambiguous repository on the configured host can be used. */
+export function githubSource(project: Project, config: TrackerConfig, routes = healthRoutes): GitHubSource {
+  const api = apiBase(config);
+  const host = api === API ? 'github.com' : new URL(api).host;
+  const repo = String(config.repo || '').trim();
+  const rows = new Map<string, {repo:string; access:Access; target?:CiTarget}>();
+  for (const remote of project.remotes ?? []) {
+    const name = githubRepo(remote.url, host);
+    if (!name) continue;
+    const target = github.target(remote.name, remote.url);
+    const access: Access = target ? routes.route(project,target) : {via:'direct', id:'direct', implicit:true};
+    const existing = rows.get(name.toLowerCase());
+    if (existing && (access.implicit || existing.access.id === access.id && !existing.access.implicit)) continue;
+    if (existing && !existing.access.implicit) {
+      // Two differently cased remotes with conflicting saved preferences.
+      existing.access = {via:'local', id:'local'};
+    } else rows.set(name.toLowerCase(), {repo:name, access, target});
+  }
+  const available = [...rows.values()];
+  const selected = repo ? rows.get(repo.toLowerCase()) :
+    preferredRepository(available, r => r.access) ?? (available.length === 1 ? available[0] : undefined);
+  return {
+    repo: selected?.repo ?? (repo || undefined),
+    via: selected?.access.via ?? (repo ? 'direct' : undefined),
+    route: selected?.access,
+    choices: available.map(row=>({repo:row.repo,via:row.access.via})),
+    target: selected?.target && api === githubApi(host) ? selected.target : undefined,
+    version: routes.version(project),
+  };
+}
+
+/** Explicit tracker access takes precedence. A repository token must remain
+ * on its exact API origin and is never used to enumerate the user's account. */
+export async function githubTrackerAccess(
+  source: GitHubSource, own: () => Promise<TrackerAccess>, read = readCiToken,
+): Promise<TrackerAccess & { shared?:boolean }> {
+  if (source.via && source.via !== 'direct') return {};
+  const saved = await own();
+  if (saved.value || !source.target) return saved;
+  const {token, source:from} = await read(source.target);
+  return token ? {value:token, source:from, shared:true} : {};
+}
+
+function current(ctx: TrackerContext) {
+  const source = ctx.github ?? githubSource(ctx.project, ctx.config);
+  if (source.version !== healthRoutes.version(ctx.project)) throw new Error('GitHub access changed. Refresh the tracker.');
+  if (source.via === 'direct' && source.target && healthRoutes.route(ctx.project,source.target).via !== 'direct')
+    throw new Error('GitHub access changed. Refresh the tracker.');
+  if (source.via === 'local') throw new Error('This repository is local only. Choose a GitHub connection in Connected tools to read issues.');
+  return source;
 }
 
 function repoOf(ctx: TrackerContext): string {
-  const set = String(ctx.config.repo ?? '').trim();
-  if (set) return set;
-  const api = apiBase(ctx.config);
-  const host = api === API ? 'github.com' : new URL(api).host;
-  for (const r of ctx.project.remotes) {
-    const found = githubRepo(r.url, host);
-    if (found) return found;
-  }
+  const {repo, choices} = current(ctx);
+  if (repo) return repo;
+  if (choices.length > 1) throw new Error('Choose a repository in the GitHub Issues scope.');
   throw new Error('No GitHub remote in this repository. Enter owner/name.');
 }
 
 async function get<T>(ctx: TrackerContext, url: string): Promise<{ body: T; next?: string }> {
+  const source = current(ctx);
+  if (source.via && source.via !== 'direct') throw new Error('GitHub Direct is disabled for this repository.');
+  if (source.shared && !new URL(url).href.startsWith(apiBase(ctx.config) + '/repos/' + source.repo + '/') && url !== apiBase(ctx.config) + '/repos/' + source.repo)
+    throw new Error('GitHub returned a link outside the selected repository.');
   const res = await fetch(url, {
     headers: {
       accept: 'application/vnd.github+json',
@@ -81,7 +159,9 @@ async function get<T>(ctx: TrackerContext, url: string): Promise<{ body: T; next
   }
   if (!res.ok) throw new Error(`GitHub: ${res.status} ${res.statusText}`);
   const next = res.headers.get('link')?.match(/<([^>]+)>;\s*rel="next"/)?.[1];
-  return { body: (await res.json()) as T, next };
+  const body = await res.json() as T;
+  current(ctx);
+  return { body, next };
 }
 
 async function all<T>(ctx: TrackerContext, url: string, cap = CAP): Promise<T[]> {
@@ -89,7 +169,7 @@ async function all<T>(ctx: TrackerContext, url: string, cap = CAP): Promise<T[]>
   let next: string | undefined = url;
   while (next && out.length < cap) {
     // Follow GitHub's own next links only while they stay on the API address.
-    if (!next.startsWith(apiBase(ctx.config) + '/')) break;
+    if (!next.startsWith(apiBase(ctx.config) + '/')) throw new Error('GitHub returned an unexpected page address.');
     const page: { body: T[]; next?: string } = await get<T[]>(ctx, next);
     out.push(...page.body);
     next = page.next;
@@ -127,7 +207,34 @@ function ticketOf(i: Issue, repo: string): TrackerTicket {
   };
 }
 
-const latest = (xs: Issue[]) => Math.max(0, ...xs.map((i) => Date.parse(i.updated_at)));
+const latest = (xs: Issue[]) => Math.max(0, ...xs.map((i) => Date.parse(i.updated_at) || 0));
+
+export function connectedFeatures(ctx: TrackerContext, repo: string, issues: Issue[], partial: boolean): TrackerFeature[] {
+  if (partial) ctx.scopeIncomplete?.('GitHub returned a partial list. Open the repository to see all issues.');
+  const prefix = String(ctx.config.group || '').slice(6);
+  const groups = new Map<string, Issue[]>();
+  for (const issue of issues) {
+    const labels = prefix ? labelNames(issue).filter(l => l.startsWith(prefix)) : [''];
+    for (const label of new Set(labels)) groups.set(label, [...(groups.get(label) ?? []), issue]);
+  }
+  return [...groups].map(([label, rows]) => {
+    const title = label ? label.slice(prefix.length).trim() || label : 'GitHub Issues';
+    const web = rows[0].html_url.replace(/\/issues\/\d+$/, '');
+    const tickets = rows.map(issue => ({
+      ...ticketOf(issue,repo), canonicalId:'github:' + issue.html_url, updatedAt:Date.parse(issue.updated_at) || undefined,
+    }));
+    const undated = tickets.some(t => t.status === 'done' && t.doneAt === undefined);
+    return {
+      id: 'github:' + repo + (label ? ':label:' + label : ':issues'),
+      key: keyOf(label ? title : repo.split('/')[1]), title, area:repo,
+      url: web + (label ? '/labels/' + encodeURIComponent(label) : '/issues'),
+      tickets, hasStatus:true, liveStatus:true, open:rows.some(i => i.state === 'open'),
+      updatedAt: latest(rows) || undefined, scopeComplete:!partial, historyComplete:!partial && !undated,
+      dependencyLinksIncomplete:true,
+      warnings:undated ? ['GitHub omitted some closing dates. Those issues cannot establish pace.'] : [],
+    };
+  });
+}
 
 export const githubTracker: Tracker = {
   id: 'github',
@@ -136,8 +243,8 @@ export const githubTracker: Tracker = {
   defaultEnabled: false,
   ttlMs: 5 * 60_000,
   fields: [
-    { key: 'repo', label: 'Repository', placeholder: 'owner/name', help: 'Leave empty to use this repository’s github.com remote.' },
-    { key: 'group', label: 'Features are', placeholder: 'milestones', help: '"milestones"; "label:epic/" for each label starting epic/; or "parents" for each issue with sub-issues.' },
+    { key: 'repo', label: 'Repository', placeholder: 'owner/name', help: 'Use owner/name for a different repository.' },
+    { key: 'group', label: 'Group issues by', placeholder: 'Default', help: 'Use label:epic/ for labels starting with epic/. Direct also supports milestones (default) and parents. Claude and Codex group by repository by default.' },
     { key: 'api', advanced:true, label: 'API address (GitHub Enterprise only)', placeholder: API },
   ],
   secret: {
@@ -159,7 +266,8 @@ export const githubTracker: Tracker = {
       const name=githubRepo(r.url, ctx.config.api ? new URL(String(ctx.config.api)).host : 'github.com');
       if(name) names.add(name);
     }
-    if(ctx.secret) {
+    const source = ctx.github ?? githubSource(ctx.project,ctx.config);
+    if(ctx.secret && !source.shared && (!source.via || source.via === 'direct')) {
       const repos = await all<{full_name:string}>(ctx,apiBase(ctx.config)+'/user/repos?per_page=100&sort=updated',500);
       for(const repo of repos) if(typeof repo.full_name==='string') names.add(repo.full_name);
     }
@@ -171,7 +279,7 @@ export const githubTracker: Tracker = {
       .replace(/^https?:\/\/[^/]+\//, '')
       .replace(/\.git$/, '')
       .replace(/\/+$/, '');
-    if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('Repository looks like owner/name.');
+    if (repo && (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split('/').some(part => part === '.' || part === '..'))) throw new Error('Repository looks like owner/name.');
     const group = String(config.group ?? '').trim();
     if (group && group !== 'milestones' && group !== 'parents' && !/^label:.+/.test(group)) throw new Error('Features are: "milestones", "parents", or "label:" and a prefix.');
     const raw = String(config.api ?? '').trim();
@@ -188,11 +296,19 @@ export const githubTracker: Tracker = {
       api = `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`;
       if (api === API) api = '';
     }
+    if (/^https?:\/\//i.test(String(config.repo || '').trim()) &&
+        !githubRepo(String(config.repo).trim(), api ? new URL(api).host : 'github.com'))
+      throw new Error('Use a repository URL on the selected GitHub host.');
     return { ...config, repo, group, api };
   },
 
   async test(ctx) {
     const repo = repoOf(ctx);
+    const source = current(ctx);
+    if (source.via === 'codex' || source.via === 'claude') {
+      const {issues,partial} = await connectedIssues(ctx,source);
+      return 'Read ' + issues.length + ' GitHub issues from ' + repo + (partial ? ' (partial list).' : '.');
+    }
     const { body } = await get<{ full_name: string; private: boolean; open_issues_count: number; has_issues: boolean }>(ctx, `${apiBase(ctx.config)}/repos/${repo}`);
     if (!body.has_issues) return `${body.full_name} has Issues turned off.`;
     const ms = await get<Milestone[]>(ctx, `${apiBase(ctx.config)}/repos/${repo}/milestones?state=all&per_page=100`);
@@ -205,6 +321,13 @@ export const githubTracker: Tracker = {
     const base = `${apiBase(ctx.config)}/repos/${repo}`;
     const group = String(ctx.config.group || 'milestones');
     const area = repo.split('/')[1];
+    const source = current(ctx);
+    if (source.via === 'codex' || source.via === 'claude') {
+      if (ctx.config.group && !group.startsWith('label:'))
+        throw new Error('This grouping requires Direct. Clear Group issues by to track the repository, or choose Direct in Connected tools.');
+      const {issues,partial} = await connectedIssues(ctx,source);
+      return connectedFeatures(ctx,repo,issues,partial);
+    }
 
     if (group === 'milestones') {
       const [milestones, issues] = await Promise.all([

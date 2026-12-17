@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { ReactNode } from 'react';
+import { HARBOR_NIGHT } from '../sampleWorkflow';
 import { BrandMark } from '../BrandMark';
 import { Icon } from '../icons';
 import type { HelpId } from './ViewHelp';
@@ -66,9 +67,9 @@ export function HelpExample({ id }: { id: HelpId }) {
       {comparison()}
     </>;
     case 'home': return <>
-      {row(service('Codex', 'Harbor · API migration'), 'Needs you', 'wait')}
+      {row(service('Codex', 'Harbor · API migration'), 'Waiting on you', 'wait')}
       <div className="lesson-question">{question}</div>
-      {row(service('Claude', 'Spruce · Flaky test review'), 'In review')}
+      {row(api, 'HARBOR-8')}
     </>;
     case 'overview': return <>
       {row(service('Claude', 'Testing older clients'), 'Running')}
@@ -113,9 +114,9 @@ export function HelpExample({ id }: { id: HelpId }) {
       <div className="lesson-dependency">{row(service('Claude','Mobile rollout'), 'Needs this answer', 'wait')}</div>
     </>;
     case 'loop': return <>
-      {row('API migration · 8 hours', 'Reply by rule')}
-      {note('Which fixture should I use?', 'Use the legacy client fixture.')}
-      {row('Any other question', 'Wait for you', 'wait')}
+      {row('API migration · 8 hours', 'Auto-answer')}
+      {note('Which fixture covers older clients?', 'Use the legacy client fixture.')}
+      {row('Change the API format?', 'Needs you', 'wait')}
     </>;
     case 'rules': return <>
       {row('When', 'Changing the API error format')}
@@ -192,9 +193,9 @@ export function TutorialScene({ lesson, step }: { lesson: Tutorial; step: number
       <>{note('Proposed response', <code>return &#123; code, message &#125;</code>)}{row('Legacy client test', 'Not run', 'wait')}</>,
     );
     case 'home': return frame(
-      <>{row('Spruce · Build', 'Running')}{row('Harbor · API', 'Needs you', 'wait')}{row('Northstar · Docs', 'Finished')}</>,
-      note('Harbor · Codex', question),
+      <>{row('Harbor · Codex', 'Waiting on you', 'wait')}{note('API migration', question)}</>,
       <>{row('Codex', api)}{note('Mobile compatibility', 'Existing clients read error.message.')}</>,
+      <>{note('You',sample)}{row('Codex','Received','done')}</>,
     );
     case 'projects': return frame(
       note('Project name',sample),
@@ -241,7 +242,7 @@ export function TutorialScene({ lesson, step }: { lesson: Tutorial; step: number
       {row('Appearance',step ? 'Dark' : 'System')}{row('Sky backdrop',step ? 'Off' : 'On')}{row('Glass',step === 2 ? 'Off' : 'On')}</>;
     case 'loop': return frame(
       note('Codex · API migration',sample),note('Your approved reply',sample),
-      <>{row('API migration','8 hours')}{row('Exact match','Send approved reply')}{row('Other questions','Ask you')}</>);
+      <>{row('API migration','8 hours')}{row('By meaning · 90%','Check fixture rule')}{row('Change the API?','Needs you','wait')}</>);
     case 'workstreams': return frame(note('HARBOR-8',blocker),<>{row(api,'Codex')}{row(mobile,'Claude')}</>,
       <>{row('Review point','09:45')}{row('New commits since review',0)}</>);
     case 'review': return frame(note('Claude · 12 days ago','Waiting for mobile QA.'),row(<code>feature/legacy</code>,sample,'wait'),
@@ -269,10 +270,18 @@ export function TutorialScene({ lesson, step }: { lesson: Tutorial; step: number
     case 'cleanup': return frame(row('harbor-mobile','1 change'),row(<code>tests/legacy.ts</code>,'Uncommitted','wait'),
       note('Keep this checkout','The test exists only in this folder.'));
     case 'overnight': return frame(<>{row('API migration','Codex')}{row('Mobile compatibility','Claude')}</>,
-      note('Goal',sample),<>{row('2 threads','Monitor for 8 hours')}{row('Automatic replies','Off')}</>);
-    case 'activity': return frame(row('00:18 · Legacy client test','Passed','done'),
-      note('00:20 · Reply in thread','Use the legacy client fixture.'),note('01:04 · Needs you','Can we retire the old format?'));
-    case 'delivery': return frame(row('Direct reply','Turn requested'),row('Next turn in Codex','Queued'),
+      note('Goal',sample),<>{row('2 threads','Collect answers · 8 hours')}{row('Automatic replies','Off')}</>);
+    case 'reuse': return frame(note('1:14 AM · Claude',sample),
+      note('Reply for future loops',sample),<>{row('Harbor','Saved rules')}{row('Legacy fixture','Use rule')}</>);
+    case 'goalReply': return frame(
+      note('Your goal',sample),
+      <>{note('Claude · Retry tests',sample)}{row('A · Summary only','Recommended')}{row('B · Local report','One entry per retry')}</>,
+      <>{note('Codex chose B',sample)}{row('Each retry is traceable','Two checks passed','done')}</>);
+    case 'activity': return frame(
+      <>{row(HARBOR_NIGHT[0].at+' · Claude','Reply confirmed','done')}{row(HARBOR_NIGHT[1].at+' · Codex','Needs you','wait')}</>,
+      note('Codex · HARBOR-8',sample),
+      <>{row('Contract test','Passed','done')}{note('Reply to Claude',sample)}</>);
+    case 'delivery': return frame(row('Direct reply','Turn requested'),row('Next turn in Codex','Received · Working'),
       row('Check-in','Returned to agent'));
     case 'jiraUpdates': return frame(row('Jira · Direct connection',sample),
       note('Comment preview · HARBOR-8','Pipeline passed on feature/api-compat.'),

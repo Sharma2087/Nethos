@@ -53,16 +53,25 @@ test('the desktop can review with a simulated Codex and request one turn on the 
   let reviews=0;
   const provider=PROVIDERS.find(p=>p.id==='codex-cli')!;
   t.mock.method(provider,'ask',async (input: {context:string}, emit:(e:unknown)=>void)=>{
-    assert.equal(JSON.parse(input.context).approvedAnswer,answer);
+    const packet=JSON.parse(input.context);
+    assert.equal(packet.question,question);
+    assert.equal(packet.goal,'Keep older clients working.');
+    if (reviews===0) assert.equal(packet.rules,undefined);
+    else {
+      assert.equal(packet.approvedAnswer,undefined);
+      assert.equal(packet.rules[0].answer,answer);
+    }
     reviews++;
-    emit({type:'text',text:JSON.stringify({question,verdict:'routine',reason:'Existing client coverage.',suggestion:'Do not dispatch.'})});
+    emit({type:'text',text:JSON.stringify({question,verdict:'routine',reason:'Existing client coverage.',
+      suggestion:'A draft only.',suggestedRule:{question:'Which test fixture should I choose?',answer},
+      aligned:true,basis:'rule',matches:[0],confidence:93})});
   });
   saveSettings({...DEFAULT_SETTINGS,sources:{claude:false,codex:false,cursor:false},refreshSeconds:0,
     agent:{...DEFAULT_SETTINGS.agent,claudePath:claude},coord:{...DEFAULT_SETTINGS.coord,send:true,autoDraft:false}});
   const server=await startServer({port:0,uiDir:dir});
   t.after(async()=>{await server.close();rmSync(dir,{recursive:true,force:true});});
   const recordToken=JSON.parse(readFileSync(path.join(dir,'run.json'),'utf8')).recordToken;
-  const request=(body?:unknown,token=server.token)=>fetch('http://127.0.0.1:'+server.port+'/api/loop-runs',{
+  const request=(body?:unknown,token=server.token,query='')=>fetch('http://127.0.0.1:'+server.port+'/api/loop-runs'+query,{
     headers:{'x-nethos-token':token,'content-type':'application/json'},method:body?'POST':'GET',body:JSON.stringify(body)});
   const view=async():Promise<RunView>=>(await request()).json();
   const until=async(ready:(v:RunView)=>boolean)=>{
@@ -70,11 +79,23 @@ test('the desktop can review with a simulated Codex and request one turn on the 
     assert.fail(JSON.stringify((await view()).runs[0]?.events));
   };
   assert.equal((await request(undefined,recordToken)).status,401);
+  const threadQuery='?project=p&thread='+encodeURIComponent(id);
+  assert.equal((await request(undefined,recordToken,threadQuery)).status,401);
+  assert.deepEqual(await (await request(undefined,server.token,threadQuery)).json(),{state:'off'});
   server.engine.snapshot=snap;
   server.engine.emit('updated',snap);
   const [m]=(await until(v=>v.candidates.length===1)).candidates;
-  const start={action:'start',identities:[m.identity],draft:{ids:[id],scope:'selected',share:false,minutes:15,reviewer:'codex',
-    mode:'auto',goal:'Keep older clients working.',rules:[{question,answer}]}};
+  const base={ids:[id],scope:'selected',share:false,minutes:15,reviewer:'codex',goal:'Keep older clients working.'};
+  assert.equal((await request({action:'start',identities:[m.identity],draft:{...base,mode:'assist',rules:[]}})).status,200);
+  const [collect]=(await until(v=>!!v.runs[0]?.events[0].suggestion)).runs;
+  const event=collect.events[0];
+  assert.equal(collect.sends,0);
+  assert.equal(event.answer,'A draft only.');
+  assert.equal((await request({action:'save-rule',id:collect.id,event:event.id,...event.suggestion})).status,200);
+  assert.equal((await request({action:'pause',id:collect.id})).status,200);
+  const [rule]=(await view()).savedRules!;
+  const start={action:'start',identities:[m.identity],draft:{...base,mode:'auto',match:'meaning',confidence:90,
+    rules:[{question:rule.question,answer:rule.answer,sourceProject:rule.project}]}};
   assert.equal((await request(start,recordToken)).status,401);
   assert.equal((await request(start)).status,200);
   await until(v=>v.runs[0]?.events.some(e=>e.kind==='send'));
@@ -85,6 +106,13 @@ test('the desktop can review with a simulated Codex and request one turn on the 
   Object.assign(s.status,{status:'working',reason:'Active'});
   server.engine.emit('updated',snap);
   const [run]=(await until(v=>v.runs[0]?.events.some(e=>e.kind==='confirmed'))).runs;
-  assert.equal(reviews,1);
+  assert.deepEqual(await (await request(undefined,server.token,threadQuery)).json(),{
+    state:'auto',run:run.id,until:run.until,branch:'legacy',
+  });
+  assert.deepEqual((await (await request(undefined,server.token,'?project=p')).json())[0],{
+    id:run.id,started:run.started,until:run.until,state:'running',goal:start.draft.goal,mode:'auto',projects:['p'],count:1,
+  });
+  assert.equal(reviews,2);
   assert.equal((await request({action:'pause',id:run.id})).status,200);
+  assert.deepEqual(await (await request(undefined,server.token,threadQuery)).json(),{state:'paused',run:run.id});
 });

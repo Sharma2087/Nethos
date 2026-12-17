@@ -51,8 +51,8 @@ export interface WorkPopulation {
 }
 
 export const ticketIdentity = (tracker: string, ticket: Pick<TrackerTicket, 'id' | 'canonicalId'>): string => ticket.canonicalId || `${tracker}:${ticket.id}`;
-export type SourceMirror = 'auto' | 'separate' | 'jira' | 'linear' | 'github';
-const REMOTE = new Set(['jira', 'linear', 'github']);
+export type SourceMirror = 'auto' | 'separate' | 'jira' | 'linear' | 'github' | 'gitlab';
+const REMOTE = new Set(['jira', 'linear', 'github', 'gitlab']);
 
 export function hasRepositoryDates(tracker: string, ticket: TrackerTicket): boolean {
   const source = ticket.statusSource ?? tracker;
@@ -74,7 +74,7 @@ function issueUrl(raw: string | undefined): string | undefined {
 /** Resolve local mirrors in the computed view only. No ledger or remote source object is changed. */
 export function reconcileSources<T extends PopulationFeature>(features: T[], config: { mirror?: unknown } = {}): T[] {
   const raw = String(config.mirror ?? 'auto');
-  const mirror: SourceMirror = ['auto', 'separate', 'jira', 'linear', 'github'].includes(raw) ? raw as SourceMirror : 'auto';
+  const mirror: SourceMirror = ['auto', 'separate', 'jira', 'linear', 'github', 'gitlab'].includes(raw) ? raw as SourceMirror : 'auto';
   const copies = features.map((f) => ({ ...f, ...(f.warnings ? { warnings: [...f.warnings] } : {}), tickets: f.tickets.map((t) => ({ ...t, depends: [...t.depends] })) })) as T[];
   const remote = copies.filter((f) => REMOTE.has(f.tracker)).flatMap((f) => f.tickets.map((ticket) => {
     // Older collectors may have only a URL. Keep its site namespace rather than conflating same-key hosts.
@@ -160,7 +160,7 @@ export function reconcileSources<T extends PopulationFeature>(features: T[], con
 const unfinished = (t: TrackerTicket) => t.status !== 'done' && t.status !== 'dropped';
 const timestamp = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0;
 const estimate = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
-const authority = (tracker: string) => ['jira', 'linear', 'github'].includes(tracker) ? 2 : 1;
+const authority = (tracker: string) => REMOTE.has(tracker) ? 2 : 1;
 
 function estimates(items: PopulationItem[]): EstimateSummary {
   const scoped = items.filter((i) => i.ticket.status !== 'dropped');

@@ -4,7 +4,7 @@
 import { readCiToken, type CiTarget } from '../health/ci';
 import { commitId } from './git';
 
-export type Get = <T>(endpoint: string) => Promise<T>;
+export type Get = { <T>(endpoint: string): Promise<T>; limited?: boolean };
 export type RequestLink = { projectId: number; branch: string; request: number; head: string };
 export interface RequestStep {
   branch: string;
@@ -33,7 +33,7 @@ export interface Discovery {
     request: number;
     url: string;
     draft: boolean;
-    match: 'exact' | 'different' | 'missing' | 'fork' | 'ambiguous';
+    match: 'exact' | 'different' | 'missing' | 'fork' | 'ambiguous' | 'unverified';
   }[];
 }
 interface MR {
@@ -68,7 +68,7 @@ const url = (target: CiTarget, iid: number) =>
 export class GitLabReadError extends Error {}
 export async function gitlabReader(target: CiTarget): Promise<Get> {
   const { token } = await readCiToken(target).catch(() => {
-    throw new GitLabReadError('Check GitLab read access in Health.');
+    throw new GitLabReadError('Check direct GitLab access in Connected tools.');
   });
   const api = 'https://' + target.host + '/api/v4/projects/' + encodeURIComponent(target.project);
   return async <T>(endpoint: string) => {
@@ -80,12 +80,14 @@ export async function gitlabReader(target: CiTarget): Promise<Get> {
       throw new GitLabReadError('Could not reach GitLab. Check your connection and try again.');
     });
     if (!response.ok) {
+      const resource = endpoint.startsWith('/merge_requests') ? 'merge requests for ' :
+        endpoint.startsWith('/repository/branches/') ? 'branches for ' : '';
       const help = [401, 403, 404].includes(response.status)
-        ? 'Check the project and direct GitLab API read access in Health.'
+        ? 'Check the project path and read access in Connected tools.'
         : response.status === 429
           ? 'Wait for the rate limit to reset before checking again.'
           : 'Try again later.';
-      throw new GitLabReadError('GitLab returned HTTP ' + response.status + '. ' + help);
+      throw new GitLabReadError('Direct couldn’t read ' + resource + target.project + ' (' + response.status + '). ' + help);
     }
     try {
       return (await response.json()) as T;
@@ -101,9 +103,8 @@ export async function discoverRequests(
   target: CiTarget,
   base: string,
   heads: Map<string, string>,
-  fixture?: Get,
+  get: Get,
 ): Promise<Discovery> {
-  const get = fixture ?? (await gitlabReader(target));
   const id = (await get<{ id: number }>(''))?.id;
   if (!positive(id)) throw Error('GitLab project identity unavailable.');
   const candidates = await get<MR[]>(
@@ -133,21 +134,17 @@ export async function discoverRequests(
   return {
     base,
     forge: 'https://' + target.host + '/' + target.project,
-    limited: candidates.length >= 100,
+    limited: candidates.length >= 100 || get.limited === true,
     rows: valid.map((m) => {
       const branch = m.source_branch;
-      const match =
-        m.source_project_id !== id
-          ? 'fork'
-          : !heads.has(branch)
-            ? 'missing'
-            : valid.some(
-                  (other) => other !== m && other.source_project_id === id && other.source_branch === branch,
-                )
-              ? 'ambiguous'
-              : heads.get(branch) === m.sha
-                ? 'exact'
-                : 'different';
+      const match = !positive(m.source_project_id) ? 'unverified'
+        : m.source_project_id !== id ? 'fork'
+        : !heads.has(branch) ? 'missing'
+        : !commitId.test(m.sha) ? 'unverified'
+        : valid.some(other => other !== m && other.source_branch === branch &&
+          (other.source_project_id === id || !positive(other.source_project_id))) ? 'ambiguous'
+        : heads.get(branch) === m.sha ? 'exact'
+        : 'different';
       return { branch, request: m.iid, url: url(target, m.iid), draft: m.draft === true, match };
     }),
   };

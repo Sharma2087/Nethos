@@ -41,6 +41,7 @@ export interface ThreadView {
   lastAsk?: string;
   lastAskAt?: number;
   reply?: string;
+  exchangeTruncated?: boolean;
   /** The transcript's last completed turn timestamp, only when it includes a reply. */
   replyAt?: number;
   question?: TurnQuestion;
@@ -68,12 +69,23 @@ export interface ThreadView {
 export interface ThreadMessage {
   /** Timestamp supplied by the transcript for this exact prompt. */
   at?: number;
+  /** Match the original input even when the reader shortens a long message. */
+  codexHash?: string;
   who: 'you' | 'thread';
   text: string;
 }
 
+/** Public evidence from the selected Codex conversation, independent of the last project scan. */
+export interface CodexProgress {
+  state: 'received' | 'working' | 'completed' | 'interrupted' | 'failed';
+  at: number;
+  activity?: 'command' | 'editing' | 'search' | 'tool' | 'reply';
+}
+
 /** Everything about one thread, for its drawer. */
 export interface ThreadDetail {
+  codexProgress?: CodexProgress;
+  codexUnavailable?: boolean;
   destinations: import('./destinations').ThreadDestination[];
   scannedAt: number;
   threadLinkIdentity?: string;
@@ -103,6 +115,10 @@ export interface ThreadDetail {
   deliver: {
     /** Opaque version of the recipient and checkout shown when the draft was written. */
     sendTarget?: string;
+    /** The open chat's opaque destination. No paths or process IDs leave the server. */
+    claudeInbox?: string;
+    waitForClaude?: boolean;
+    claudeReceipt?: { attempt: string; recorded: boolean };
     /** Only the thread drawer can offer the CLI queue, separate from Nethos check-ins. */
     codexQueue?: string;
     canEnableSending?: boolean;
@@ -237,6 +253,8 @@ export interface CoordView {
 /** Age is a review filter, never evidence that work is complete. */
 export interface ThreadReview {
   id: string;
+  /** Available for a deliberate stop only when the thread and mailbox are identifiable. */
+  trackingIdentity?: string;
   tool: ToolId;
   title: string;
   branch?: string;

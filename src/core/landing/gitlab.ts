@@ -6,7 +6,7 @@ import { pool } from '../util';
 import type { Project } from '../types';
 import { commitId } from './git';
 
-import {GitLabReadError, gitlabReader, readRequest, type Get, type RequestGate, type RequestStep} from './requests';
+import {GitLabReadError, readRequest, type Get, type RequestGate, type RequestStep} from './requests';
 
 export interface ForgeGate extends RequestGate {
   train?: { state: string; sha: string; id: number };
@@ -35,8 +35,8 @@ export function forgeTargets(project: Project) {
 interface Train { id:number; status:string; target_branch:string; merge_request:{iid:number;project_id:number}; pipeline?:{id:number;sha:string;status:string;project_id:number} }
 interface Deployment {id:number; sha:string; status:string; environment?:{name:string} }
 
-export async function observeGitLab(target:CiTarget, base:string, steps:RequestStep[], environment:string, production:string, getFixture?:Get):Promise<ForgeObservation> {
-  const get=getFixture??await gitlabReader(target);
+export async function observeGitLab(target:CiTarget, base:string, steps:RequestStep[], environment:string, production:string, get?:Get):Promise<ForgeObservation> {
+  if (!get) return {gates:[], issue:'Choose the GitLab source in Connected tools.'};
   const view: ForgeObservation = {gates:[]};
   try {
     const project=await get<{id:number}>('');
@@ -82,7 +82,7 @@ export async function observeGitLab(target:CiTarget, base:string, steps:RequestS
           }
         } catch { /* Unavailable, off the train or unsupported on this instance. */ }
         return row;
-      } catch { return {branch,issue:'Could not verify this MR. Check GitLab access and retry.'}; }
+      } catch (error) { return {branch,issue:error instanceof GitLabReadError ? error.message : 'Could not verify this MR. Check GitLab access and retry.'}; }
     });
     if (environment) {
       try {
@@ -107,6 +107,6 @@ export async function observeGitLab(target:CiTarget, base:string, steps:RequestS
       } catch {delete view.productionHead;view.productionIssue='Recheck the production branch. Its revision changed or became unavailable.';}
     }
     if (await readHead(base)!==view.targetHead) throw new GitLabReadError('GitLab target moved during the check. Choose Check now to retry.');
-  } catch (error) { view.issue=error instanceof GitLabReadError ? error.message : 'Check GitLab access in Health and try again.'; view.gates=[]; delete view.targetHead; delete view.productionHead; delete view.queue; }
+  } catch (error) { view.issue=error instanceof GitLabReadError ? error.message : 'Check GitLab access in Connected tools and try again.'; view.gates=[]; delete view.targetHead; delete view.productionHead; delete view.queue; }
   return view;
 }

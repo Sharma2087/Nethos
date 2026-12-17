@@ -7,6 +7,8 @@ import { Spinner } from '../bits';
 
 export function suggestedProject(list:TrackerSetupOptions, name:string) {
   if (!list.complete) return '';
+  const inbox = list.jiraDirectory?.inboxProject;
+  if (inbox !== undefined) return inbox && list.projects.some(p=>p.key===inbox) ? inbox : '';
   const normalized = name.trim().toLowerCase();
   const matches = list.projects.filter(p => [p.key, p.label].some(s => s?.trim().toLowerCase() === normalized));
   const only = list.projects.length === 1 ? list.projects[0] : matches.length === 1 ? matches[0] : undefined;
@@ -93,7 +95,7 @@ export function CodexSprintSetup({project, saved, done, direct}:{
 
   return <section className="tw-discovery jsprint-setup" aria-label="Jira through Codex">
     <div className="tw-fields">
-      {directory && (directory.sites.length > 1 ? <label className="tf"><span className="tf-label">Jira site</span>
+      {directory && (directory.sites.length > 1 || !directory.site ? <label className="tf"><span className="tf-label">Jira site</span>
         <select className="field" value={directory.site || ''} disabled={!!busy} onChange={e=>void find(e.target.value)}>
           <option disabled value="">Choose a site</option>
           {directory.sites.map(s=><option key={s} value={s}>{new URL(s).hostname}</option>)}
@@ -107,6 +109,8 @@ export function CodexSprintSetup({project, saved, done, direct}:{
       </label>}
       {key && choices && <JiraBoardPicker boards={boards} value={board} disabled={!!busy} change={b=>void check(choices,key,b)}/>}
     </div>
+    {!directory?.site && directory?.inboxProject === null && choices?.diagnostics[0]?.message &&
+      <span className="muted">{choices.diagnostics[0].message}</span>}
     {choices && directory?.site && (!choices.complete || !choices.projects.length) &&
       <span className="muted">Some projects may be unavailable. Use the Jira API to enter a project key.</span>}
     {busy ? <div role="status"><Spinner /> {busy}</div> : result && <div className="jsprint-check" role="status">

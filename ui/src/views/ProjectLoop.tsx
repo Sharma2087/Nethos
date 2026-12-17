@@ -20,7 +20,6 @@ import { acceptWorkflowResponse, verifiedEvidenceBranch } from '../workflowEvide
 import { meetingNoteDrafts } from '../../../src/core/loops/meeting-notes';
 import './project-loop.css';
 import { RunLoop } from './RunLoop';
-import { IntegrationDesk } from './IntegrationDesk';
 
 function draftOf(p: LoopPolicy): LoopDraft {
   return {
@@ -58,6 +57,7 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
   const [view, setView] = useState<Awaited<ReturnType<typeof api.projectLoop>>>();
   const [others, setOthers] = useState<Awaited<ReturnType<typeof api.activeLoops>>>([]);
   const [draft, setDraft] = useState<LoopDraft>();
+  const [expanded, setExpanded] = useState(false);
   const [guided,guide]=useState(false);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -69,6 +69,7 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
   const [briefing, setBriefing] = useState<{ view: LoopView; id: string }>();
   useEffect(()=>{
     if (!guidedSetup || !view) return;
+    setExpanded(true);
     if (!view.policy.preview && !draft) {
       setDraft(draftOf(view.policy));
       guide(true);
@@ -263,30 +264,36 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
   return (
     <div className="project-loop">
       {!editing && <RunLoop project={project.id} openThread={openThread}/>}
-      <header className="loop-heading" data-preview={!!view?.policy.preview}>
+      <header className="loop-heading" data-preview={!!view?.policy.preview} data-collapsed={!editing && !expanded}>
         <div className="loop-heading-summary">
-
-          <div className="loop-heading-title"><h3>{editing ? 'Define the workflow' : 'Project preview'}</h3>
-          <span className="loop-mode" data-mode={view?.policy.preview ? 'preview' : 'off'} role="status">
-            {view?.policy.preview && retained ? 'Preview · waiting for updates' : view?.policy.preview
-              ? view.policy.until
-                ? 'Preview until ' +
-                  new Date(view.policy.until).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-                : 'Preview · observing selected threads'
-              : view
-                ? view.window?.endedAt ? 'Preview paused' : 'Preview off'
-                : loadError ? 'Status unavailable' : 'Loading…'}
-          </span>
-          {view?.policy.preview && view.policy.keepAwake && <span className="loop-power-state" role="status"><Icon name="monitor" size={13}/>
-            {retained ? 'Wake status unconfirmed' : view.power === 'active' ? 'Keeping Mac awake' : view.power === 'desktop-required' ? 'Keep-awake requires desktop' : 'Wake protection unavailable'}
-          </span>}
+          <div className="loop-heading-title">
+            <h3>{editing ? 'Define the workflow' :
+              <button type="button" className="loop-toggle" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
+                <Icon name={expanded ? 'chevronDown' : 'chevronRight'} size={15}/>Workflow preview
+              </button>}
+            </h3>
+            {(editing || expanded || !!view?.policy.revision || !view) && <span className="loop-mode" data-mode={view?.policy.preview && !retained ? 'preview' : 'off'} role="status">
+              {!view ? loadError ? 'Status unavailable' : 'Loading…'
+                : retained ? 'Waiting for updates'
+                : !view.policy.preview ? 'Off'
+                : view.policy.until
+                  ? 'Running until ' + new Date(view.policy.until).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+                  : 'Observing selected threads'}
+            </span>}
+            {view?.policy.preview && view.policy.keepAwake && <span className="loop-power-state" role="status"><Icon name="monitor" size={13}/>
+              {retained ? 'Wake status unconfirmed' : view.power === 'active' ? 'Keeping Mac awake' : view.power === 'desktop-required' ? 'Keep-awake requires desktop' : 'Wake protection unavailable'}
+            </span>}
           </div>
-          {view && !editing && <p className="loop-explain">{view.policy.revision
+          {view && !editing && !expanded && <p className="loop-preview-summary" title={view.policy.goal}>
+            {view.policy.revision ? selectedCount + (selectedCount === 1 ? ' thread' : ' threads') + ' · ' + view.policy.goal
+              : 'Check dependencies and branch conflicts without sending replies.'}
+          </p>}
+          {view && !editing && expanded && <p className="loop-explain">{view.policy.revision
             ? view.policy.preview
               ? view.manualScans ? 'Rescan to check selected threads for questions and changes.' : 'Nethos checks the selected threads on each scan while the app is open.'
               : 'Start a preview to watch these threads for questions and changes.'
             : 'Map dependencies and review branch conflicts together. Preview sends no replies.'}</p>}
-          {view && !editing && (selectedCount
+          {view && !editing && expanded && (selectedCount
             ? <details className="loop-scope-count"><summary>{selectedCount} selected thread{selectedCount === 1 ? '' : 's'}{branchCount > 0 && ' · ' + branchCount + ' branch' + (branchCount === 1 ? '' : 'es')}</summary>
                 <ul aria-label="Saved workflow scope">{view.policy.threads.map(t => <li key={t.id}>
                   <ToolTag tool={t.tool} /><div>{threadIds.has(t.id)
@@ -302,12 +309,12 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
               Pause preview
             </button>
           )}
-          {!editing && view && canStart && <button className="btn small" disabled={busy || retained}
+          {!editing && expanded && view && canStart && <button className="btn small" disabled={busy || retained}
             onClick={() => setStartRevision(view.policy.revision)}>Start preview…</button>}
-          {!editing && view && !view.policy.preview && <button type="button" className="btn small" onClick={()=>{
+          {!editing && expanded && view && !view.policy.preview && <button type="button" className="btn small" onClick={()=>{
             guide(true);setDraft(draftOf(view.policy));setError('');
           }}>Set up with me</button>}
-          {!editing && view && (
+          {!editing && expanded && view && (
             <button
               className="btn small"
               onClick={() => {
@@ -320,7 +327,6 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
           )}
         </div>
       </header>
-      {!editing && <IntegrationDesk key={project.id} project={project}/>}
       {error && (
         <p role="alert" className="loop-error">
           {error}
@@ -536,7 +542,7 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
           </fieldset>
         </form>
       ) : (
-        view && (
+        view && expanded && (
           <>
             <LoopDecisionReviews view={view} stale={retained} openThread={openThread} openBranch={openBranch}
               pinAnswer={(question,key)=>editNote(-1,question,key)} reload={()=>void reload()}/>
@@ -578,14 +584,17 @@ export function ProjectLoop({ guidedSetup, project, threads, sources, work, open
       {briefing && view && <BriefingDialog project={project} view={briefing.view} thread={briefing.id}
         stale={retained || !threadIds.has(briefing.id) || workflowBriefing(project, view, briefing.id) !== workflowBriefing(project, briefing.view, briefing.id)}
         close={() => setBriefing(undefined)} copied={() => notify('Briefing copied. Paste it into the intended conversation.')} />}
-      {!editing && (
-        <section className="loop-tools" aria-label="Loop tools">
-          <LoopExample explore={exploreWorkflow} rehearse={() => api.rehearseLoop(project.id)} />
-          <LoopConnections project={project.id} />
-          {view?.scratchCheck && <LoopCheck project={project.id} />}
-        </section>
+      {!editing && expanded && (
+        <details className="loop-extras">
+          <summary>Examples and tools</summary>
+          <section className="loop-tools" aria-label="Loop tools">
+            <LoopExample explore={exploreWorkflow} rehearse={() => api.rehearseLoop(project.id)} />
+            <LoopConnections project={project.id} />
+            {view?.scratchCheck && <LoopCheck project={project.id} />}
+          </section>
+        </details>
       )}
-      {others.length > 0 && (
+      {!editing && expanded && others.length > 0 && (
         <details>
           <summary>Other project previews · {others.length}</summary>
           {others.map((p) => (

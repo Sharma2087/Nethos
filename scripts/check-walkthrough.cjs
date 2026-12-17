@@ -52,7 +52,8 @@ app.dock?.hide();
 app.whenReady().then(async () => {
   nativeTheme.themeSource = 'dark';
   server = await startServer({uiDir:path.resolve('dist/ui'),port:0});
-  const win = new BrowserWindow({width:1160,height:830,show:false,useContentSize:true,webPreferences:{sandbox:true,backgroundThrottling:false}});
+  const win = new BrowserWindow({width:1160,height:830,show:false,useContentSize:true,
+    titleBarStyle:'hiddenInset',trafficLightPosition:{x:10,y:19},webPreferences:{sandbox:true,backgroundThrottling:false}});
   const web = win.webContents, origin = new URL(server.url).origin;
   const failures = [];
   web.setWindowOpenHandler(()=>({action:'deny'}));
@@ -150,13 +151,14 @@ app.whenReady().then(async () => {
   await key('Right');
   await scene('Activity');
   await has('.tour-detail',question);
+  assert.equal(await run(()=>document.querySelectorAll('.tour-event').length),2,'One timeline row per question');
   await capture('activity');
-  await click('.tour-event:nth-child(2)');
+  await click('.tour-event:nth-child(1)');
   await has('.tour-detail','matching message');
-  await click('.tour-event:nth-child(3)');
   await has('.tour-detail','Exit code 0');
   await key('Left');
   await scene('Overnight loops');
+  await has('.tour-detail','No reply');
   await button('Jira','.tour-nav');
   await scene('Jira');
   await capture('jira');
@@ -186,7 +188,9 @@ app.whenReady().then(async () => {
   await scene('Jira');
   await button('Back','.tour-actions');
   await scene('Activity');
+  await has('.tour-detail','matching message');
   await click('.tour-next');
+  await has('.tour-detail','8ec05a3f9b10');
   await click('.tour-next');
   await has('.sample-sprint','HARBOR-7');
   await has('.sample-sprint','HARBOR-8');
@@ -368,7 +372,7 @@ app.whenReady().then(async () => {
   await button('Exit sample','.sample-workspace');
   await click('.home-toolbar .view-info');
   await has(info+' .view-help-location','Home');
-  await has(info+' .help-example','Needs you');
+  await has(info+' .help-example','Waiting on you');
   await capture('home-help',info);
   await click('.view-help-dialog[open] [aria-label="Close view help"]');
   await click('[data-guide="tools"]');
@@ -383,6 +387,83 @@ app.whenReady().then(async () => {
   await wait(500);
   assert.equal(await run(()=>!!document.querySelector('.welcome-tour[open]')),false,'Tour should stay dismissed');
   console.log('Guide replay and persistence passed');
+  const layout = () => run(() => {
+    const rect = s => document.querySelector(s).getBoundingClientRect();
+    const btn = rect('.side-toggle');
+    return {x:btn.x, y:btn.y, left:rect('.main').left, width:rect('.sidebar').width,
+      pinned:localStorage.getItem('nethos-side') === '0',
+      reachable:!!document.elementFromPoint(btn.x+12,btn.y+12)?.closest('.side-toggle')};
+  });
+  const pinned = await layout();
+  assert.ok(pinned.x>=76 && pinned.reachable && pinned.width===pinned.left && pinned.pinned);
+  const point = (x,y) => web.sendInputEvent({type:'mouseMove', x, y});
+  const preview = async () => {
+    point(pinned.x+12,pinned.y+12);
+    await visible('.side-peek .sidebar');
+    assert.deepEqual(await layout(), {...pinned,left:0,pinned:false});
+  };
+  const pressToggle = async () => {
+    for (const type of ['mouseDown','mouseUp']) web.sendInputEvent({type,button:'left',clickCount:1,x:pinned.x+12,y:pinned.y+12});
+    await wait(220);
+  };
+  await click('.side-toggle');
+  const hidden = {...pinned,left:0,width:0,pinned:false};
+  assert.deepEqual(await layout(),hidden);
+  assert.ok(await run(()=>document.querySelector('.main > .header h1').getBoundingClientRect().left >= 116));
+  point(1,200);
+  await wait(180);
+  assert.deepEqual(await layout(),hidden,'The screen edge should stay clear');
+  await preview();
+  point(90,165);
+  await wait(190);
+  await visible('.sidebar [data-guide="tools"]');
+  point(540,310);
+  await wait(250);
+  assert.deepEqual(await layout(),hidden);
+  await preview();
+  await key('Escape');
+  assert.deepEqual(await layout(),hidden);
+  point(540,310);
+  await until(()=>!document.querySelector('.side-toggle').matches(':hover'));
+  await preview();
+  await pressToggle();
+  assert.deepEqual(await layout(),pinned);
+  await pressToggle();
+  assert.deepEqual(await layout(),hidden,'A click to hide must win over a stationary pointer');
+  point(540,310);
+  await until(()=>!document.querySelector('.side-toggle').matches(':hover'));
+  await preview();
+  await click('.guide-launch');
+  await visible('.guide-panel');
+  const guidePosition = () => run(()=>{
+    const {x,y}=document.querySelector('.guide-panel').getBoundingClientRect();
+    return [x,y];
+  });
+  const openedAt=await guidePosition();
+  point(540,310);
+  await wait(250);
+  assert.deepEqual(await layout(),hidden);
+  assert.deepEqual(await guidePosition(),openedAt,'The guide should stay put as the preview hides');
+  await key('Escape');
+  await until(()=>document.activeElement.matches('.side-toggle'));
+  await preview();
+  await click('.side-find [aria-label="Projects"]');
+  await visible('.project-quick[open]');
+  await click('.project-quick footer button');
+  await until(()=>document.activeElement.matches('.project-library input'));
+  await key('Escape');
+  await until(()=>!document.querySelector('.project-picker[open]'));
+  await run(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'k',metaKey:true,cancelable:true})));
+  await until(()=>document.activeElement.matches('.project-library input'));
+  await click('[aria-label="Close projects"]');
+  point(540,310);
+  await win.loadURL(server.url);
+  await visible('.home-toolbar');
+  assert.deepEqual(await layout(),hidden,'Pin choice should survive a reload');
+  await run(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'\\',metaKey:true,cancelable:true})));
+  await visible('.sidebar [data-guide="tools"]');
+  assert.deepEqual(await layout(),pinned);
+  console.log('Sidebar preview, pinning, hover exit, keyboard and project picker passed');
   // Both samples must work before a model, project or tracker is configured.
   await click('[data-guide="widgets"]');
   const draftWidget = text => run(value=>{

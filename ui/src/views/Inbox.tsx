@@ -216,7 +216,9 @@ export function SourceForm({
   saved,
   emailOnly,
   service: requested,
+  openPlan,
 }: {
+  openPlan?: () => void;
   service?:string;
   project: Project;
   view: FollowView;
@@ -243,17 +245,20 @@ export function SourceForm({
   const canCodex = !!catalog.data?.services.includes(service);
   // A late catalog response must never change the provider once the user starts editing.
   const primary = view.sources.find(s=>s.id===view.defaultSlack && sourceCategory(s)==='channels');
-  const preferred = !first && service==='slack' ? primary : undefined;
+  const preferred = start && service === initial ? undefined : view.sourceDefaults?.[service] ??
+    (service === 'slack' && primary ? {kind:primary.kind, tools:primary.tools?.filter(t=>/slack/i.test(t)), scope:primary.binding?.scope} : undefined);
+  const needsChoice = !choice && !preferred?.kind && (preferred?.ambiguous || preferred?.tracker === 'direct');
   const kind = choice || preferred?.kind || (canCodex ? 'codex' : service === 'slack' && view.slack.saved ? 'slack' : 'claude');
   const [scope,setScope] = useState<ConnectedScope | undefined>(first?.binding?.scope);
-  const current:ConnectedScope = scope ?? (service==='slack' ? {service:'slack',channel:'',workspace:preferred?.binding?.scope.service==='slack'?preferred.binding.scope.workspace:undefined} : service==='jira' ? {service:'jira',key:'',site:'',allDates:true} : {service:'gmail',rules:{}});
+  const current:ConnectedScope = scope ?? (service === 'jira' && preferred?.scope?.service === 'jira' ? preferred.scope : undefined) ??
+    (service==='slack' ? {service:'slack',channel:'',workspace:preferred?.scope?.service==='slack'?preferred.scope.workspace:undefined} : service==='jira' ? {service:'jira',key:'',site:'',allDates:true} : {service:'gmail',rules:{}});
   const [preview,review] = useState<(ReadPreview & {draft:string})>();
   const [auto,setAuto] = useState(!!start?.enabled);
   const [slackMode, setSlackMode] = useState<'channels' | 'mentions'>(first?.slackMode ?? 'channels');
   const [label, setLabel] = useState(first?.label ?? '');
   const [channels, setChannels] = useState((first?.channels ?? []).join(', '));
   const [watch, setWatch] = useState(first?.watch ?? '');
-  const [tools, setTools] = useState<string[]>(first?.tools ?? (preferred?.kind==='claude' ? preferred.tools?.filter(t=>/slack/i.test(t)) : undefined) ?? []);
+  const [tools, setTools] = useState<string[]>(first?.tools ?? (preferred?.kind==='claude' ? preferred.tools : undefined) ?? []);
   const [everyMin, setEveryMin] = useState(String(first?.everyMin ?? (kind === 'claude' ? 30 : 10)));
   const [lookback, setLookback] = useState(String(first?.lookbackDays ?? 3));
   const [token, setToken] = useState('');
@@ -329,23 +334,29 @@ export function SourceForm({
     <div hidden={connections} className="card follow-form integration-editor">
       <SetupHeading title={directPreset && kind!=='slack' ? sourceTitle : heading ?? sourceTitle} scope={project.id === EVERYWHERE ? 'Shared across projects' : project.name} close={close}/>
       <fieldset disabled={busy} className="read-fields"
-        onChangeCapture={()=>{if(!choice) setChoice(kind);}}
-        onClickCapture={e=>{if(!choice && (e.target as HTMLElement).closest('button')) setChoice(kind);}}>
+        onChangeCapture={()=>{if(!choice && !needsChoice) setChoice(kind);}}
+        onClickCapture={e=>{if(!choice && !needsChoice && (e.target as HTMLElement).closest('button')) setChoice(kind);}}>
       <div className="read-choices">
         <label className="tf"><span className="field-identity"><BrandMark name={service || 'mcp'} size={15}/>Service</span><select className="field" value={service} onChange={e=>{
-          chooseService(e.target.value); setChoice(''); setScope(undefined); setLabel(''); setWatch(''); setChannels(''); setSlackMode('channels'); setTools([]); setReplacing(false); setToken(''); setErr(undefined); review(undefined); setAuto(false);
+          chooseService(e.target.value); setChoice(''); setScope(undefined); setLabel(''); setWatch(''); setChannels(''); setSlackMode('channels'); setTools(view.sourceDefaults?.[e.target.value]?.tools ?? []); setReplacing(false); setToken(''); setErr(undefined); review(undefined); setAuto(false);
         }}>
           {!emailOnly && <option value="">Other connected tool</option>}
           {!emailOnly && <option value="slack">Slack</option>}
           <option value="gmail">Gmail</option><option value="outlook">Outlook · Microsoft 365</option>
           {!emailOnly && <><option value="jira">Jira · Atlassian</option><option value="linear">Linear</option><option value="notion">Notion</option><option value="drive">Google Drive</option></>}
         </select></label>
-        <label className="tf"><span className="field-identity"><BrandMark name={kind} size={15}/>Read through</span><select className="field" value={kind} onChange={e=>{ setChoice(e.target.value as FollowSource['kind']); if(directPreset && label===preset?.label)setLabel(''); setReplacing(false); setToken(''); setErr(undefined); review(undefined); setAuto(false); }}>
+        <label className="tf"><span className="field-identity"><BrandMark name={needsChoice?'mcp':kind} size={15}/>Read through</span><select className="field" value={needsChoice?'':kind} onChange={e=>{ setChoice(e.target.value as FollowSource['kind']); if(directPreset && label===preset?.label)setLabel(''); setReplacing(false); setToken(''); setErr(undefined); review(undefined); setAuto(false); }}>
+          {needsChoice && <option value="" disabled>Choose a connection</option>}
           {(canCodex || kind==='codex') && <option value="codex">Codex · {canCodex?'Available':'Check connection'}</option>}
           <option value="claude">Claude Code{!view.claude.available?' · Unavailable':''}</option>
           {service==='slack' && <option value="slack">Direct Slack · {view.slack.saved?'Token saved':'Requires a token'}</option>}
         </select></label>
       </div>
+      {needsChoice ? <p className="tf-help" role="status">
+        {preferred?.tracker === 'direct'
+          ? <>Issues already sync through Direct in Plan. Choose a connection here only for a separate Inbox view. {openPlan && <button className="link" onClick={openPlan}>View issues in Plan</button>}</>
+          : 'This project uses several connections. Choose one for this view.'}
+      </p> : <>
       {directPreset && kind==='slack' && <p className="tf-help">Workspace-wide mentions require Direct Slack. For channel posts through Codex or Claude Code, choose that connection under Read through.</p>}
       {!catalog.data && !catalog.error && <p className="tf-help" role="status">Looking for compatible Codex reads…</p>}
       {(kind==='codex' && !canCodex && !!(catalog.error || catalog.data) || catalog.error && ['jira','slack','gmail'].includes(service) && !choice) && <p className="tf-help">{catalog.error || 'This Codex read is unavailable.'} <button className="link" onClick={catalog.retry}>Check again</button></p>}
@@ -432,10 +443,11 @@ export function SourceForm({
           <input className="field" value={lookback} onChange={(e) => setLookback(e.target.value.replace(/[^0-9]/g, ''))} />
         </label>}
       </div>
+      </>}
       </fieldset>
       {valid && <PreviewRows preview={valid}/>}
       <div className="tracker-actions">
-        {!replaceToken && <button className="btn small primary" onClick={save} disabled={busy || !!jiraIncomplete || !(Number(lookback)>=1 && Number(lookback)<=30) || (kind === 'codex' ? !canCodex || (current.service==='slack' && !current.channel) : kind === 'slack' ? (!view.slack.saved && !pendingToken) || slackMode === 'channels' && !channels.trim() : !tools.length || !view.claude.available)}>
+        {!needsChoice && !replaceToken && <button className="btn small primary" onClick={save} disabled={busy || !!jiraIncomplete || !(Number(lookback)>=1 && Number(lookback)<=30) || (kind === 'codex' ? !canCodex || (current.service==='slack' && !current.channel) : kind === 'slack' ? (!view.slack.saved && !pendingToken) || slackMode === 'channels' && !channels.trim() : !tools.length || !view.claude.available)}>
           {busy ? <Spinner /> : saveLabel}
         </button>}
         {err && <span className="tracker-result bad" role="alert">{err}</span>}
@@ -556,7 +568,7 @@ function Words({ project, view, act }: { project: Project; view: FollowView; act
   );
 }
 
-type InboxProps = { initialSource?:string; initialMessage?:string; project: Project; view?: FollowView; setView: (v: FollowView) => void; notify: Notify };
+type InboxProps = { openPlan?:()=>void; initialSource?:string; initialMessage?:string; project: Project; view?: FollowView; setView: (v: FollowView) => void; notify: Notify };
 
 /** Project changes discard unfinished setup and cannot publish a previous project's async result. */
 export function InboxView(props: InboxProps) {
@@ -568,7 +580,7 @@ type InboxEditor =
   | { page: 'shared'; start?: FollowSource }
   | { page: 'connections' };
 
-function ProjectInbox({ project, initialSource, initialMessage, view, setView: publish, notify }: InboxProps) {
+function ProjectInbox({ project, openPlan, initialSource, initialMessage, view, setView: publish, notify }: InboxProps) {
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const setView = (next: FollowView) => { if (alive.current) publish(next); };
@@ -627,7 +639,7 @@ function ProjectInbox({ project, initialSource, initialMessage, view, setView: p
 
   return <div className="project-inbox">
     {editor?.page === 'shared' && <SharedSetup start={editor.start} close={close} notify={notify} saved={() => { void act(() => api.follow(project.id)); }}/>}
-    {editor?.page === 'source' && <SourceForm project={project} view={view} setView={setView} start={editor.start} service={editor.service} kind0={editor.kind} close={close} notify={notify}
+    {editor?.page === 'source' && <SourceForm project={project} openPlan={openPlan} view={view} setView={setView} start={editor.start} service={editor.service} kind0={editor.kind} close={close} notify={notify}
       saved={source=>{ select(source.id); setShowSources(false);setFilter('all');range(0); }}/>}
     {editor?.page === 'connections' && <ConnectPanel project={project} view={view} setView={setView} notify={notify} close={close} followSlack={() => open({ page: 'source', kind: 'slack' })}/>}
     <div hidden={!!editor}>

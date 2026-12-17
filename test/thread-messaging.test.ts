@@ -227,7 +227,22 @@ test('an open Claude conversation gives a concrete next step and never sends a l
   const d = {session:{tool:'claude',kind:'main',live:true}, phase:'finished',
     deliver:{best:'native',send:{ok:false},queue:{ok:true}}} as import('../ui/src/api').ThreadDetail;
   assert.equal(replyRoute(d), 'manual');
-  assert.match(deliveryNote(d,replyRoute(d),'Claude'), /Close it there.*Check again/);
+  assert.doesNotMatch(deliveryNote(d,replyRoute(d),'Claude'), /Close it there|Check again/);
+  d.deliver.sendTarget = 'exchange';
+  d.deliver.waitForClaude = true;
+  assert.equal(replyRoute(d),'wait');
+  assert.match(deliveryNote(d,replyRoute(d),'Claude'), /5 minutes/);
+  d.deliver.claudeInbox = 'verified';
+  assert.equal(replyRoute(d),'claude');
+  d.session.busy = true;
+  assert.equal(replyRoute(d),'manual');
+  d.session.busy = false;
+  const outgoing = {text:'yes',started:5,revision:1,kind:'claude' as const,attempt:'first'};
+  d.deliver.claudeReceipt = {attempt:'first',recorded:false};
+  assert.equal(recordedReply(d,outgoing),false);
+  d.deliver.claudeReceipt.recorded = true;
+  assert.equal(recordedReply(d,{...outgoing,attempt:'second'}),false);
+  assert.equal(recordedReply(d,outgoing),true);
   d.session.waiting = 'Permission';
   assert.equal(replyRoute(d), 'native');
   d.session.waiting = undefined;

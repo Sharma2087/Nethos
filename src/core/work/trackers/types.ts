@@ -120,6 +120,10 @@ export interface TrackerField {
 }
 
 export interface TrackerContext {
+  /** Only user-initiated scope previews and single-tracker refreshes can use a model. */
+  explicit?: boolean;
+  gitlab?: import('./gitlab').GitLabSource;
+  github?: import('./github').GitHubSource;
   project: Project;
   /** Base branch head, '' when the repo has none. */
   baseSha: string;
@@ -162,6 +166,10 @@ export interface Tracker {
 
 /** What the UI shows about each tracker. No secrets. */
 export interface TrackerStatus {
+  /** Used only to reject actions from an outdated repository picker. */
+  connectionVersion?: number;
+  gitlab?: Pick<import('./gitlab').GitLabSource, 'via' | 'repo' | 'choices'>;
+  github?: Pick<import('./github').GitHubSource, 'via' | 'repo' | 'choices' | 'shared'>;
   id: string;
   label: string;
   description: string;

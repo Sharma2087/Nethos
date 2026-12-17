@@ -109,7 +109,7 @@ export class BranchReviewError extends Error {
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const boundedRead = !init.method && /^\/api\/(overview|home|project|work|coord|landing)(?:\?|$)/.test(path);
   const res = await fetch(path, {
-    ...(boundedRead ? {signal:AbortSignal.timeout(30_000)} : {}),
+    ...(boundedRead ? {signal:AbortSignal.timeout(/[?&]tracker=(github|gitlab)(&|$)/.test(path) ? 90_000 : 30_000)} : {}),
     ...init,
     headers: { 'content-type': 'application/json', 'x-nethos-token': TOKEN, ...(init.headers ?? {}) },
   });
@@ -203,6 +203,10 @@ const trackerWorkspace = <T,>(project: string, action: string, body: object) =>
   call<T>(`/api/tracker/workspace/${action}?project=${encodeURIComponent(project)}`, { method: 'POST', body: JSON.stringify(body) });
 
 export const api = {
+  runSummaries: (project:string) =>
+    call<import('../../src/core/loops/thread-status').RunSummary[]>('/api/loop-runs?'+new URLSearchParams({project}),{signal:AbortSignal.timeout(10_000)}),
+  threadLoop: (project:string,thread:string) =>
+    call<import('../../src/core/loops/thread-status').ThreadLoopStatus>('/api/loop-runs?'+new URLSearchParams({project,thread}),{signal:AbortSignal.timeout(10_000)}),
   runLoops: (action?: import('../../src/core/loops/run-types').RunAction) =>
     call<import('../../src/core/loops/run-types').RunView>('/api/loop-runs', action ? { method: 'POST', body: JSON.stringify(action) } : {}),
   away: (request?: import('../../src/server/away').AwayRequest) =>
@@ -249,7 +253,7 @@ export const api = {
     call<import('../../src/core/memory-review').MemoryReview>(`/api/memory/review?project=${encodeURIComponent(project)}${refresh ? '&refresh=1' : ''}`, edit ? {method:'POST',body:JSON.stringify(edit)} : undefined),
   journal: (projectId: string, question: string, answer: string, provider: string) =>
     call<{ path: string }>('/api/journal', { method: 'POST', body: JSON.stringify({ projectId, question, answer, provider }) }),
-  work: (project: string, force: boolean | string = false) => call<WorkView>(`/api/work?project=${encodeURIComponent(project)}${typeof force === 'string' ? `&tracker=${encodeURIComponent(force)}` : force ? '&force=1' : ''}`),
+  work: (project: string, force: boolean | string = false, version?:number) => call<WorkView>(`/api/work?project=${encodeURIComponent(project)}${version===undefined ? '' : '&connectionVersion='+version}${typeof force === 'string' ? `&tracker=${encodeURIComponent(force)}` : force ? '&force=1' : ''}`),
   saveTracker: (project: string, id: string, config: Partial<TrackerConfig>) =>
     call<WorkView>(`/api/tracker?project=${encodeURIComponent(project)}`, { method: 'PUT', body: JSON.stringify({ id, config }) }),
   saveTrackerToken: (project: string, id: string, token: string) =>
@@ -276,8 +280,15 @@ export const api = {
     trackerWorkspace<TicketMcpStatus>(project, 'mcp', { id, token, save, useTrackerToken }),
   savePlan: (project: string, plan: PlanFile) =>
     call<WorkView>(`/api/plan?project=${encodeURIComponent(project)}`, { method: 'PUT', body: JSON.stringify({ plan }) }),
+  preferRepository: (projectId:string,branch:string,address:string,source:string) =>
+    call<{ok:true}>('/api/health/source',{method:'POST',body:JSON.stringify({action:'prefer',projectId,branch,address,source})}),
+  repositoryStatus: (projectId:string,branch:string,address:string) =>
+    call<CiStatus>('/api/health/source',{method:'POST',body:JSON.stringify({action:'status',projectId,branch,address})}),
   healthSources: (projectId:string,branch:string,host:'claude'|'codex',refresh=false) =>
     call<import('../../src/core/health/routes').Directory>('/api/health/source',{method:'POST',body:JSON.stringify({action:'list',projectId,branch,host,refresh})}),
+  checkBranchSource: (projectId:string,branch:string,t:CiStatus['target'],source:string,name:string,sha:string) =>
+    call<import('../../src/core/health/routes').HealthPreview>('/api/health/source',{method:'POST',
+      body:JSON.stringify({action:'branch',projectId,branch,source,name,sha,domain:t.host,repo:t.project,provider:t.provider,remote:t.remote})}),
   chooseHealthSource: (projectId:string,branch:string,t:CiStatus['target'],source:string,host?:string,preview=false) =>
     call<{ok:true; preview?: import('../../src/core/health/routes').HealthPreview}>('/api/health/source',{method:'POST',body:JSON.stringify({action:preview?'preview':'choose',projectId,branch,source,host,domain:t.host,repo:t.project,provider:t.provider,remote:t.remote})}),
   health: (project: string, force = false) => call<BaseHealth>(`/api/health?project=${encodeURIComponent(project)}${force ? '&force=1' : ''}`),
@@ -298,6 +309,7 @@ export const api = {
   threadSummary: (input: { project: string; thread: string; updatedAt: number; provider: string; model: string }, signal: AbortSignal) =>
     call<{ line: string }>('/api/thread/summary', { method: 'POST', body: JSON.stringify(input), signal }),
   thread: (id: string) => call<ThreadDetail>(`/api/thread?id=${encodeURIComponent(id)}`,{headers:{'x-nethos-window':replyWindow()}}),
+  threadAvailability: (id:string) => call<{version:string}>(`/api/thread/availability?id=${encodeURIComponent(id)}`,{signal:AbortSignal.timeout(15_000)}),
   widgets: (place?: string) => call<WidgetsView>(`/api/widgets${place ? `?place=${encodeURIComponent(place)}` : ''}`),
   widgetTools: (place: string, provider: WidgetHost, signal?: AbortSignal) =>
     call<WidgetInventory>('/api/widgets/tools', { method: 'POST', body: JSON.stringify({ place, provider }), signal }),
@@ -330,6 +342,8 @@ export const api = {
     if (project) params.set('project', project);
     return call<ModelCatalog>(`/api/models${params.size ? '?' + params : ''}`);
   },
+  threadClaude: (thread: string, text: string, target: string, inbox: string, attempt: string, reviewGuard?: LoopDraftGuard, editor?: ReplyEditor) =>
+    call<{submitted:true}>('/api/thread/claude-inbox',{method:'POST',body:JSON.stringify({thread,text,target,inbox,attempt,reviewGuard,editor})}),
   threadMessage: (thread: string, text: string, choice: { target?: string; model?: string; effort?: string; reviewGuard?: LoopDraftGuard; editor?:ReplyEditor }) =>
     call<{ ok: boolean }>('/api/thread/message', { method: 'POST', body: JSON.stringify({ thread, text, ...choice, attempt: crypto.randomUUID() }) }),
   threadQueue: (thread: string, text: string, reviewGuard?: LoopDraftGuard, editor?:ReplyEditor) => call<{ message: RecordMessage }>('/api/thread/queue', { method: 'POST', body: JSON.stringify({ thread, text, reviewGuard, editor, attempt: crypto.randomUUID() }) }),
@@ -363,9 +377,10 @@ export const api = {
   coordDo: (project: string, action: 'reviewed' | 'priority' | 'draft' | 'resolve' | 'send' | 'open' | 'guidance' | 'settings', body: Record<string, unknown>) =>
     call<CoordView>(`/api/coord/${action}?project=${encodeURIComponent(project)}`, { method: 'POST', body: JSON.stringify(body) }),
   home: () => call<HomeView>('/api/home'),
-  resolution: (pair:ConflictPair,action:'resolution'|'prepare'|'check-ci',signal:AbortSignal,remote?:string) =>
+  resolution: (pair:ConflictPair,action:'resolution'|'prepare'|'check-ci',signal:AbortSignal,remote?:string,source?:string,expected?:{sha:string;branch?:string}) =>
     call<{workspace?:import('../../src/core/record/resolution').ResolutionStatus;remotes:string[];
-      ci?:{sha:string;state:'passed'|'failed'|'running'|'unverified';at:number;remote:string}}>('/api/conflict/'+action,{method:'POST',body:JSON.stringify({pair,remote}),signal}),
+      sources:ReturnType<typeof import('../../src/core/record/resolution').resolutionSources>;
+      ci?:Awaited<ReturnType<typeof import('../../src/core/record/resolution').readCombinedCI>>}>('/api/conflict/'+action,{method:'POST',body:JSON.stringify({pair,remote,source,expected}),signal}),
   conflictPaths: (pair: ConflictPair, signal: AbortSignal) => call<string[]>('/api/conflict/paths',{method:'POST',body:JSON.stringify({pair}),signal}),
   mergeReviewContext: (pair: ConflictPair, signal: AbortSignal, selection?: number | string) =>
     call<{facts:ReviewContext;preferred:ReviewProvider}>('/api/conflict/review-context',{method:'POST',body:JSON.stringify({pair,selection}),signal}),
@@ -436,7 +451,7 @@ export async function stream(path: string, body: unknown, onEvent: (e: AgentEven
   }
 }
 
-export type ServerEvent = {type:'integration';project:string;message?:string} | {type:'notifications';fresh:string[]} | { type: 'thread-links'; project: string } | {type:'reply-edit';thread:string} | { type: 'loop-check'; project: string } | { type: 'loop'; project: string } | { type: 'updated'; generatedAt: number } | { type: 'project-git'; project: string } | { type: 'coord'; project: string } | { type: 'follow'; project: string } | { type: 'tools' } | { type: 'widgets' };
+export type ServerEvent = {type:'repository-source';project:string} | {type:'integration';project:string;message?:string} | {type:'notifications';fresh:string[]} | { type: 'thread-links'; project: string } | {type:'reply-edit';thread:string} | { type: 'loop-check'; project: string } | { type: 'loop'; project: string } | { type: 'updated'; generatedAt: number } | { type: 'project-git'; project: string } | { type: 'coord'; project: string } | { type: 'follow'; project: string } | { type: 'tools' } | { type: 'widgets' };
 
 type WindowSubscription = { event: (e: ServerEvent) => void; reconnect?: () => void; connection?: (online: boolean) => void };
 const subscriptions = new Set<WindowSubscription>();

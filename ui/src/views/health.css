@@ -85,6 +85,8 @@
 .health-options-head { justify-content: space-between; margin-bottom: 8px; }
 .health-permissions { margin: 0 0 10px; color: var(--ink-2); font-size: 12px; }
 .health-permissions summary { width: fit-content; }
+.health-permissions .health-actions { justify-content: flex-start; margin-top: 8px; }
+.health-permissions select.field { max-width: min(340px,100%); }
 .health-permissions summary:hover { color: var(--ink); }
 .health-permissions p { max-width: 74ch; margin: 4px 0 0 14px; }
 .health-method, .health-run {
@@ -173,3 +175,20 @@
 .target-log li span { flex: 1; min-width: 0; color: var(--ink); }
 .target-log time, .target-log code { flex: none; }
 .target-log time { min-width: 6ch; text-align: right; }
+
+.repository-editor {
+  container: health / inline-size;
+  min-width: 0;
+  font: 400 13px/20px var(--sans);
+  overflow-wrap: anywhere;
+}
+.repository-editor .health-source { padding: 12px 0; }
+.repository-editor .health-remote { border: 0; }
+.repository-editor :is(.health-actions,a) { display: inline-flex; align-items: center; gap: 6px; }
+.repository-editor .health-actions { flex-wrap: wrap; }
+.repository-editor .health-foot { border-top: 1px solid var(--line); padding-top: 8px; }
+.repository-editor :is(a,summary) { color: var(--ink-2); cursor: pointer; }
+.repository-editor :is(a,summary):hover { color: var(--ink); }
+.repo-settings { grid-column: 1 / -1; border-top: 1px solid var(--line); }
+.repo-settings > .service-actions { max-width: none; grid-column: auto; padding: 0; }
+.service-content { min-width: 0; overflow-wrap: anywhere; }

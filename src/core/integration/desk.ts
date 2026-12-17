@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, realpat
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { LoopPolicy } from '../loops/preview';
-import { readCombinedCI } from '../record/resolution';
+import { readCombinedCI, resolutionSources } from '../record/resolution';
 import type { Snapshot } from '../types';
 import { git } from '../util';
 import { BranchRevisionChanged, type ConflictPair } from '../record/conflict-review';
@@ -107,6 +107,7 @@ export interface Request {
   intent?: 'publish' | 'close-draft';
   approval?: string;
   remote?: string;
+  source?: string;
   pair?: ConflictPair;
   plan?: IntegrationPlan;
   watch?: WatchPermission;
@@ -117,6 +118,7 @@ export interface Request {
 export interface DeskView {
   items: Attempt[];
   remotes: string[];
+  sources: ReturnType<typeof resolutionSources>;
   preview?: Preview;
   approval?: { id: string; destination: Publication['destination']; intent: 'publish' | 'close-draft' };
 }
@@ -232,6 +234,7 @@ export class IntegrationDesk {
     const project = (await this.inputs.snapshot()).projects.find((p) => p.id === req.project);
     if (!project) throw Error('Select a current project.');
     const remotes = [...new Set(destinations(project).map((t) => t.remote))];
+    const sources = () => resolutionSources(project).filter((s) => remotes.includes(s.remote));
     const items = () => this.items.filter((a) => a.pair.project === req.project);
     const row = items().find((a) => a.id === req.id);
     if (
@@ -266,7 +269,7 @@ export class IntegrationDesk {
             throw Error('Refresh the current draft before closing.');
           const nonce = randomUUID();
           this.approvals.set(row.id, { nonce, key, expires: Date.now() + 120000 });
-          return { items: items(), remotes, approval: { id: nonce, destination: target, intent: action } };
+          return { items: items(), remotes, sources: sources(), approval: { id: nonce, destination: target, intent: action } };
         }
         if (action !== 'refresh-draft') {
           const approval = this.approvals.get(row.id);
@@ -312,8 +315,9 @@ export class IntegrationDesk {
           throw Error('Recheck the exact inputs before reading CI.');
       };
       await check();
-      const ci = await readCombinedCI(project, req.remote, row.candidate.sha);
+      const ci = await readCombinedCI(project, req.remote, row.candidate.sha, req.source ?? '', row.candidate.branch);
       await check();
+      if (!sources().some((s) => s.key === ci.source)) throw Error('The CI source changed. Refresh and check again.');
       row.ci = ci;
       this.save();
       this.inputs.changed?.(project.id);
@@ -339,6 +343,7 @@ export class IntegrationDesk {
         return {
           items: items(),
           remotes,
+          sources: sources(),
           preview: {
             gate,
             facts,
@@ -431,7 +436,7 @@ export class IntegrationDesk {
     for (const item of items())
       if (active(item) && item.expires <= Date.now())
         this.stop(item, 'Time limit reached. Review the inputs to continue.');
-    return { items: items(), remotes };
+    return { items: items(), remotes, sources: sources() };
   }
   private stop(row: Attempt, note: string) {
     this.controllers.get(row.pair.project)?.abort();

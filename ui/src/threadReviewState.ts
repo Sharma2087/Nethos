@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import type { ThreadReviewView } from '../../src/core/coord/types';
+import type { ThreadReview, ThreadReviewView } from '../../src/core/coord/types';
+import type { ThreadTrackingChange } from '../../src/core/types';
 
 const DEFAULT_DAYS = 14;
 const TTL = 60_000;
@@ -27,12 +28,26 @@ export function threadReviewReminder(review: ThreadReviewView): { count: number;
   return { count, label: `${count}${review.truncated ? '+' : ''} observed thread${count === 1 && !review.truncated ? '' : 's'} with activity records ${review.days}+ days old` };
 }
 
+/** Repeat the eligibility check after confirmation. Never apply a stop to another conversation with the same name or ID. */
+export function stopFromReview(project: string, selected: ThreadReview, fresh: ThreadReviewView): ThreadTrackingChange {
+  const matches = fresh.threads.filter(row => row.id === selected.id);
+  const current = matches[0];
+  if (fresh.projectId !== project || matches.length !== 1 || !selected.trackingIdentity || !selected.updatedAt ||
+      current.trackingIdentity !== selected.trackingIdentity || current.updatedAt !== selected.updatedAt ||
+      current.tool !== selected.tool || current.kind !== selected.kind || current.phase !== selected.phase ||
+      current.kind === 'protected') throw new Error('The thread changed. Refresh before stopping tracking.');
+  return { project, id: selected.id, identity: selected.trackingIdentity, updatedAt: selected.updatedAt, expected: 'auto', action: 'stop' };
+}
+
 /** Board reminders and Review share a request. Errors also cool down until explicit retry or TTL. */
 export function createThreadReviewCache(now: () => number = Date.now) {
   interface Entry { value?: ThreadReviewView; error?: unknown; checkedAt?: number; running?: Promise<ThreadReviewView>; serial: number }
   const entries = new Map<string, Entry>();
   const id = (project: string, days: number) => `${project}\0${days}`;
   return {
+    invalidate(project: string) {
+      for (const key of entries.keys()) if (key.startsWith(project + '\0')) entries.delete(key);
+    },
     peek(project: string, days: number) { return entries.get(id(project, days))?.value; },
     read(project: string, days: number, fetch: (project: string, days: number) => Promise<ThreadReviewView>, force = false): Promise<ThreadReviewView> {
       const cacheKey = id(project, days);

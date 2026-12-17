@@ -27,6 +27,42 @@ test('Jira distinguishes project backlog, rolling sprint membership and fixed sp
   assert.match(editor('18'), /Pinned to #18/);
 });
 
+test('GitHub Issues shows the selected repository and source once, with no second credential prompt', async t => {
+  Object.defineProperty(globalThis, 'location', { value: new URL('http://localhost'), configurable: true });
+  t.after(() => Reflect.deleteProperty(globalThis, 'location'));
+  const { TrackersView } = await import('../ui/src/views/Trackers');
+  const repo = 'team/release';
+  const render = (via: 'direct' | 'local' | 'claude' | 'codex') => {
+    const tracker: TrackerStatus = {
+      id:'github', label:'GitHub Issues', description:'', enabled:false, features:0, tickets:0,
+      config:{enabled:false}, github:{repo,via,choices:[{repo,via}]},
+      fields:[{key:'repo',label:'Repository'},{key:'api',label:'API address',advanced:true}],
+      secret:{saved:false,label:'Token',help:''},
+    };
+    return renderToStaticMarkup(createElement(TrackersView, {
+      project: {
+        id:'p', name:'Project', slug:'p', root:'/fixture', commonDir:'/fixture/.git', baseBranch:'main',
+        remotes:[], worktrees:[], branches:[], signals:[], sessionIds:[], lastActivityAt:0,
+      },
+      work:{trackers:[tracker]} as WorkView, setupTracker:'github', setWork:()=>assert.fail('No implicit updates'),
+    }));
+  };
+  const html = render('direct');
+  assert.equal(html.split(repo).length,2);
+  assert.match(html,/Direct/);
+  assert.match(html,/Preview scope/);
+  assert.doesNotMatch(html,/password|Find repositories/);
+  const blocked = render('local');
+  assert.match(blocked,/choose a GitHub connection in Connected tools/);
+  assert.doesNotMatch(blocked,/password|Preview scope|Apply to project|Find repositories/);
+  for (const via of ['claude','codex'] as const) {
+    const connected = render(via);
+    assert.match(connected,/on request/);
+    assert.match(connected,/Preview scope/);
+    assert.doesNotMatch(connected,/password|Find repositories/);
+  }
+});
+
 test('local ticket files and Jira Inbox remain distinct from a Jira planning connection', async (t) => {
   Object.defineProperty(globalThis, 'location', { value: new URL('http://localhost'), configurable: true });
   t.after(() => Reflect.deleteProperty(globalThis, 'location'));

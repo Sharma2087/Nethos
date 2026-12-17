@@ -26,3 +26,25 @@
 .merge-order .mono { text-align:start; overflow-wrap:anywhere; }
 .merge-order > button:last-of-type:not(.mono) { margin-inline-start:auto; }
 .thread-branches [role=alert], .merge-order [role=alert] { color:var(--warn); }
+
+.thread-branch-loading {
+  display:grid; place-items:center; flex:none; width:30px; height:30px; color:var(--ink-3);
+}
+.btn.small.thread-branch-toggle {
+  flex:none; gap:4px; min-width:30px; min-height:30px; padding:3px 6px;
+  color:var(--ink-2); font-size:12px; font-variant-numeric:tabular-nums;
+}
+.btn.thread-branch-toggle[data-warning=true] { color:var(--warn); }
+.cf-dialog.thread-branch-panel {
+  width:min(720px,calc(100vw - 24px)); overscroll-behavior:contain;
+  background:var(--bg); border-color:var(--line);
+}
+.thread-branch-panel .cf-top { justify-content:space-between; background:var(--bg); padding-block:8px; }
+.thread-branch-panel .thread-branches {
+  margin:0; padding:12px 16px; border:0; grid-template-columns:minmax(0,1fr);
+}
+.thread-branch-panel .peer-list { max-height:none; overflow:visible; padding:0; }
+.thread-branch-panel .branch-link { max-width:100%; }
+.thread-branch-panel :is(.branch-link code, .peer-toggle strong) { white-space:normal; text-align:start; }
+.thread-branch-panel .peer-toggle { flex-wrap:wrap; }
+.thread-branch-panel .peer-row code { min-width:0; }

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { homeActivity, requestFilter, type ActivityFilter as Filter } from '../homeActivity';
 import { RunLoop } from './RunLoop';
 import { ViewHelp } from './ViewHelp';
 import { RecentConversation } from './RecentConversation';
@@ -150,7 +151,7 @@ const n = (count: number, one: string, many = `${one}s`) => `${count} ${count ==
 
 function openWaiting(x: HomeItem, open: Open, openThread: (id: string) => void) {
   if (x.threadId) openThread(x.threadId);
-  else open(x.projectId, 'coord');
+  else open(x.projectId, 'chats');
 }
 
 function SharedNeed({x,done}:{x:HomeItem;done:(projectId:string,itemId:string)=>void}) {
@@ -237,7 +238,6 @@ function HomeRow({ x, source, open, openThread, done, pinned }: HomeActions & {
   </div>;
 }
 
-type Filter = 'recent' | 'waiting' | 'messages' | 'working' | 'merge' | 'health';
 function Activity({ home, only, select, link, requestsOnly, fixed, ...actions }: HomeActions & {
   home: HomeView; only?: Filter; select: (filter:Filter) => void;
   link?: (filter:Filter)=>void; requestsOnly?: boolean; fixed:boolean;
@@ -252,14 +252,10 @@ function Activity({ home, only, select, link, requestsOnly, fixed, ...actions }:
   const count = (p:HomeProject, k:Filter) => k==='working' ? working(p) : k==='merge' ? p.counts.ready
     : Number(!!p.health && p.health!=='unknown');
   const sum = (k:Filter) => home.projects.reduce((total,p)=>total+count(p,k),0);
-  const filters: [Filter,string,number][] = [
-    ['recent','Recent sessions',recent.length],
-    ['waiting','Waiting on you',waiting.length], ['messages','Messages',messages.length],
-    ['working','Working',sum('working')], ['merge','Merge candidates',sum('merge')], ['health','Checks',sum('health')],
-  ];
-  const available = filters.filter(([key,,value])=>value>0 && (!requestsOnly || key==='waiting'||key==='messages'));
-  const extra = available.length > 3 ? available.filter(([k])=>k==='working' || k==='merge' || k==='health') : [];
-  const current = available.find(([key])=>key===only)?.[0] ?? (link && !recent.length ? available.find(([k])=>k!=='waiting' && k!=='messages')?.[0] : available[0]?.[0]);
+  const {available, current, extra} = homeActivity({
+    recent: recent.length, waiting: waiting.length, messages: messages.length,
+    working: sum('working'), merge: sum('merge'), health: sum('health'),
+  }, only, requestsOnly ? 'requests' : link ? 'activity' : 'combined');
   const rows = current==='waiting' ? waiting : current==='messages' ? messages : [];
   const projects = current && current!=='recent' && !rows.length ? home.projects.filter(p=>count(p,current))
     .sort((a,b)=>Number(b.health==='failing')-Number(a.health==='failing') || count(b,current)-count(a,current)) : [];
@@ -271,15 +267,17 @@ function Activity({ home, only, select, link, requestsOnly, fixed, ...actions }:
   });
   const size = current==='recent' ? recent.length : rows.length+targets.length;
   const limit = all || fixed ? size : 4;
-  if (!available.length) return home.threadCoverage ? null : <div className="home-quiet">No pending requests.</div>;
+  if (!available.length) return home.threadCoverage ? null : <div className="home-quiet">
+    {requestsOnly ? 'No pending requests.' : 'No recent activity.'}
+  </div>;
   return <>
     <div className="home-filters" role="group" aria-label="Project activity">
-      {available.length === 1 ? <strong>{available[0][1]}{current !== 'recent' && ' ('+available[0][2]+')'}</strong> :
+      {available.length === 1 && current ? <strong>{available[0][1]}{current !== 'recent' && ' ('+available[0][2]+')'}</strong> :
         available.filter(item=>!extra.includes(item)).map(([key,label,value])=><button key={key} aria-pressed={current===key}
         onClick={e=>{
           setAll(false);
           e.currentTarget.closest('.hsec-body')?.scrollTo(0,0);
-          if (link && (key==='waiting'||key==='messages')) link(key);
+          if (link && requestFilter(key)) link(key);
           else select(key);
         }}>{label}{key!=='recent' && <span>{value}</span>}</button>)}
       {!!extra.length && <select aria-label="More activity" value={extra.some(([k])=>k===current) ? current : ''}
@@ -491,12 +489,12 @@ function Timeline({ home, only, open, fixed }: { home: HomeView; only: TimeOnly;
             {events.map((e, i) => {
               const k = EVENT[e.kind] ?? EVENT.finished;
               const go = () => {
-                if (e.kind !== 'message') return open(e.projectId, 'coord');
+                if (e.kind !== 'message') return open(e.projectId, 'chats');
                 if (e.projectId === EVERYWHERE) return setShared(e.messageId);
                 readMessage(e.projectId, e.url, () => open(e.projectId, 'inbox', undefined, e.messageId));
               };
               return (
-                <button key={`${e.at}:${i}`} className="tl-row" onClick={go} title={e.kind === 'message' ? 'Open the thread' : `Open ${e.project}’s Coordinate tab`}>
+                <button key={`${e.at}:${i}`} className="tl-row" onClick={go} title={e.kind === 'message' ? 'Open the thread' : `Open ${e.project}’s Threads tab`}>
                   <span className="tl-time num">{new Date(e.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</span>
                   <span className={`tl-kind ${e.kind === 'message' && e.ask ? 'accent' : k.tone}`}>
                     <span className="dot" />
@@ -1072,7 +1070,6 @@ export function HomeView({
   const hasNeeds = sections.some(s=>s.type==='needs');
   const hasActivity = sections.some(s=>s.type==='numbers');
   const show = (o:Filter) => {
-    setActivity(undefined);
     setOnly(o);
     const section = needsRef.current;
     if (!section) return;

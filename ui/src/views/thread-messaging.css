@@ -18,7 +18,7 @@ dialog.drawer.thread-drawer {
 dialog.drawer.thread-drawer:not([open]) { display: none; }
 dialog.thread-drawer::backdrop { background: rgb(10 12 16 / .35); }
 
-.thread-drawer .thread-head { padding: 16px 20px 12px; }
+.thread-drawer .thread-head { padding: 10px 16px 8px; }
 .thread-heading { display: flex; align-items: flex-start; gap: 12px; }
 .thread-heading .thread-title {
   margin: 1px 0 0;
@@ -49,6 +49,10 @@ dialog.thread-drawer::backdrop { background: rgb(10 12 16 / .35); }
 .thread-meta { margin-top: 8px; font-size: 12px; gap: 8px 12px; }
 .thread-meta .tag.tool { border: 0; padding: 0; background: transparent; }
 .thread-head-actions { margin-inline-start: auto; gap: 4px; }
+.thread-heading .thread-head-actions { flex: none; margin: 0; }
+.thread-head.is-compact .thread-head-actions { order: 1; }
+.thread-heading .chat-actions > div { max-height: min(58vh,420px); overflow-y: auto; }
+.thread-heading .chat-actions > summary { color: var(--ink-2); }
 .thread-head-actions summary .icon { stroke-width: 3px; }
 .thread-head-actions .chat-actions > div button { justify-content: flex-start; }
 .thread-head-actions .btn { min-height: 30px; }
@@ -157,7 +161,7 @@ dialog.drawer.thread-drawer.full-chat {
 .thread-drawer.full-chat :is(.thread-head, .thread-content, .thread-composer) {
   padding-inline: max(20px, (100% - 920px) / 2);
 }
-.thread-drawer.full-chat .thread-head { padding-top: 36px; }
+.thread-drawer.full-chat .thread-head { padding-top: 12px; }
 .thread-drawer.full-chat .thread-close {
   width: auto;
   height: auto;
@@ -248,6 +252,68 @@ dialog.drawer.thread-drawer.full-chat {
   .thread-drawer .thread-heading h2 { font-size: 15px; }
 }
 
+/* Preserve the reader, its draft and scroll position when changing layouts. */
+.app:has(.chat-reader.is-focused) { grid-template-columns: minmax(0, 1fr); }
+.app:has(.chat-reader.is-focused) > .side-host,
+.main:has(.chat-reader.is-focused) > :is(.header, .project-tabbar),
+.project-chats:has(.chat-reader.is-focused) > .chat-list,
+body:has(.chat-reader.is-focused) .guide-launch.floating { display: none; }
+.main > .chats-content:has(.chat-reader.is-focused) { padding: 0; }
+.project-chats:has(.chat-reader.is-focused) {
+  grid-template-columns: minmax(0, 1fr);
+  border: 0;
+  border-radius: 0;
+}
+.thread-drawer .thread-head { container-type: inline-size; }
+.thread-drawer .thread-heading :is(.thread-focus, .thread-fold, .thread-scope-toggle, .chat-list-toggle, .context-toggle, .chat-back) {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 4px 6px;
+  flex: none;
+  gap: 4px;
+}
+.thread-heading .thread-scope-toggle { color: var(--warn); }
+.thread-head :is(.thread-heading button, .thread-branch-toggle):focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.thread-drawer .thread-head.is-compact {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 4px;
+  padding: 7px 12px;
+}
+.thread-head.is-compact .thread-heading { display: contents; }
+.thread-drawer .is-compact .thread-heading .thread-title {
+  display: block;
+  margin: 0 4px;
+  font: 600 14px/20px var(--sans);
+  letter-spacing: -.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.thread-head.is-compact .activity-status { margin: 0 5px; white-space: nowrap; }
+.thread-head.is-compact :is(.thread-fold, .context-toggle, .thread-focus, .thread-close) { order: 1; }
+.thread-head.is-compact :is(.thread-feedback, .thread-follow-notice) { order: 2; flex: 0 0 100%; }
+.thread-head.is-compact :is(.context-toggle, .chat-back) span { display: none; }
+.thread-head.is-compact .thread-close:not(.full-chat *) { padding-inline: 4px; }
+.thread-drawer.is-focused .thread-focus { order: -1; margin-inline-end: 6px; }
+@container (max-width: 600px) {
+  .thread-head.is-compact .activity-status { margin-inline: 3px; }
+  .thread-head.is-compact .activity-status span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .thread-heading .context-toggle span, .thread-heading .chat-back span { display: none; }
+}
+.is-electron .thread-drawer.full-chat .thread-head {
+  padding-inline-start: max(92px, (100% - 920px) / 2);
+  padding-inline-end: max(16px, (100% - 920px) / 2);
+  min-height: 48px;
+}
+.is-electron .thread-drawer.full-chat .thread-title { -webkit-app-region: drag; }
+.is-electron .thread-drawer.full-chat .thread-head :is(button, summary) { -webkit-app-region: no-drag; }
+
 .thread-composer-actions button.route-note {
   display: inline-flex; align-items: center; gap: 3px; background: transparent; color: var(--ink-2);
   border: 0; cursor: pointer; font-family: var(--sans); min-height: 26px;
@@ -293,3 +359,15 @@ dialog.drawer.thread-drawer.full-chat {
 .thread-composer .thread-composer-note:empty { display: none; }
 .thread-composer .delivery-info { margin: 8px 4px 0; line-height: 1.5; }
 .thread-composer .delivery-warning { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.codex-received, .codex-activity {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 400 12px/18px var(--sans);
+  color: var(--ink-2);
+}
+.codex-activity:empty { display: none; }
+.codex-activity .spin { width: 11px; height: 11px; border-width: 1.5px; border-top-color: currentColor; }
+@media (prefers-reduced-motion: reduce) {
+  .codex-activity .spin { animation: none; }
+}

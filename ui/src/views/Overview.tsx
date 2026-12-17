@@ -615,7 +615,7 @@ export function OverviewView({ scanNotice, inbox,openInbox, resetFilters,
     }
     return <div className="muted">{s.meta?.cwdMissing ? 'Checkout deleted' : tildify(s.cwd)}{s.branch && ' · ' + s.branch}</div>;
   };
-  const tracked = work?.trackers.filter(t => t.enabled && (t.id === 'jira' || t.id === 'linear' || (t.id === 'docs' && t.config.ledgerFiles))) ?? [];
+  const tracked = work?.trackers.filter(t => t.enabled && (t.id === 'jira' || t.id === 'linear' || t.id === 'github' || t.id === 'gitlab' || (t.id === 'docs' && t.config.ledgerFiles))) ?? [];
   const healthAlert = health?.verdict === 'failing';
   // These are repository checks. Filtering the conversation list must not conceal a conflict.
   const conflicts = useMemo(() => currentProjectConflicts(v.project), [v.project]);
@@ -632,7 +632,7 @@ export function OverviewView({ scanNotice, inbox,openInbox, resetFilters,
     <OpenThread.Provider value={openThread ?? (() => {})}>
       {v.project.mergePriority && <MergeOrder key={v.project.mergePriority.id} first={v.project.mergePriority}
         openThread={v.project.sessionIds.includes(v.project.mergePriority.thread) ? openThread : undefined}/>}
-      {coordFailed && <div className="focus-failure" role="status">Couldn’t refresh questions. <button className="link-quiet" onClick={() => goto('coord')}>Check Coordinate</button></div>}
+      {coordFailed && <div className="focus-failure" role="status">Couldn’t refresh questions. <button className="link-quiet" onClick={() => goto('chats')}>Open Threads</button></div>}
       {health && healthAlert && (
         <button type="button" className={`health-strip overview-health ${health.verdict}`} onClick={() => goto('health')}>
           <VerdictPill v={health.verdict} />
@@ -644,20 +644,20 @@ export function OverviewView({ scanNotice, inbox,openInbox, resetFilters,
       {(!!waiting || (repo && !!(conflicts.length || otherRisks.length))) && <section className="overview-checks" aria-label="Needs attention">
         <div>
           {!!waiting && <button className="overview-queue" type="button"
-            onClick={() => direct && openThread ? openThread(direct.threadId) : goto('coord')}
-            title={direct ? 'Open thread · ' + direct.title : 'Open the review queue in Coordinate'}>
+            onClick={() => direct && openThread ? openThread(direct.threadId) : goto('chats')}
+            title={direct ? 'Open thread · ' + direct.title : 'Open Needs you in Threads'}>
             <Icon name="message" size={15}/>
             {direct ? (direct.kind === 'approval' ? 'Review approval' : 'Review question') :
-              'Review ' + waiting + (requests?.every(r => r.phase === 'asked') ? (waiting === 1 ? ' question' : ' questions') : (waiting === 1 ? ' request' : ' requests'))}
+              'Needs you · ' + waiting}
             {direct && <span>{direct.title}</span>}
             <Icon name="chevronRight" size={14}/>
           </button>}
           {!!conflicts.length && <button className="overview-conflict-toggle" aria-expanded={showConflicts}
             onClick={()=>{setShowConflicts(!showConflicts);more(8);}}>
-            <Icon name={showConflicts?'chevronDown':'chevronRight'} size={16}/>
             <Icon name="merge" size={16}/>
             <strong>Merge conflicts</strong>
             <span>{conflicts.length} branch {conflicts.length===1?'pair':'pairs'}</span>
+            <Icon name={showConflicts?'chevronDown':'chevronRight'} size={16}/>
           </button>}
           {!!otherRisks.length && <button type="button" className="link-quiet overview-other-risks" onClick={()=>goto('health')} title={otherRisks[0].detail}>
             {conflicts.length ? otherRisks.length + (otherRisks.length === 1 ? ' other risk' : ' other risks') : otherRisks[0].title + (otherRisks.length>1?' +'+(otherRisks.length-1):'')}
@@ -705,12 +705,10 @@ export function OverviewView({ scanNotice, inbox,openInbox, resetFilters,
             <span>View checks →</span>
           </button>}
           <div className="kpis" style={{gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,175px),1fr))'}}>
-            <button type="button" className="kpi" onClick={() => goto('coord')}>
-              <span className="label">Requests to review</span>
-              <span className="value">{waiting ?? '—'}</span>
-              <span className="foot">
-                {busy.length ? `${busy.length} working right now` : 'none mid-turn'} · {live.length} open
-              </span>
+            <button type="button" className="kpi" onClick={() => goto('chats')}>
+              <span className="label">Tracked threads</span>
+              <span className="value">{threads.length}</span>
+              <span className="foot">{live.length} open · {busy.length} working</span>
             </button>
             {repo ? (
               <>

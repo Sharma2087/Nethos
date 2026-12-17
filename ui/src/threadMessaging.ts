@@ -7,6 +7,11 @@ export function replyRoute(d: Pick<ThreadDetail, 'session' | 'phase' | 'deliver'
   if (d.phase === 'approval' || d.session.waiting || d.session.closed || d.session.tracking === 'stopped' ||
       d.session.kind !== 'main' || (d.checkoutBranch && d.session.reportedBranch && d.checkoutBranch !== d.session.reportedBranch)) return 'native';
   if (d.session.tool === 'codex' && d.deliver.codexQueue && d.deliver.queue.ok) return 'codex';
+  if (d.session.tool === 'claude' && d.session.live && !d.session.busy && d.phase !== 'working' &&
+      d.session.status?.status !== 'unknown' && !d.session.status?.disagreement && d.deliver.sendTarget) {
+    if (d.deliver.claudeInbox) return 'claude';
+    if (d.deliver.waitForClaude) return 'wait';
+  }
   if (d.deliver.best === 'send' && d.deliver.send.ok) return 'send';
   if (!d.deliver.queue.ok) return 'native';
   if (d.deliver.canEnableSending) return 'enable';
@@ -19,24 +24,44 @@ export interface OutgoingReply {
   started: number;
   previousAskAt?: number;
   revision: number;
-  kind: 'send' | 'codex' | 'uncertain';
+  kind: 'send' | 'codex' | 'claude' | 'uncertain';
+  attempt?: string;
+  codexHash?: string;
+}
+
+export async function codexInputHash(text: string) {
+  // This is extra evidence for inputs longer than the transcript preview.
+  // A browser without Web Crypto can still compare unshortened messages.
+  if (!globalThis.crypto?.subtle) return;
+  const data = new TextEncoder().encode(text.trim());
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
 }
 
 /** A busy flag, a new tool call or an older identical "yes" cannot confirm delivery. */
-export function recordedReply(d: Pick<ThreadDetail, 'lastAsk' | 'lastAskAt'>, outgoing: OutgoingReply) {
+export function recordedReply(d: Pick<ThreadDetail, 'lastAsk' | 'lastAskAt'> & Partial<Pick<ThreadDetail,'deliver'|'messages'>>, outgoing: OutgoingReply) {
+  if (outgoing.attempt) {
+    const receipt = d.deliver?.claudeReceipt;
+    return receipt?.attempt === outgoing.attempt && receipt.recorded;
+  }
+  if (outgoing.codexHash && d.messages) {
+    return d.messages.some(m => m.who === 'you' && m.at !== undefined && m.at >= outgoing.started &&
+      m.at > (outgoing.previousAskAt ?? 0) && m.codexHash === outgoing.codexHash);
+  }
   return !!d.lastAskAt && d.lastAskAt >= outgoing.started && d.lastAskAt > (outgoing.previousAskAt ?? 0)
     && d.lastAsk?.trim() === outgoing.text.trim();
 }
 
 export function deliveryNote(d: Pick<ThreadDetail, 'session' | 'deliver'>, route: ReturnType<typeof replyRoute>, tool: string) {
-  if (route === 'send' || route === 'codex') return '';
+  if (route === 'send' || route === 'codex' || route === 'claude') return '';
+  if (route === 'wait') return 'Claude has this chat open without a verified inbox. Nethos can wait up to 5 minutes while you stay here.';
   if (route === 'queue') return 'Waits for the next check-in. This won’t wake the agent.';
   if (route === 'enable') return 'Applies to all projects. You choose when to send each reply.';
   if (d.session.status?.status === 'unknown' || d.session.status?.disagreement)
-    return `Can’t verify this thread. Check again or reply in ${tool}.`;
+    return d.session.tool === 'claude' ? 'Checking Claude’s session status. Your draft stays here.' : `Can’t verify this thread. Reply in ${tool}.`;
   if (d.session.tool === 'claude' && (d.session.live || d.session.busy))
-    return d.session.busy ? 'Claude is working. Reply there now or check again when it finishes.'
-      : 'This chat is open in Claude. Close it there, then choose Check again.';
+    return d.session.busy ? 'Claude is working. Send will appear when this chat is ready.'
+      : d.deliver.send.why || 'Waiting for Claude to make this chat available. Your draft stays here.';
   if (d.session.tool === 'cursor') return 'Reply in Cursor. Check-in delivery is optional.';
   return d.deliver.send.why || `Open the conversation in ${tool} to reply.`;
 }
@@ -76,7 +101,7 @@ export function previousThreadMessages(detail: Pick<ThreadDetail, 'messages' | '
   if (detail.lastAsk?.trim()) {
     const at = messages.map((message) => message.who).lastIndexOf('you');
     const prompt = { who: 'you' as const, text: detail.lastAsk, at: detail.lastAskAt };
-    if (at >= 0 && represents(messages[at].text, detail.lastAsk)) messages[at] = prompt;
+    if (at >= 0 && represents(messages[at].text, detail.lastAsk)) messages[at] = { ...messages[at], ...prompt };
     else if (at >= 0 && (represents(detail.lastAsk, messages[at].text) ||
       (detail.lastAsk.length >= 2999 && messages[at].text.startsWith(detail.lastAsk.slice(0, 2900))))) {
       messages[at] = { ...messages[at], at: detail.lastAskAt };

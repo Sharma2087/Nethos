@@ -5,7 +5,8 @@ import type { Project } from '../types';
 import { git, pool } from '../util';
 import { CI_PROVIDERS, judgeCommit, explainCiError, readCiToken, type CiRun, type CiTarget, type RunStatus } from './ci';
 import { ciTargets, healthRoutes } from './routes';
-import { baseHealth } from './index';
+import { knownHealth, readBaseCi } from './index';
+import { preferredRepository } from '../repository-choice';
 
 /**
  * CI on branches that haven't merged: the pipeline for each branch's tip commit, and which of its
@@ -49,8 +50,10 @@ export function compareFailures(failing: string[], base: string[]): { sameAsBase
 /** Finished commits never change, so their results are kept; running ones are asked again after a minute. */
 const cache = new Map<string, { at: number; value: Omit<BranchCi, 'branch' | 'pushed'>; settled: boolean }>();
 
-async function failuresOf(p: (typeof CI_PROVIDERS)[number], t: CiTarget, runs: CiRun[], token?: string) {
+async function failuresOf(p: (typeof CI_PROVIDERS)[number], t: CiTarget, runs: CiRun[], current:()=>boolean, token?: string) {
+  if (!current()) return;
   const jobs = await Promise.all(runs.map((r) => p.failedJobs(t, r, token).catch(() => [] as string[])));
+  if (!current()) return;
   const tests = p.failedTests ? await Promise.all(runs.map((r) => p.failedTests!(t, r, token).catch(() => [] as string[]))) : [];
   // A partial read must never establish that every failure also exists on base.
   return {
@@ -60,12 +63,30 @@ async function failuresOf(p: (typeof CI_PROVIDERS)[number], t: CiTarget, runs: C
   };
 }
 
-export async function branchCi(project: Project, branches: string[]): Promise<BranchCi[]> {
+/** A preferred agent connection is not permission to probe a different Direct
+ * remote. Keep each provider's explicit choice, including the no-agent case. */
+export function directBranchTargets(project:Project) {
+  const rows=ciTargets(project).map(target=>({target,access:healthRoutes.route(project,target)}));
+  return rows.filter(row=>{
+    if (row.access.via!=='direct') return false;
+    const peers=rows.filter(r=>r.target.provider===row.target.provider);
+    const preferred=preferredRepository(peers, r=>r.access);
+    return preferred ? row===preferred : !row.access.implicit || !peers.some(r=>!r.access.implicit);
+  }).map(r=>r.target);
+}
+
+export const ciTargetKey = (t: CiTarget) => JSON.stringify([t.provider,t.host,t.project,t.remote]);
+export type VerifiedTips = Map<string, Map<string, string>>;
+
+export async function branchCi(project: Project, branches: string[], verified?:VerifiedTips): Promise<BranchCi[]> {
   const root = project.root;
-  // A base-branch connector is never permission to probe other tips with a token.
-  const targets = ciTargets(project).filter(t=>healthRoutes.route(project,t).via==='direct');
+  const version=healthRoutes.version(project);
+  const targets = directBranchTargets(project).filter(t=>!verified || verified.has(ciTargetKey(t)));
   if(!targets.length)return [];
-  const health = await baseHealth(project).catch(() => undefined);
+  const health = knownHealth(project);
+  const baseSha = project.branches.find(b=>b.name===project.baseBranch)?.head || health?.head?.sha;
+  const bases = new Map<string,ReturnType<typeof readBaseCi>>();
+  const tokens = new Map<string,ReturnType<typeof readCiToken>>();
   const heads = new Map(project.branches.map((b) => [b.name, b.head]));
   const out: BranchCi[] = [];
   // Only share base details within this check so permission changes can be retried.
@@ -75,17 +96,20 @@ export async function branchCi(project: Project, branches: string[]): Promise<Br
   await pool(branches.slice(0, 30), 4, async (branch) => {
     const sha = heads.get(branch);
     if (!sha) return;
-    // Pushed: some CI remote has this exact commit on the branch.
-    let pushed = false;
     for (const t of targets) {
-      const remote = (await git(root, ['rev-parse', '--verify', '-q', `refs/remotes/${t.remote}/${branch}`])).stdout.trim();
-      if (remote === sha) pushed = true;
-    }
-    for (const t of targets) {
+      const current=()=>healthRoutes.version(project)===version && healthRoutes.route(project,t).via==='direct';
+      if (!current()) continue;
+      const remote = verified ? verified.get(ciTargetKey(t))?.get(branch)
+        : (await git(root, ['rev-parse', '--verify', '-q', `refs/remotes/${t.remote}/${branch}`])).stdout.trim();
+      if (!current() || (verified && remote!==sha)) continue;
+      const pushed = remote===sha;
       const p = CI_PROVIDERS.find((x) => x.id === t.provider)!;
-      const ci = health?.ci.find((c) => c.target.host === t.host && c.target.project === t.project);
+      const row: BranchCi = { branch, sha, pushed, label: p.label, verdict: 'none', failing: [], sameAsBase: [], newHere: [], unit: 'jobs' };
+      // Never send an unpublished branch name or its SHA to another repository.
+      if (!remote) { out.push(row); continue; }
+      const ci = health?.ci.find((c) => c.access?.via==='direct' && c.target.host === t.host && c.target.project === t.project);
       const targetKey = t.host + '/' + t.project;
-      const key = JSON.stringify([project.id, healthRoutes.version(project), targetKey, branch, sha, project.baseBranch, health?.head?.sha, ci?.verdict, ci?.current.map(r => r.id)]);
+      const key = JSON.stringify([project.id, root, version, targetKey, branch, sha, remote, project.baseBranch, baseSha, ci?.verdict, ci?.current.map(r => r.id)]);
       const hit = cache.get(key);
       // A settled result (every run on the tip finished) holds for half an hour, since a re-run can
       // change it; anything else (running, or an older commit's run standing in) for a minute.
@@ -93,15 +117,17 @@ export async function branchCi(project: Project, branches: string[]): Promise<Br
         out.push({ branch, pushed, ...hit.value });
         continue;
       }
-      const { token } = await readCiToken(t);
-      const row: BranchCi = { branch, sha, pushed, label: p.label, verdict: 'none', failing: [], sameAsBase: [], newHere: [], unit: 'jobs' };
       const no = refused.get(targetKey);
       if (no) {
         out.push({ ...row, verdict: 'unknown', error: no });
         continue;
       }
+      if (!tokens.has(targetKey)) tokens.set(targetKey,readCiToken(t));
+      const { token } = await tokens.get(targetKey)!;
+      if (!current()) continue;
       try {
-        let runs = await p.runsForSha(t, sha, token);
+        let runs = pushed ? (await p.runsForSha(t, sha, token)).filter(r=>r.sha===sha) : [];
+        if (!current()) continue;
         if (!runs.length) {
           // Nothing for the tip yet: show the branch's last run, marked as older.
           const older = (await p.runs(t, branch, token)).filter((r) => FINAL.has(r.status));
@@ -115,23 +141,28 @@ export async function branchCi(project: Project, branches: string[]): Promise<Br
         row.url = decisive[0]?.url ?? runs[0]?.url;
         row.at = runs[0]?.at;
         if (verdict === 'failing') {
-          const failures = await failuresOf(p, t, decisive, token);
-          const baseRed = ci?.current.filter((r) => r.status === 'failed') ?? [];
+          const failures = await failuresOf(p, t, decisive, current, token);
+          if (!failures || !current()) continue;
+          if (!ci && baseSha && !bases.has(targetKey)) bases.set(targetKey,readBaseCi(project,t,baseSha));
+          const baseCi = ci ?? await bases.get(targetKey);
+          const baseRed = baseCi?.current.filter((r) => r.status === 'failed') ?? [];
           let baseRead = baseFailures.get(targetKey);
           if (!baseRead) {
-            baseRead = failuresOf(p, t, baseRed, token);
+            baseRead = failuresOf(p, t, baseRed, current, token);
             baseFailures.set(targetKey, baseRead);
           }
           const base = await baseRead;
+          if (!base || !current()) continue;
           const useTests = failures.tests.length > 0 && (!baseRed.length || base.tests.length > 0);
           row.unit = useTests ? 'tests' : 'jobs';
           row.failing = useTests ? failures.tests : failures.jobs;
-          if (!failures.complete || !base.complete || ci?.error || !ci?.connected) {
+          if (!failures.complete || !base.complete || baseCi?.error || !baseCi?.connected) {
             row.comparisonIssue = 'Couldn’t compare failures. Check run and job read access for both branches.';
           } else {
             Object.assign(row, compareFailures(row.failing, useTests ? base.tests : base.jobs));
           }
         }
+        if (!current()) continue;
         const { branch: _b, pushed: _p, ...value } = row;
         if (cache.size > 2000) cache.clear();
         const settled = !row.stale && runs.length > 0 && runs.every((r) => FINAL.has(r.status));
@@ -144,6 +175,7 @@ export async function branchCi(project: Project, branches: string[]): Promise<Br
       out.push(row);
     }
   });
+  if (healthRoutes.version(project)!==version || targets.some(t=>healthRoutes.route(project,t).via!=='direct')) return [];
   const order = new Map(branches.map((b, i) => [b, i]));
   return out.sort((a, b) => (order.get(a.branch) ?? 0) - (order.get(b.branch) ?? 0));
 }

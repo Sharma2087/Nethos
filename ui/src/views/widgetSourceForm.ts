@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import type { WidgetHost, WidgetSourceTool, WidgetToolRef } from '../../../src/core/widget-sources/providers';
+import type { WidgetHost, WidgetInventory, WidgetSourceTool, WidgetToolRef } from '../../../src/core/widget-sources/providers';
 import { isTaskScopeArgument, type TaskSample, type TaskBinding } from '../../../src/core/widget-sources/types';
 
 export const hostNames: Record<WidgetHost, string> = { codex: 'Codex', claude: 'Claude Code', cursor: 'Cursor', hub: 'Tools hub' };
@@ -11,6 +11,30 @@ export function requestedHost(ask: string): WidgetHost {
   if (/\bcursor\b/i.test(ask)) return 'cursor';
   if (/\bclaude\b/i.test(ask)) return 'claude';
   return 'codex';
+}
+
+// A hub inventory is local grant metadata. Never probe a provider to fill in a default.
+function services(text: string) {
+  const words = text.replace(/_/g, ' ').toLowerCase();
+  return new Set((words.match(/\b(?:slack|g ?mail|outlook|m365|jira|atlassian|linear|notion|git ?lab|git ?hub|bug ?x)\b/g) ?? [])
+    .map(name => name === 'atlassian' ? 'jira' : name === 'm365' ? 'outlook' : name.replace(' ', '')));
+}
+
+export async function savedWidgetPreference(project: string, ask: string, signal: AbortSignal,
+  list: (project: string, host: 'hub', signal: AbortSignal) => Promise<WidgetInventory>) {
+  if (!project || signal.aborted || /\b(?:claude|codex|cursor|tools? hub|direct)\b/i.test(ask)) return;
+  const names = services(ask);
+  if (names.size !== 1) return;
+  const inventory = await list(project, 'hub', signal);
+  if (signal.aborted || inventory.provider !== 'hub') return;
+  const matches = inventory.tools.filter(t => {
+    if (t.provider !== 'hub' || !t.callable || !t.fingerprint) return false;
+    // The hub exposes its server before account details. A user label alone can be misleading.
+    const source = services(t.description.split(' · ', 1)[0] + ' ' + t.tool.replace(/([a-z])([A-Z])/g, '$1 $2'));
+    const found = source.size ? source : services(t.server);
+    return found.size === 1 && names.has([...found][0]);
+  });
+  if (matches.length === 1) return { inventory, tool: matches[0] };
 }
 
 // Keep familiar requests for local thread and ticket charts on their existing path.

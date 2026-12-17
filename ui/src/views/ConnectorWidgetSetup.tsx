@@ -8,7 +8,7 @@ import { api, type WidgetResult, type WidgetSpec } from '../api';
 import { Spinner } from '../bits';
 import type { WidgetHost, WidgetInventory, WidgetSourceTool, WidgetToolRef } from '../../../src/core/widget-sources/providers';
 import { isTaskScopeArgument, type TaskBinding, type TaskSample } from '../../../src/core/widget-sources/types';
-import { argumentFields, hostNames, matchesSource, readArguments, requestedHost, scalarArguments, snapshotLimit, snapshotValue, sourceFilter, statusLines, suggestedPath, suggestedStatuses, suggestedTool, toolRef, typedArguments, withSavedFields } from './widgetSourceForm';
+import { argumentFields, hostNames, matchesSource, readArguments, requestedHost, savedWidgetPreference, scalarArguments, snapshotLimit, snapshotValue, sourceFilter, statusLines, suggestedPath, suggestedStatuses, suggestedTool, toolRef, typedArguments, withSavedFields } from './widgetSourceForm';
 
 import { localRecipeSpec, type WidgetRecipe } from '../../../src/core/widgets/recipe';
 
@@ -49,8 +49,13 @@ export function ArgumentInput({ field, value, change }: {
   </label>;
 }
 
+export function ConnectorWidgetSetup(props: Props) {
+  // A grant, its filter and any sample belong to one project only.
+  return <WidgetSourceForm key={props.place.id} {...props} />;
+}
+
 /** Each step narrows the read. A changed source or argument invalidates its old sample. */
-export function ConnectorWidgetSetup({ place, ask, prior, share, back, reviewed }: Props) {
+function WidgetSourceForm({ place, ask, prior, share, back, reviewed }: Props) {
   const previous = prior?.connector;
   const scopeFields = previous ?? share?.fields;
   const [host, setHost] = useState<WidgetHost>(previous?.tool.provider ?? requestedHost(ask));
@@ -80,6 +85,24 @@ export function ConnectorWidgetSetup({ place, ask, prior, share, back, reviewed 
   const [busy, setBusy] = useState('');
   const controller = useRef<AbortController>();
   useEffect(() => () => controller.current?.abort(), []);
+  const preference = useRef<AbortController>();
+  const touched = useRef(false);
+  function keepChoice() {
+    touched.current = true;
+    preference.current?.abort();
+  }
+  useEffect(() => {
+    if (prior || share || touched.current) return;
+    const next = new AbortController();
+    preference.current = next;
+    void savedWidgetPreference(place.id, ask, next.signal, api.widgetTools).then(saved => {
+      if (!saved || next.signal.aborted || touched.current) return;
+      setHost('hub');
+      setInventory(saved.inventory);
+      selectTool(saved.tool);
+    }).catch(() => { /* The manual picker stays available if local metadata is unavailable. */ });
+    return () => next.abort();
+  }, [place.id, ask, prior, share]);
 
   async function request(message: string, fn: (signal: AbortSignal) => Promise<void>) {
     controller.current?.abort();
@@ -100,14 +123,15 @@ export function ConnectorWidgetSetup({ place, ask, prior, share, back, reviewed 
     setError('');
   }
   function discover() {
+    const current = host === 'hub' ? tool : undefined;
     setInventory(undefined);
     selectTool();
     void request('Finding connected tools…', async signal => {
       const found = await api.widgetTools(place.id, host, signal);
       if (signal.aborted) return;
       setInventory(found);
-      setFilter(previous && found.tools.some(t => t.server === previous.tool.server) ? previous.tool.server : sourceFilter(found.tools, ask));
-      selectTool(suggestedTool(found.tools, ask, previous?.tool));
+      setFilter(current ? filter : previous && found.tools.some(t => t.server === previous.tool.server) ? previous.tool.server : sourceFilter(found.tools, ask));
+      selectTool(suggestedTool(found.tools, ask, current ?? previous?.tool));
     });
   }
   function setCollection(col: Collection, currentArgs: Record<string, unknown>, fixedRead?: TaskSample['fixedRead']) {
@@ -193,7 +217,7 @@ export function ConnectorWidgetSetup({ place, ask, prior, share, back, reviewed 
     {!manual && !share && !prior && <SavedReads key={place.id} project={place.id}/>}
     <p className="help">{manual ? 'Use a JSON result from your tool. Each update comes from a new import.' : 'Choose where the tool is connected, then match its tasks to ' + place.name + '.'}</p>
     {share && <p className="help">Set this connection’s project and tool filters. Shared field names are suggested when they match your sample. Review the open and finished values before saving.</p>}
-    <fieldset disabled={!!busy}>
+    <fieldset disabled={!!busy} onChangeCapture={keepChoice} onClickCapture={keepChoice} onPointerDownCapture={keepChoice}>
       <div className="wm-source-pick">
         <label><span className="field-identity"><BrandMark name={host} size={15}/>Connection</span>
           <select autoFocus className="field" value={host} onChange={e => {
@@ -204,7 +228,7 @@ export function ConnectorWidgetSetup({ place, ask, prior, share, back, reviewed 
         </label>
         {!manual && <button className="btn" onClick={discover}>{inventory ? 'Check again' : 'Find tools'}</button>}
       </div>
-      {host === 'hub' && <p className="help">These connections use the filters saved in Connected tools. Scheduled refreshes also require permission there.</p>}
+      {host === 'hub' && <p className="help">Uses the filters and refresh permissions saved in Connected tools for {place.name}.</p>}
       {!manual && inventory && <>
         {inventory.message && <p className="help" role="status">{inventory.message}</p>}
         {!available.length && !inventory.message && <p className="help" role="status">No compatible read tools were found in {hostNames[host]}. Check your connection or choose another provider.</p>}

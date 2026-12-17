@@ -37,8 +37,7 @@
   background-color: var(--sky-paper);
 }
 :root[data-sky][data-scheme='dark'] .app { background-color: var(--sky-night); }
-:root[data-sky] .app.side-collapsed { --sky-side: 56px; }
-:root.is-electron[data-sky] .app.side-collapsed { --sky-side: 72px; }
+:root[data-sky] .app.side-collapsed { --sky-side: 0px; }
 :root[data-sky] .app::before {
   content: '';
   position: fixed;
@@ -67,7 +66,7 @@
   border-inline-end: 0;
   box-shadow: none;
 }
-:root[data-sky] :is(.sidebar-foot, .rail-foot) { border-top: 0; }
+:root[data-sky] .sidebar-foot { border-top: 0; }
 :root[data-sky] :is(.sidebar, .header, .project-tabs, .filters) {
   --ink-2: #182337;
   --ink-3: #233048;

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { claudeThreadContext } from './threadContext';
 import type { Session, SessionKind, Turn, TurnQuestion } from '../types';
 import type { ScanReport, SessionSource, SourceContext } from './types';
-import { HOME, clip, clipEnds, clipText, parseJsonLines, pidAlive, readHeadTail, run } from '../util';
+import { HOME, clip, finishExchange, parseJsonLines, pidAlive, readHeadTail, run, turnQuestion } from '../util';
 import { claudeBinary } from '../agent/cli';
 import { allTrails, updateTrails } from './claudeTrail';
 
@@ -133,19 +133,26 @@ interface LiveEntry {
   status?: string;
   waitingFor?: string;
   entrypoint?: string;
+  messagingSocketPath?: string;
+  peerProtocol?: number;
+  startedAt?: number;
+  /** Set only by this reader, never trusted from the file. */
+  registryFile?: string;
+  ambiguous?: boolean;
 }
 
 /** Whether the folder of live-session files could be listed on the last scan. */
 let liveReadable = true;
 let lastReport: ScanReport | undefined;
 
-async function readLive(): Promise<Map<string, LiveEntry & { alive: boolean }>> {
+async function readLive(probe = false): Promise<Map<string, LiveEntry & { alive: boolean }>> {
   const out = new Map<string, LiveEntry & { alive: boolean }>();
   let names: string[] = [];
   try {
     names = await fsp.readdir(LIVE);
-    liveReadable = true;
+    if (!probe) liveReadable = true;
   } catch {
+    if (probe) throw new Error('Claude session status unavailable.');
     liveReadable = false;
     return out;
   }
@@ -156,12 +163,23 @@ async function readLive(): Promise<Map<string, LiveEntry & { alive: boolean }>> 
       if (!e.sessionId) continue;
       const alive = pidAlive(e.pid);
       const prev = out.get(e.sessionId);
-      if (!prev || (alive && !prev.alive)) out.set(e.sessionId, { ...e, alive });
+      if (alive && prev?.alive) prev.ambiguous = true;
+      else if (!prev || (alive && !prev.alive)) out.set(e.sessionId, {
+        ...e, alive, ambiguous:false, registryFile:n === String(e.pid) + '.json' ? path.join(LIVE,n) : undefined,
+      });
     } catch {
+      if (probe) throw new Error('Claude session status unavailable.');
       liveReadable = false; // A partially written file cannot establish that its thread went idle.
     }
   }
   return out;
+}
+
+/** No transcript scan, CLI invocation or connection to the agent. A partial
+ * listing must never look like a conversation was released. */
+export async function claudeLiveState(id: string) {
+  const row = (await readLive(true)).get(id);
+  return row?.alive ? row : undefined;
 }
 
 type Live = Map<string, LiveEntry & { alive: boolean }>;
@@ -588,8 +606,11 @@ export const claudeSource: SessionSource = {
 
   async turn(session) {
     if (!session.transcriptPath) return;
-    const { head, tail } = await readHeadTail(session.transcriptPath, 0, 512 * 1024);
-    return claudeTurn(parseJsonLines(tail || head), childAgentId(session));
+    const limit=512 * 1024;
+    const { tail, size } = await readHeadTail(session.transcriptPath, 0, limit);
+    const turn=claudeTurn(parseJsonLines(tail), childAgentId(session));
+    if (size>limit && !turn.lastAsk) turn.exchangeTruncated=true;
+    return turn;
   },
 
   messages: readMessages,
@@ -606,28 +627,6 @@ const WRAP_UP = 'mcp__ccd_turn__wrap_up';
 const NOTICE = /^\s*<(task-notification|bash-notification|cross-session|local-command-stdout|command-stdout)/;
 
 type Block = { type?: string; id?: string; name?: string; text?: string; tool_use_id?: string; input?: Record<string, unknown> };
-
-function wrapUpQuestion(input: Record<string, unknown> | undefined): TurnQuestion | undefined {
-  const ask = typeof input?.ask === 'string' ? input.ask.trim() : '';
-  if (!ask) return;
-  const actions = Array.isArray(input?.actions) ? (input.actions as { label?: string; action?: string }[]) : [];
-  return { text: ask, options: actions.map((a) => a.label || a.action || '').filter(Boolean) };
-}
-
-function askedQuestion(input: Record<string, unknown> | undefined): TurnQuestion | undefined {
-  const qs = Array.isArray(input?.questions) ? input.questions : [];
-  const text = qs.map(q => typeof q?.question === 'string' ? q.question : '').filter(Boolean).join('\n');
-  if (!text) return;
-  // Never present the first question's alternatives as answers to several questions.
-  const choices = qs.length === 1 && Array.isArray(qs[0]?.options) ? qs[0].options : [];
-  const options: string[] = [], descriptions: string[] = [];
-  for (const choice of choices) {
-    if (typeof choice?.label !== 'string' || !choice.label.trim()) continue;
-    options.push(choice.label);
-    descriptions.push(typeof choice.description === 'string' ? choice.description.trim() : '');
-  }
-  return { text, options, ...(descriptions.some(Boolean) ? { descriptions } : {}) };
-}
 
 /**
  * Where a Claude conversation stands. A turn ends on an assistant message with
@@ -661,7 +660,7 @@ export function claudeTurn(recs: Record<string, unknown>[], agentId?: string): T
       const text = NOTICE.test(raw) ? undefined : userText(r);
       if (!text) continue;
       if (reply) turn.prior = { reply, question, at: replyAt };
-      turn.lastAsk = clipText(text, 3000);
+      turn.lastAsk = text;
       turn.lastAskAt = at;
       reply = question = replyAt = undefined;
       pending.clear();
@@ -674,7 +673,7 @@ export function claudeTurn(recs: Record<string, unknown>[], agentId?: string): T
         if (b.type === 'tool_use' && b.id) {
           calls = true;
           pending.set(b.id, { tool: b.name ?? 'tool', since: at, input: b.input });
-          if (b.name === WRAP_UP) question = wrapUpQuestion(b.input) ?? question;
+          if (b.name === WRAP_UP) question = turnQuestion(b.input, true);
         }
       }
       if (text.trim()) {
@@ -688,14 +687,21 @@ export function claudeTurn(recs: Record<string, unknown>[], agentId?: string): T
     }
   }
   if (background.size) turn.backgroundPending=background.size;
+  // A stop hook records timing, not the result of a native question or plan.
+  // Never turn accompanying prose into a completed question while that form
+  // is outstanding, even if another tool was started alongside it.
+  const outstanding = [...pending.values()];
+  const native = outstanding.findLast(call => call.tool === 'ExitPlanMode') ??
+    outstanding.findLast(call => call.tool === 'AskUserQuestion');
+  if (native) open = true;
   turn.open = open;
-  turn.reply = clipEnds(reply, 8000);
+  finishExchange(turn, reply);
   turn.question = question;
   if (!open) turn.endedAt = replyAt;
-  const last = [...pending.values()].pop();
+  const last = native ?? outstanding.at(-1);
   if (open && last) {
     turn.pending = { tool: last.tool, since: last.since };
-    if (last.tool === 'AskUserQuestion') turn.pending.question = askedQuestion(last.input);
+    if (last.tool === 'AskUserQuestion') turn.pending.question = turnQuestion(last.input);
     if (last.tool === 'ExitPlanMode') turn.pending.plan = true;
   }
   return turn;

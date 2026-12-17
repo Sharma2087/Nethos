@@ -4,10 +4,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ConflictPair } from '../../../src/core/record/conflict-review';
 import type { MergeAdvice, ReviewContext } from '../../../src/core/record/merge-review';
+import { preferredRepository } from '../../../src/core/repository-choice';
 import { api } from '../api';
 import { Spinner } from '../bits';
 import { Icon } from '../icons';
 import { threadDrafts } from '../threadDrafts';
+import { CombinedCiAction } from './CombinedCi';
 
 type Side = 'left'|'right';
 export function SourceDraft({pair,side,id,openThread,text,label}:{pair:ConflictPair;side:Side;id:string;
@@ -38,13 +40,20 @@ export function ConflictResolution({facts,advice,openThread}:{facts:ReviewContex
     const ctl=new AbortController();request.current=ctl;setBusy(action);setError('');
     setStatus(previous=>previous && {...previous,ci:undefined});
     try {
-      const next=await api.resolution(pair,action,ctl.signal,remote);
-      if (!ctl.signal.aborted) {setStatus(next);setRemote(r=>next.remotes.includes(r)?r:next.remotes[0]??'');}
+      const expected=action==='check-ci' && w ? {sha:w.sha,branch:w.branch} : undefined;
+      const next=await api.resolution(pair,action,ctl.signal,remote,source?.key,expected);
+      if (!ctl.signal.aborted) {
+        setStatus(next);
+        const preferred=preferredRepository(next.sources,s=>s);
+        const retained=next.sources.find(s=>s.key===source?.key);
+        setRemote(retained?.remote ?? preferred?.remote ?? (next.remotes.length===1?next.remotes[0]:''));
+      }
     } catch(e) {if(!ctl.signal.aborted){setError((e as Error).message);setStatus(undefined);}}
     finally {if(!ctl.signal.aborted)setBusy('');}
   }
   useEffect(()=>{void read('resolution');return ()=>request.current?.abort();},[pair]);
   const w=status?.workspace, ci=status?.ci;
+  const source=status?.sources.find(s=>s.remote===remote);
   const handoff=w && [
     'Work only in the separate integration checkout at '+w.path+'. If this checkout is inaccessible, stop and ask. Leave both original checkouts and branches untouched.',
     'Inputs: '+pair.left.branch+' @ '+pair.left.head+' and '+pair.right.branch+' @ '+pair.right.head+'.',
@@ -64,9 +73,15 @@ export function ConflictResolution({facts,advice,openThread}:{facts:ReviewContex
         {copyState && <small role="status">{copyState}</small>}</div><small>HEAD <code>{w.sha.slice(0,12)}</code></small>
       {openThread && handoff && w.state!=='combined' && <div className="mr-handoffs">{facts.sources.filter(s=>s.kind==='thread' && s.threadId && s.replyEligible).map(s=><SourceDraft key={s.id} id={s.threadId!} side={s.side} pair={pair} text={handoff} openThread={openThread} label={'Draft resolution for '+s.label}/>)}</div>}
       <div className="mr-actions"><button className="btn small" disabled={!!busy} onClick={()=>void read('resolution')}>Refresh checkout</button>
-        {w.state==='combined' && !!status?.remotes.length && <><select aria-label="CI remote" className="field" value={remote} disabled={!!busy} onChange={e=>{setRemote(e.target.value);setStatus({...status,ci:undefined});}}>{status.remotes.map(r=><option key={r}>{r}</option>)}</select>
-          <button className="btn small" disabled={!!busy} onClick={()=>void read('check-ci')}>Check combined CI · Direct</button></>}</div>
-      {ci ? <p className="mr-ci" data-state={ci.state} role="status"><Icon name={ci.state==='passed'?'check':'activity'} size={15}/>{ciLabels[ci.state]} · {ci.remote} · {ci.sha.slice(0,12)} · {new Date(ci.at).toLocaleTimeString()}</p> : <small>Tests unverified.{w.state==='combined' && (status?.remotes.length?' CI can see this commit once it exists on the selected remote.':' No GitHub or GitLab CI remote is available for this project.')}</small>}
+        {w.state==='combined' && status && status.sources.length>1 && <select aria-label="CI remote" className="field" value={remote} disabled={!!busy} onChange={e=>{setRemote(e.target.value);setStatus({...status,ci:undefined});}}>
+          <option value="" disabled>Choose repository</option>
+          {status.sources.map(s=><option key={s.key} value={s.remote}>{s.remote} · {s.repository}</option>)}
+        </select>}
+        {w.state==='combined' && source && <CombinedCiAction source={source} branch={w.branch} disabled={!!busy} onCheck={()=>void read('check-ci')}/>}</div>
+      {ci ? <p className="mr-ci" data-state={ci.state} role="status"><Icon name={ci.state==='passed'?'check':'activity'} size={15}/>{source?.pushOnly && 'Push runs · '}{ciLabels[ci.state]} · {ci.remote} · {ci.sha.slice(0,12)} · {new Date(ci.at).toLocaleTimeString()}</p>
+        : w.state!=='combined' ? <small>Tests unverified.</small>
+        : !status?.sources.length ? <small>No GitHub or GitLab CI remote is available for this project.</small>
+        : source && source.via!=='local' && (source.via==='direct' || w.branch) && <small>Checks {source.via==='direct'?'this commit':<code>{w.branch}</code>} on {source.repository}. Nothing is pushed.</small>}
     </> : status && <><p>Create a separate checkout to work through conflicts. Draft instructions for a linked thread or inspect it yourself. Your branches stay unchanged.</p>
       <button className="btn small" disabled={!!busy} onClick={()=>void read('prepare')}>Prepare integration checkout</button></>}
     {busy && <p role="status" className="mr-wait"><Spinner/>{busy==='prepare'?'Preparing the checkout…':busy==='check-ci'?'Reading CI for the combined commit…':'Checking the checkout…'}</p>}

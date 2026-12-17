@@ -114,7 +114,7 @@ test('every guide page and contextual lesson is reachable with complete, fiction
   const plan = tutorialsFor('plan');
   assert.equal(plan[preferredLesson(plan, 'merge')].path, 'Merge order');
   assert.equal(preferredLesson(plan, 'workThreads'), 0);
-  assert.equal(tutorialsFor('threads')[0].page, 'coordinate');
+  assert.equal(tutorialsFor('threads')[0].page, 'chats');
   assert.equal(tutorialsFor('workThreads')[0].page, 'work');
   assert.deepEqual(tutorialsFor('trackers').map(t => t.path),
     ['Trackers', 'Trackers → Jira', 'Trackers → Linear', 'Trackers → Planning documents']);
@@ -135,6 +135,8 @@ test('each info example shows evidence immediately without actions or a player',
     assert.doesNotMatch(visual, /<(button|input|video|iframe|script|a)\b/, id);
     assert.ok(visual.replace(/<[^>]+>/g,'').length > 20, id);
   }
+  assert.match(visuals.get('home')!, /Waiting on you.*older clients.*feature\/api-compat.*HARBOR-8/);
+  assert.match(visuals.get('loop')!, /Auto-answer.*legacy client fixture.*Needs you/);
   assert.match(visuals.get('context')!, /Received.*Awaiting check-in/);
   assert.match(visuals.get('sprint')!, /HARBOR-7.*Blocked by.*HARBOR-8.*error.message/);
   assert.match(visuals.get('health')!, /src\/errors.ts.*API v2.*code.*Mobile.*message/);
@@ -147,6 +149,13 @@ test('each info example shows evidence immediately without actions or a player',
 
 test('the local handbook matches the current page, a chosen topic and an unknown question', async () => {
   const { handbookAnswer } = await import('../src/core/guide-handbook');
+  const switcher = handbookAnswer('How do I switch projects?', 'home');
+  assert.equal(switcher.destination, 'projects');
+  assert.match(switcher.answer, /All projects.*⌘K/);
+  assert.match(handbookAnswer('How do I hide the sidebar?', 'home').answer, /Hover over the sidebar button.*click the button/);
+  const focus = handbookAnswer('Can I focus on one thread?', 'overview');
+  assert.equal(focus.destination, 'chats');
+  assert.match(focus.answer, /Hide thread details[\s\S]+Back to restore/);
   assert.equal(handbookAnswer('What can I do here?','coord').destination,'coordinate');
   assert.equal(handbookAnswer('How do I change the theme?','home').destination,'settings');
   assert.equal(handbookAnswer('How do I make a workflow graph?', 'home').destination, 'coordinate');
@@ -212,7 +221,7 @@ test('directions use the requested destination, real control labels and linked a
     ['How do I track a local Jira document?', 'plan', 'Browse Markdown files'],
     ['Where is the open tickets by feature view?', 'widgets', 'Breakdown'],
     ['How do I get guided setup?', 'coordinate', 'Apply to draft'],
-    ['How can I change the review order?', 'coordinate', 'Review next'],
+    ['How can I change the review order?', 'chats', 'Review next'],
     ['What changed since my last review?', 'coordinate', 'Mark reviewed'],
     ['How do I verify a counterexample?', 'plan', 'Record manual result'],
     ['Where can I check whether both older and newer clients still work?', 'plan', 'Combined checks'],
@@ -224,7 +233,16 @@ test('directions use the requested destination, real control labels and linked a
     ['How can I check my agents on my phone?', 'settings', 'Away access'],
     ['How do I play a tutorial?', 'home', 'Guide → Tutorials'],
     ['How do I replay the walkthrough?', 'settings', 'Take a walkthrough'],
-    ['How do I set up a project loop?', 'coordinate', 'Set up workflow'],
+    ['How do I set up a project loop?', 'coordinate', 'New loop'],
+    ['What is the difference between a loop goal and a rule?', 'coordinate', 'How replies work'],
+    ['Can I collect answers without sending?', 'coordinate', 'Only you can send'],
+    ['How do I auto-answer a question?', 'coordinate', 'Start automatic replies'],
+    ['Does Auto-answer match paraphrases?', 'coordinate', '90% (default)'],
+    ['How does rule matching work?', 'coordinate', 'two reviews at 90% or higher'],
+    ['Can I reply without a rule?', 'coordinate', 'Both count toward the 12 reviews'],
+    ['Can the loop choose between options?', 'coordinate', 'Two reviews must each reach 90%'],
+    ['How can I refine a rule?', 'coordinate', 'Saved rules → Use rule'],
+    ['What happened overnight?', 'home', 'Activity → Needs you'],
   ] as const) {
     const result=handbookAnswer(question,'home');
     assert.equal(result.destination,topic);
@@ -272,7 +290,7 @@ test('the examples printed in the manual open the right task and give numbered l
     ['home','Explore sample workspace'], ['home','Copy agent guide'], ['tools','Set up an agent'],
     ['home','Waiting on you'], ['coordinate','Shared context'], ['coordinate','Waiting for reply'],
     ['coordinate','AGENTS.md'], ['health','Branch overlap'], ['plan','Merge order'],
-    ['usage','Refresh usage'], ['settings','Background checks'], ['coordinate','Intelligent integration'],
+    ['usage','Refresh usage'], ['settings','Background checks'], ['plan','Watch or test two branches'],
     ['health','Review both branches'],
     ['widgets','Create preview'], ['widgets','Copy configuration'], ['notifications','Notification preferences'],
     ['settings','Away access'],
@@ -335,12 +353,30 @@ test('the project guide routes decisions, cleanup and branch inspection to their
   const { articleText } = await import('../src/core/guide-handbook');
   const { tutorialsFor } = await import('../ui/src/views/tutorials');
   assert.match(articleText('work'),/Project → Branches/);
-  assert.match(articleText('coordinate'),/Review queue/);
+  assert.match(articleText('coordinate'),/Project loops/);
+  assert.doesNotMatch(articleText('coordinate'),/Review queue/);
+  assert.match(articleText('chats'),/Review next/);
   assert.match(articleText('overview'),/Merge conflicts above Project details/);
-  assert.equal(tutorialsFor('threads')[0].path,'Review queue');
+  assert.equal(tutorialsFor('threads')[0].path,'Needs you');
   assert.equal(tutorialsFor('timeline')[0].path,'History');
   assert.equal(tutorialsFor('decisions')[0].path,'History → Replies to questions');
-  assert.equal(tutorialsFor('review')[0].path,'Review old threads');
+  assert.equal(tutorialsFor('review')[0].path,'Inspect threads');
+  assert.equal(tutorialsFor('merge')[1].path,'Merge order → Watch or test two branches');
+  const loopLessons = tutorialsFor('loop').flatMap(item=>item.steps.map(step=>step[1]));
+  for (const step of ['Example question','Needs you','Use rule','Allow replies based on the goal','How replies work'])
+    assert.ok(loopLessons.includes(step),step);
+});
+
+test('goal help distinguishes the recommended shortcut from the option that preserves evidence', async () => {
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { TutorialScene } = await import('../ui/src/views/TutorialScene');
+  const { tutorialsFor, exampleId } = await import('../ui/src/views/tutorials');
+  const lesson = tutorialsFor('loop').find(item => exampleId(item)==='goalReply')!;
+  const scene = (step:number) => renderToStaticMarkup(TutorialScene({lesson,step}));
+  assert.match(scene(0), /audit evidence for every retry/);
+  assert.match(scene(1), /Summary only.*Recommended.*Local report/);
+  assert.match(scene(2), /Codex chose B.*Record each retry/);
+  assert.match(lesson.steps[2][3], /90%.*regardless of the rule setting.*Open thread/);
 });
 
 test('Sprint help explains the blocker without changing project scope or setup', async () => {

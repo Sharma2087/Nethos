@@ -69,7 +69,14 @@ async function context(i: DraftInput): Promise<string> {
   if (t.reply) lines.push('', '## Its message to you', t.reply);
   const q = t.pending?.question ?? t.question;
   lines.push('', '## The question', questionText(t));
-  if (q?.options.length) lines.push(`Options it offered: ${q.options.join(' | ')}`);
+  if (q?.incomplete) lines.push('This form is incomplete. Ask the owner to inspect the original question.');
+  else if (q?.options.length) {
+    lines.push(q.multiSelect ? 'Options it offered (multiple selections allowed)' : 'Options it offered');
+    q.options.forEach((label, i) => {
+      const description = q.descriptions?.[i];
+      lines.push(JSON.stringify({label, description:description || undefined, recommendedByAgent:q.recommended === i || undefined}));
+    });
+  }
   const excerpt = await i.engine.sessionExcerpt(s.id, 5000).catch(() => '');
   if (excerpt) lines.push('', '## Recent conversation (oldest first)', excerpt);
   const g = readGuidance(project);

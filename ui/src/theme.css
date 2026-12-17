@@ -106,11 +106,7 @@
   --card-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 4px 16px rgb(0 0 0 / 15%);
 }
 :root[data-glass] body {
-  background:
-    radial-gradient(ellipse at 4% 5%, #edc7b6 0%, transparent 48%),
-    radial-gradient(ellipse at 100% 25%, #d7e4db 0%, transparent 48%),
-    radial-gradient(ellipse at 68% 100%, #e8d7c4 0%, transparent 50%),
-    var(--bg);
+  background: linear-gradient(155deg, #ebe5db 0%, #f2eee6 38%, var(--bg) 84%);
 }
 :root[data-glass][data-scheme='dark'] body {
   /* A soft reflection keeps glass distinct without tinting the workspace. */
@@ -123,7 +119,6 @@
 :root[data-glass] .home-add,
 :root[data-glass] .modal,
 :root[data-glass] .drawer,
-:root[data-glass] .rail-tip,
 :root[data-glass] .toast {
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
@@ -133,13 +128,43 @@
 .app {
   grid-template-columns: 264px 1fr;
 }
-.app.side-collapsed {
-  grid-template-columns: 56px 1fr;
+/* The toggle stays beside the window controls in all three states. */
+.side-host {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
 }
-/* Folded, the rail still holds the window's three buttons. */
-.is-electron .app.side-collapsed {
-  grid-template-columns: 72px 1fr;
+.side-host > .sidebar { height: 100%; }
+.side-host > .sidebar[hidden] { display: none; }
+.app.side-collapsed { grid-template-columns: minmax(0, 1fr); }
+.app.side-collapsed .side-host {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  z-index: 8;
 }
+.app.side-collapsed .side-host.side-peek {
+  width: min(264px, 100vw);
+  height: 100%;
+}
+.app.side-collapsed .side-peek .sidebar {
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+  box-shadow: 6px 0 24px rgb(0 0 0 / 12%);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  -webkit-app-region: no-drag;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .side-peek .sidebar { animation: sidebar-appear 100ms ease-out; }
+  @keyframes sidebar-appear { from { opacity: .9; } }
+}
+.app.side-collapsed .main > .header {
+  min-height: 52px;
+  padding-inline-start: 56px;
+}
+.is-electron .app.side-collapsed .main > .header { padding-inline-start: 124px; }
 .loading {
   background: transparent;
 }
@@ -157,12 +182,12 @@
 .sidebar-top {
   height: 52px;
   margin-bottom: 4px;
-  padding: 0 10px 0 16px;
-  gap: 10px;
+  padding: 0 8px 0 56px;
+  gap: 6px;
   flex: none;
 }
 .is-electron .sidebar-top {
-  padding-left: 76px;
+  padding-left: 120px;
 }
 .logo {
   flex: none;
@@ -170,9 +195,7 @@
   height: 23px;
   background: url('./assets/threads.svg') center / contain no-repeat;
 }
-.is-electron .sidebar:not(.rail) .sidebar-top {
-  gap: 6px;
-}
+.sidebar-top .logo { width: 20px; height: 20px; }
 .brand {
   display: flex;
   flex-direction: column;
@@ -184,17 +207,14 @@
   font-weight: 650;
   letter-spacing: -0.015em;
 }
-.brand span {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--ink-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+.is-electron .side-toggle { left: 80px; }
 .side-toggle {
-  width: 30px;
-  height: 30px;
+  position: absolute;
+  z-index: 1;
+  left: 12px;
+  top: 10px;
+  width: 32px;
+  height: 32px;
   flex: none;
   border-radius: 9px;
   display: grid;
@@ -209,8 +229,15 @@
   background: var(--hover);
   color: var(--ink);
 }
+.side-find {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 10px 6px 12px;
+}
 .side-search {
-  margin: 0 12px 6px;
+  flex: 1;
+  min-width: 0;
   height: 36px;
   display: flex;
   align-items: center;
@@ -220,7 +247,6 @@
   background: var(--panel-2);
   border: 1px solid var(--line);
   color: var(--ink-3);
-  flex: none;
   cursor: text;
 }
 .side-search:focus-within {
@@ -256,8 +282,9 @@
 }
 .side-label {
   padding: 16px 10px 6px;
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: normal;
 }
 .proj {
   gap: 10px;
@@ -389,66 +416,9 @@ button.switch.on > span {
   transform: translateX(15px);
 }
 .switch:focus-visible,
-.rail-btn:focus-visible,
 .side-toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-/* ---- The folded rail: a column of icons on the left edge ---- */
-.sidebar.rail .sidebar-top,
-.is-electron .sidebar.rail .sidebar-top {
-  height: 52px;
-  margin-bottom: 0;
-  padding: 0;
-  justify-content: center;
-}
-.rail-items {
-  gap: 6px;
-  padding: 6px 0 10px;
-}
-.rail-foot {
-  padding-top: 10px;
-}
-.rail-btn {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  border: 0;
-  color: var(--ink-2);
-  transition: background 0.12s, color 0.12s;
-}
-.rail-btn:hover {
-  background: var(--hover);
-}
-.rail-btn.sel {
-  background: var(--sel-bg);
-  box-shadow: var(--sel-edge);
-  border: 0;
-  color: var(--ink);
-}
-.rail-btn .icon {
-  width: 18px;
-  height: 18px;
-}
-/* Projects are tiles, so they read apart from the actions above and below. */
-.rail-proj {
-  width: 32px;
-  height: 32px;
-  margin: 2px 0;
-  border-radius: 9px;
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  background: var(--hover);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-.rail-proj.sel {
-  box-shadow: inset 0 0 0 1.5px var(--accent);
-}
-.rail-proj .rail-dot {
-  right: -2px;
-  top: -2px;
 }
 
 /* ---- Sections of the sidebar fold under their label ---- */
@@ -515,40 +485,6 @@ button.switch.on > span {
     transition: none;
   }
 }
-.rail-dot {
-  right: 5px;
-  top: 5px;
-  width: 7px;
-  height: 7px;
-  box-shadow: 0 0 0 2px var(--panel);
-}
-.rail-badge {
-  right: -2px;
-  top: -2px;
-  background: var(--hot);
-  box-shadow: 0 0 0 2px var(--panel);
-}
-.rail-sep {
-  width: 20px;
-  height: 2px;
-  border-radius: 2px;
-  margin: 3px 0;
-}
-.rail-tip {
-  position: fixed;
-  z-index: 60;
-  transform: translateY(-50%);
-  padding: 6px 11px;
-  border-radius: 10px;
-  background: var(--overlay);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
 /* ---- Header, tabs, filters ---- */
 .header {
   background: transparent;
@@ -1082,7 +1018,7 @@ button.home-sum:hover { text-decoration: underline; text-underline-offset: 3px; 
   border-color: var(--line-strong);
 }
 .project-header { height: auto; min-height: 52px; padding-block: 8px; flex-wrap: wrap; gap: 8px 12px; }
-.project-header h1 { max-width: 36%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.project-header h1 { line-height: 36px; max-width: 36%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .project-header-actions { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
 .project-base, .project-actions { position: relative; }
 .project-base { max-width: min(36%, 280px); }

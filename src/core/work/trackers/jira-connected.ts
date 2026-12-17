@@ -4,6 +4,9 @@
 import { createHash } from 'node:crypto';
 import { jiraHost, search, type JiraClient } from '../../follow/jira';
 import { jiraDirectory } from '../../follow/jira-directory';
+import { readFollow } from '../../follow/file';
+import { sourceDefaults } from '../../follow/defaults';
+import type { SourceDefault } from '../../follow/types';
 import { object } from '../../widget-sources/provider-schema';
 import type { TrackerConfig, TrackerContext, TrackerFeature, TrackerTicket } from './types';
 import type { TrackerSetupOptions } from './action-types';
@@ -45,16 +48,24 @@ export function connectedJiraConfig(c: TrackerConfig): TrackerConfig {
     jiraBoard: jiraBoardId(c.jiraBoard, [projects], 'current'), periods: 'current', ticketAccess: 'read' };
 }
 
-export async function connectedOptions(client: JiraClient, config: TrackerConfig): Promise<TrackerSetupOptions> {
-  const list = await jiraDirectory(client, String(config.site || ''));
+export async function connectedOptions(client: JiraClient, config: TrackerConfig, inbox?: SourceDefault): Promise<TrackerSetupOptions> {
+  const hint = !config.site && inbox?.kind === 'codex' && inbox.scope?.service === 'jira' ? inbox.scope : undefined;
+  const list = await jiraDirectory(client, String(config.site || ''), undefined, hint?.site);
   const { sites, site, projects, complete, note } = list;
   const connector = jiraConnectorIdentity(client, site || '');
   const diagnostics = note ? [{code: 'JIRA_DIRECTORY', message: note}] : [];
-  return { projects, teams: [], versionsByProject: {}, complete, diagnostics, jiraDirectory: { sites, site, connector } };
+  // A stale or ambiguous saved choice must not silently become a name match.
+  const inboxProject = hint && complete && site === 'https://' + hint.site && projects.some(p => p.key === hint.key)
+    ? hint.key : null;
+  return { projects, teams: [], versionsByProject: {}, complete, diagnostics,
+    jiraDirectory: { sites, site, connector, ...(inbox && !config.site && { inboxProject }) } };
 }
 
 export function connectedJiraOptions(ctx: TrackerContext) {
-  return jiraHost(ctx.project.root, undefined, client => connectedOptions(client, ctx.config));
+  // Only inspect saved views during explicit setup, never on a scheduled sync.
+  const inbox = !ctx.config.site && ctx.project.slug
+    ? sourceDefaults(readFollow(ctx.project, { readOnly:true })).jira : undefined;
+  return jiraHost(ctx.project.root, undefined, client => connectedOptions(client, ctx.config, inbox));
 }
 
 function page(result: unknown, project: string) {

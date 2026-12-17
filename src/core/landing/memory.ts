@@ -6,6 +6,9 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from '../settings';
 import type { Project } from '../types';
+import { healthRoutes } from '../health/routes';
+import { forgeTargets } from './gitlab';
+import { sameSource } from './source';
 import {
   currentObservation,
   needsBaseReview,
@@ -37,9 +40,11 @@ export function landingBrief(
     // Undefined is an explicit project-wide Ask. Unidentified or unrelated lanes get the objective only.
     if (branch !== undefined && !state.policy.order.includes(branch)) return goal;
     const parts = [goal || 'Landing goal · Unspecified', 'Order · ' + state.policy.order.join(' → ')];
+    const target = state.policy.forge && forgeTargets(project).find(t => t.key === state.policy.forge)?.target;
     if (
       o &&
       !state.error &&
+      (!state.policy.forge || target && sameSource(state.source, healthRoutes.route(project, target))) &&
       !threadAdviceExpired(o, now) &&
       currentObservation(o, state.policy, now) &&
       sameInputs(project, o)

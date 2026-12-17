@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { homeActivity } from '../ui/src/homeActivity';
 import { decisionSnippet, home } from '../src/core/home';
 import type { Coordinator } from '../src/core/coord';
 import type { Engine } from '../src/core/engine';
@@ -35,4 +36,22 @@ test('Home distinguishes disabled and unreadable sources from an observed zero',
   assert.equal(await view([off, off]), 'off');
   assert.equal(await view([off, missing]), 'unavailable');
   assert.equal(await view([{ ok: true, detail: '0 threads' }, off]), undefined);
+});
+
+test('Home starts with a decision, respects a selected filter and falls back when it clears', () => {
+  const counts = {recent:8, waiting:2, messages:0, working:1, merge:0, health:1};
+  assert.equal(homeActivity(counts, undefined, 'combined').current, 'waiting');
+  assert.equal(homeActivity(counts, 'recent', 'combined').current, 'recent');
+  assert.equal(homeActivity(counts, 'health', 'combined').current, 'health');
+  assert.equal(homeActivity({...counts,waiting:0}, 'waiting', 'combined').current, 'recent');
+  assert.equal(homeActivity({...counts,waiting:0}, undefined, 'requests').current, undefined);
+});
+
+test('A separate Needs you section keeps its own rows and a reachable shortcut when it is the only activity', () => {
+  const counts = {recent:0, waiting:1, messages:0, working:0, merge:0, health:0};
+  const shortcuts = homeActivity(counts, 'waiting', 'activity');
+  assert.equal(shortcuts.current, undefined);
+  assert.deepEqual(shortcuts.available, [['waiting','Waiting on you',1]]);
+  assert.equal(homeActivity({...counts,working:1}, 'waiting', 'activity').current, 'working');
+  assert.equal(homeActivity({...counts,recent:2}, 'recent', 'requests').current, 'waiting');
 });

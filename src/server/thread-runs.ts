@@ -47,8 +47,14 @@ export function threadRuns(dir:string, engine:Engine, coord:Coordinator, board:L
       if (!item || item.status!=='open' || item.kind!=='asked' || item.question.trim()!==o.member.question ||
           detail.deliver.queued.some(m=>m.status==='queued') || detail.session.projectId!==o.member.project)
         throw Error('The waiting question changed.');
-      const rev=await git(o.cwd,['rev-parse','--verify','HEAD^{commit}'],3000);
-      if (rev.code || rev.stdout.trim()!==o.head) throw Error('The commit changed.');
+      const [rev,branch,tracked]=await Promise.all([
+        git(o.cwd,['rev-parse','--verify','HEAD^{commit}'],3000),
+        git(o.cwd,['symbolic-ref','--quiet','HEAD'],3000),
+        git(o.cwd,['diff','--quiet','--no-ext-diff','HEAD','--'],5000),
+      ]);
+      if (rev.code!==0 || rev.stdout.trim()!==o.head || branch.code!==0 ||
+          branch.stdout.trim()!=='refs/heads/'+o.member.branch || tracked.code!==0)
+        throw Error('The checkout or tracked files changed.');
       const baseline=engine.snapshot && coord.editingQuestion(engine.snapshot,thread);
       if (!baseline) throw Error('Check the recipient.');
       return dispatch<'requested'|'queued'>(thread,async check=>{

@@ -316,7 +316,7 @@ export async function withCodexChecks<T>(cwd: string, visit: (
       const name = String(tool.name);
       const key = server.name + '/' + name;
       options.delete(key);
-      if (!/^(?:(?:gitlab[._])?(?:list_pipelines|list_project_pipelines|get_project)|(?:github[._])?(?:actions_list|list_workflow_runs|fetch_commit_workflow_runs|get_repo))$/.test(name)
+      if (!/^(?:(?:gitlab[._])?(?:list_pipelines|list_project_pipelines|get_project|list_branches|list_merge_requests|get_merge_request|get_pipeline|list_work_items)|(?:github[._])?(?:actions_list|list_workflow_runs|fetch_commit_workflow_runs|get_repo|list_issues))$/.test(name)
         || server.runtimeStatus !== 'connected' || server.authStatus === 'notLoggedIn' || server.toolsError
         || !object(tool.annotations) || tool.annotations.readOnlyHint !== true || tool.annotations.destructiveHint === true
         || !object(tool.inputSchema) || !supportedWidgetInput(tool.inputSchema)) return;

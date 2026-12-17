@@ -67,7 +67,7 @@ function BackgroundChecks({ overview, current, interval }: { overview: Overview;
       <option value="">Choose a project…</option>
       {overview.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
     </select>
-    {selected && <div className="help">{interval ? 'Saved scan interval · ' + interval + ' seconds' : 'Manual scans · A watch refreshes local data every 3 minutes'} · Stop a watch here or in Coordinate → Project loop.</div>}
+    {selected && <div className="help">{interval ? 'Saved scan interval · ' + interval + ' seconds' : 'Manual scans · A watch refreshes local data every 3 minutes'} · Stop a watch here or in Plan → Merge order.</div>}
     {error ? <p role="alert">{error} <button type="button" className="btn small" onClick={() => setRetry(retry+1)}>Retry</button></p>
       : project ? <IntegrationDesk key={project.id} project={project} background />
         : selected && <span role="status">Reading branches…</span>}

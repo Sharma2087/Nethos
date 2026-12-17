@@ -1,4 +1,4 @@
-# Harbor walkthrough
+# Harbor walkthrough · Unblock an API rollout
 
 **Should older clients keep the original error format in API v2?** Codex is waiting for your answer. Claude is testing compatibility, and Cursor has the migration guide ready. Nethos shows all three conversations together so you can go straight to the decision.
 
@@ -8,14 +8,12 @@ Choose **Guide → Take a walkthrough** to replay the first launch. Jump to any 
 
 1. **Try a sample reply.** With Codex selected in **Threads**, open the draft for `feature/api-compat` and check the issue, HARBOR-8. Edit the answer, choose **Queue sample answer**, then **Simulate check-in**. Choose **Back to tour** to leave practice. No real conversation changes.
 2. **See overnight rules.** Compare the two questions. Claude’s test fixture matches the saved rule. The reviewer agrees and the required Docker test passes. The same rule cannot decide the API contract for Codex.
-3. **Review the morning log.** Select the test to check its result. Select the reply to see the message that appeared in Claude. Check the next turn for actual progress.
+3. **Review the morning log.** Activity opens on the Codex question that still needs you. Select Claude’s confirmed reply to see the Docker result and the matching message together. In a real thread, check the next turn for progress.
 4. **Trace the Jira blocker.** Preview the comment for HARBOR-8. Choose **Open sample sprint**, open HARBOR-7, and follow **Blocked by** to HARBOR-8. **Open Codex question** takes you back to the original decision.
 
 For instructions on a real Jira update, choose **Back to tour** and the circled **i** beside **Plan → Sprint**. Expand **How it works** and select **Post a verified milestone to Jira**. Press **Escape** to return to the tour.
 
-![The sample loop matches a prewritten reply about legacy clients. The second question needs its owner.](field-guide/images/tour-loops.png)
-
-To try this on your own work, start in [Home → Loops](loop-runs.md) with **Monitor**. Automatic replies require sending to be enabled, a reviewed scope, an exact rule and a successful review. You can require an isolated test. For [Jira updates](../ui/public/Nethos-Manual.md#update-jira-from-a-thread), enable writes on the direct Jira connection and confirm the issue. Posting future milestones and moving a ticket to Done are separate choices.
+To try this on your own work, start in [Home → Loops](loop-runs.md) with **Monitor**. Choose **Collect answers** for drafts you review in the morning. To let Claude receive your fixture answer, enable sending and choose **Auto-answer**. A rule can match by meaning or exact wording. Review each recipient and any required test before starting. For [Jira updates](../ui/public/Nethos-Manual.md#update-jira-from-a-thread), enable writes on the direct Jira connection and confirm the issue. Posting future milestones and moving a ticket to Done are separate choices.
 
 ## Practice without connecting a tool
 
@@ -62,7 +60,7 @@ The sample ends here. The remaining examples use actual project controls. Review
 
 **Working alone?** Open your repository and check the target beside its name. In **Threads**, search for the branch and select the conversation. If the request came from a subthread, use **Parent thread** for context, then return to the original request. You can stop here.
 
-**Several agents on one release?** Open **Coordinate → Review queue**. Expand the question that affects the other branches. When the answer is settled, find it in **History → Replies to questions**. For replies sent through Nethos, **Share with project…** lets you review the wording before sharing. **Shared context → Set goal** records the constraint, for example “Old clients must still sign in.” Use **Ask a thread** only when you want to queue a request for a connected agent. [Follow the check-ins](shared-context.md).
+**Several agents on one release?** In **Threads → Needs you**, open the question and check **Context** for dependencies. After replying, find your answer in **Coordinate → History → Replies to questions**. For replies sent through Nethos, **Share with project…** lets you review the wording before sharing. **Shared context → Set goal** records the constraint, for example “Old clients must still sign in.” Use **Ask a thread** only when you want to queue a request for a connected agent. [Follow the check-ins](shared-context.md).
 
 **Using Jira?** Choose **Connected tools → Show for** and pick the project. For sprint tracking, open **Plan → Trackers → Add source → Jira**. Choose **Find projects in Codex** or **Use Jira API**, then confirm the project and board. A saved active-sprint scope follows the next sprint on refresh. [Check the scope and filters](jira-epic-tracking.md).
 
@@ -72,7 +70,7 @@ Choose the next step that fits the release.
 
 ## 1. Start with one promise
 
-**New project.** Choose **+ New** under Projects and map the checkout. Check the base branch in the project header. Accept **Open guided setup** if offered or go to **Coordinate → Project loop → Set up with me**. You can skip setup and go straight to Threads.
+**New project.** Choose **+ New** under Projects and map the checkout. Check the base branch in the project header. Accept **Open guided setup** if offered or go to **Coordinate → Project loops → Workflow preview → Set up with me**. You can skip setup and go straight to Threads.
 
 **Already coding.** Open the mapped project. Check each conversation in **Threads** against its tool and checkout. If a preview is running, pause it before guided setup. Returning to setup lets you edit an existing workflow. Review your selected threads and the proposed reviewer before saving.
 
@@ -100,17 +98,15 @@ flowchart LR
     D -->|uncertain| S[Stop and inspect]
 ```
 
-Go to **Coordinate → Review queue**. Read the reason beside the question. A feature link suggests related work. If you know the client needs this specific decision, open **Confirm a dependency** and select its thread. Only matching unfinished feature relationships are offered. When the underlying evidence changes, check the link again. Without a link, use **Review next** to give a specific question priority. **Unpin** restores its normal rank.
+In **Threads → Needs you**, choose the API question and open **Context**. A feature link suggests related work. If you know the client needs this specific decision, choose **Confirm a dependency** and select its thread. Under **More actions**, use **Review next** to prioritize the question or **Unpin** to restore its normal rank.
 
-![A synthetic cache question pinned for review with a separate Reply button and Unpin action.](field-guide/images/harbor-pin.png)
-
-A pin changes review order. It leaves any current review running. Choose **Open thread** to inspect the original conversation and destination. Check for an accepted handoff and a later answer separately. A missing receipt is a reason to inspect the thread before retrying. A reply alone cannot demonstrate that the client works.
+A pin changes review order. It leaves any current review running. Check the latest exchange and intended recipient before replying. Check for an accepted handoff and a later answer separately. A missing receipt is a reason to inspect the thread before retrying. A reply alone cannot demonstrate that the client works.
 
 For a longer review, open a feature in **Coordinate → Workstreams** and choose **Mark reviewed**. On return, inspect changed categories such as threads or branch checks. This is a local comparison of visible evidence. The record contains digests, so open the underlying items for exact differences.
 
 ## 3. Try to disprove the finding
 
-Suppose a reviewer says the new API rejects legacy clients. In **Project loop → Decision reviews**, look for **Try to disprove this** when the reviewer supplied a testable example. Inspect the input, prediction and result that would refute it. These are proposals until someone checks them. Ask what example would show the reviewer is mistaken. Use one known legacy request, the same fixture and the same environment.
+Suppose a reviewer says the new API rejects legacy clients. In **Project loops → Workflow preview → Decision reviews**, look for **Try to disprove this** when the reviewer supplied a testable example. Inspect the input, prediction and result that would refute it. These are proposals until someone checks them. Ask what example would show the reviewer is mistaken. Use one known legacy request, the same fixture and the same environment.
 
 1. Open **Plan → Merge order → Set up plan**. Choose the right base and put `api-headers` before `legacy-client`. Choose **Save and check**. If the Git rehearsal finds a conflict, inspect the two named revisions in **Health → Branch risks**. A conflict between two feature branches can involve different files from a conflict against the base.
 2. Open **Combined checks**. Choose the **Last included step** and expand **Verify checkout**. In a clean integration checkout compare `git rev-parse HEAD^{tree}` to the full tree ID. Check the base and branches too. A changed checkout, unrecorded local edits or an unavailable test leaves the finding unresolved.

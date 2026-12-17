@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { notices } from './notices.mjs';
+import { macBundleInfo } from './launch.mjs';
 import pkg from '../package.json' with {type: 'json'};
 
 notices();
@@ -40,9 +41,8 @@ const apps = paths.map(dir => path.join(dir, 'Nethos.app'));
 if (process.platform === 'darwin') {
   for (const app of apps) {
     // app.setName alone cannot set the name or icon in Finder and the Dock.
-    const info = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert','json','-o','-',path.join(app,'Contents/Info.plist')], {encoding:'utf8'}));
-    if (['CFBundleName','CFBundleDisplayName','CFBundleExecutable'].some(key => info[key] !== 'Nethos') ||
-        info.CFBundleIdentifier !== 'local.nethos.dashboard' ||
+    const info = macBundleInfo(app);
+    if (!info?.CFBundleIconFile ||
         !readFileSync(path.join(app, 'Contents/Resources', info.CFBundleIconFile)).equals(readFileSync('assets/icon.icns'))) {
       throw Error('Expected the Nethos name and icon in the Mac app. Check the bundle before launching.');
     }

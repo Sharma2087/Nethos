@@ -198,8 +198,9 @@ export interface ToolUse {
 export interface ToolsView {
   tools: (ConnectedTool & { usedBy: ToolUse[] })[];
   /** Projects you can mark each tool relevant or not for. */
-  projects: { id: string; name: string; root: string; trackers?: string[]; repositories?: {
-    provider:string;host:string;project:string;via:string;
+  projects: { id: string; name: string; root: string; baseBranch?:string; trackers?: string[];
+    trackerRoutes?:Record<string,'codex'|'direct'>; repositories?: {
+    provider:string;host:string;project:string;via:string; verified?:boolean; problem?:boolean; issues?:boolean; primary?:boolean; sourceId?:string;
   }[] }[];
   hidden: Record<string, string[]>;
   slack: { saved: boolean; from?: string };

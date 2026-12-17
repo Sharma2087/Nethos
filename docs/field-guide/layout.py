@@ -35,12 +35,12 @@ pdfmetrics.registerFontFamily(SANS, normal=SANS, bold=BOLD)
 
 # Order, destination, ink and paper tint are shared by the index and running heads.
 SECTIONS = [
-    ("Workspace", "#3f514c", "#eff3ef", [
+    ("First steps", "#3f514c", "#eff3ef", [
         ("launch", "Run Nethos on your Mac"),
-        ("sample", "Try the sample workspace"),
-        ("info", "Use the info button"),
+        ("sample", "Answer a sample question"),
+        ("info", "Learn a view with the info button"),
         ("map", "Set up a project"),
-        ("reply", "Choose how to reply"),
+        ("reply", "Send a reply and confirm delivery"),
         ("guide-and-usage", "Ask the guide and check usage")]),
     ("Thread loops", "#764635", "#fbf0e6", [
         ("run", "Watch threads overnight"),
@@ -48,13 +48,13 @@ SECTIONS = [
     ("Planning", "#156553", "#eaf5ef", [
         ("sprint", "Follow a sprint and trace a blocker"),
         ("jira-updates", "Share progress on a Jira issue"),
-        ("scope", "Choose what counts"),
+        ("scope", "Check which issues count"),
         ("estimate", "Read a forecast"),
         ("ticket", "Trace a ticket and route mail"),
-        ("sources", "Bring an existing plan")]),
+        ("sources", "Connect an existing plan")]),
     ("Coordination", "#944128", "#faf0e9", [
         ("loop", "Preview a project workflow"),
-        ("triage", "Triage a working day"),
+        ("triage", "Prioritize the next request"),
         ("workflow-map", "Follow an agent through a release"),
         ("linked-evidence", "Trace a blocker across tools"),
         ("shared-context", "Share a project decision"),

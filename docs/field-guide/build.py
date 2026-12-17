@@ -43,7 +43,7 @@ def sample():
               "Choose <b>Queue sample answer</b>, then <b>Simulate check-in</b>. Pickup tells you the reply reached the agent. You still need a test result.",x,w)
     t = max(y,left)+10
     t = step(t,1,"Compare the two overnight questions",
-             "Choose <b>Back to tour → See overnight rules</b>. A saved rule answers Claude’s question about the test fixture. Only you can decide which error format the API should return. In <b>Activity</b>, check why Nethos held the Codex reply.")
+             "Choose <b>Back to tour → See overnight rules</b>. A rule answers Claude’s fixture question. The API decision stays with you. In <b>Activity</b>, select Claude’s reply to see the test result and delivery together.")
     t = step(t,2,"Find the rollout that depends on your answer",
              "In <b>Jira</b>, preview the comment for HARBOR-8. Choose <b>Open sample sprint</b> and expand HARBOR-7. Follow <b>Blocked by</b> to HARBOR-8. Choose <b>Open Codex question</b> to return to the conversation.")
     t = group(t, "Practice at your own pace",
@@ -89,14 +89,14 @@ def mapping():
 def reply():
     page = "reply"
     t = start(page, "Reply to the right thread",
-              "Open a request on Home or choose <b>Threads → Needs you</b> in a project. Confirm the tool and branch. An inferred question may just be a suggestion, so read the latest exchange first.")
+              "Open <b>Home → Waiting on you</b> or <b>Threads → Needs you</b> in a project. Check the tool and branch. With no open requests, use <b>Recent sessions</b> to resume work.")
     t = group(t, "Find the conversation that owns the decision",
-              "Expand the parent thread to inspect a subthread. <b>Background and history</b> holds extra logs. Use <b>Parent thread</b> to return from a child. If the child is read-only, check the parent for the active conversation.")
+              "Expand a parent to inspect a subthread. <b>Background and history</b> holds extra logs. For a read-only child, open <b>Parent thread</b> to check where to reply.")
     t = group(t, "Read the action beside your draft",
               "Choose <b>Enable sending</b> once for all projects. Check the delivery option beside <b>Send</b>. Enabling this setting leaves the draft unsent.")
     t = choice_table(t, ("If the button says", "What happens"), [
-        ("Send", "<b>Turn requested</b> starts a background turn. <b>Queued in Codex</b> means Codex accepted the follow-up. Check the transcript before retrying."),
-        ("Check again", "Checks whether Send is available. If Claude has the chat open, reply there or close the chat before checking again."),
+        ("Send", "<b>Turn requested</b> starts a background turn. In Codex, <b>Received</b> confirms the message. <b>Working</b> confirms the turn started."),
+        ("Live in Claude", "Send uses the open chat’s inbox. Look for <b>Reply recorded in Claude</b>. If you choose <b>Send when available</b>, keep the chat visible for up to five minutes."),
         ("Queue for check-in", "Holds the message locally for up to seven days. The agent must call <b>my_context</b> or <b>inbox</b>. Check <b>Delivery history</b> for a receipt or cancel a waiting message."),
     ])
     t = sequence(t, [
@@ -107,17 +107,17 @@ def reply():
     t = note(t, "An approval is still open",
              "Handle the approval in the original tool. If the link opens only the app or checkout, find the conversation by title and verify the branch before replying.")
     group(t,"Enable check-ins when useful",
-          "Open <b>Connected tools → Advanced connections and agent permissions → Set up an agent</b>. Review the setup command and the suggested check-in instructions for your project before using them.")
+          "Open <b>Connected tools → Advanced connections and agent permissions → Set up an agent</b>. Review the command and check-in instructions before use.")
     foot(page)
 
 
 def sources():
-    t = start("sources", "Bring an existing plan","Keep the format your team uses. Choose the matching reader under Plan → Trackers and inspect one familiar feature before relying on its totals.")
+    t = start("sources", "Connect an existing plan","Keep the format your team uses. Choose the matching reader under Plan → Trackers and inspect one familiar feature before relying on its totals.")
     t = group(t,"For a checklist already in Git","Turn on <b>Task lists in the repo</b>. The default reader recognizes files such as PLAN.md and ROADMAP.md with at least three checkboxes. A file becomes a feature. Choose one feature per heading if each section of a roadmap has its own owner.")
     t = ledger(t)
     t = group(t,"For a design document with a ticket ledger","Choose <b>Docs in the repo</b>. A file such as docs/compat/CLIENT_TICKETS.md can contain a Markdown table with <b>ID, Title, SP, Depends</b> and <b>Status</b> columns. Keep CLIENT_DESIGN.md beside it so the feature can surface the design. Point the file pattern at your ledger if its name differs.")
     t = group(t,"For teams using both docs and a live board","Open <b>Advanced mapping → Mirror ledger tickets</b>. Confirm the matching tracker for unique shared keys, or keep the work independent. Check the result on one known ticket. A story copied into a design ledger should count once in the release.")
-    t = group(t,"For a team working from GitHub Issues","Set up <b>GitHub Issues</b> and choose milestones, labels with a common prefix, or parent issues as the feature level. The same Plan view can then show ticket progress alongside branch evidence.")
+    t = group(t,"For GitLab or GitHub Issues","Open <b>Connected tools → Repositories → Manage</b>. Confirm the repository and source. Choose <b>Track issues in Plan</b> and preview a familiar ticket before applying. CI and issue access can differ.")
     note(t,"Reopen this guide","Choose Help → Nethos Field Guide in the Mac app for an offline copy. Choose Guide → Try sample workspace to practice with fictional projects.")
     foot("sources")
 
@@ -125,7 +125,7 @@ def sources():
 def linked_evidence():
     t = start("linked-evidence", "Trace a blocker across tools", "A Claude thread asks how to cache a result. A Cursor thread owns a related change. Follow the connection and review your earlier decision before answering.")
     t = shot(t, "linked-evidence.png", "In the fictional Alpha project, Ask shows the cache question, its dependency and a dated decision.", width=WIDTH * 0.79, x=LEFT + WIDTH * 0.105, inset=268, trim_top=42)
-    t = step(t, 1, "Find the other work", "In <b>Coordinate → Review queue</b>, expand the waiting item, then <b>Show dependencies</b>. Check the feature link. Select a thread to read the original conversation.")
+    t = step(t, 1, "Find the other work", "In <b>Threads → Needs you</b>, select a question. Open <b>Context</b> to check which other threads depend on this answer.")
     t = step(t, 2, "Prepare a decision", "Choose <b>Ask about this thread → Review linked evidence</b>. Check the source and read date. Choose <b>Use these sources in Ask</b> and edit the question. To reply to the agent, return to the thread.")
     step(t, 3, "Keep just one shared conversation", "In the destination project, expand <b>Threads → Linked threads</b>. Find the title and choose <b>Link</b>. Later, <b>Open original</b> returns to its conversation. Removing the link only removes the project reference.")
     foot("linked-evidence")

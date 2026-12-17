@@ -35,7 +35,7 @@ import { projectSlug, recordLedger } from './memory';
 import { applyLifecycle, isOpen } from './lifecycle';
 import { changeMissingTracking, changeTracking, readTracking, retainedIds, setBranchesClosed, setSessionsClosed } from './tracking';
 import { buildWork, readPlan, writePlan, type PlanFile, type WorkView } from './work';
-import { createTrackerTicket, forgetTrackers, previewTracker, readTrackerAccess, readTrackerTicket, saveTrackerSecret, testTracker, trackedJiraDetail, trackerById, trackerCacheExpiry, trackerConfig, trackerCreateOptions, trackerSetupOptions, updateTrackerConfig, type TrackerConfig, type TrackerRefresh } from './work/trackers';
+import { checkIssueSource, createTrackerTicket, forgetTrackers, previewTracker, readTrackerAccess, readTrackerTicket, saveTrackerSecret, testTracker, trackedJiraDetail, trackerById, trackerCacheExpiry, trackerConfig, trackerCreateOptions, trackerSetupOptions, updateTrackerConfig, type TrackerConfig, type TrackerRefresh } from './work/trackers';
 import { cleanTicketCreateInput, TrackerCreateNotSentError, type TrackerCreateSelection, type TrackerTicketCreateInput } from './work/trackers/action-types';
 import { issueActivity, recordIssueCreation, verifyIssueActivity } from './work/issue-journal';
 import { checkTicketMcp, hasSavedTicketMcp, openSavedTicketMcp, type TicketMcpConfig } from './work/vendor-mcp';
@@ -747,11 +747,12 @@ export class Engine extends EventEmitter {
     return cached?.view.catch(() => undefined);
   }
 
-  async work(projectId: string, force: TrackerRefresh = false): Promise<WorkView> {
+  async work(projectId: string, force: TrackerRefresh = false, connectionVersion?: string): Promise<WorkView> {
     let snap = await this.current();
     let project = this.projectOf(snap, projectId);
     let refreshGit = false;
     if (typeof force === 'string') {
+      checkIssueSource(project, force, connectionVersion);
       const source = trackerById(force);
       if (!source) throw new Error(`Unknown tracker ${force}`);
       if (!trackerConfig(source, readPlan(project).trackers).enabled) throw new Error('Enable this tracker before refreshing it.');
@@ -767,9 +768,15 @@ export class Engine extends EventEmitter {
     }
     const key = `${this.projectTimes.get(project) ?? snap.generatedAt}:${this.version}:${Math.floor(Date.now() / (5 * MINUTE))}`;
     const hit = this.workCache.get(projectId);
-    if (hit?.key === key && ((!force && Date.now() < hit.expiresAt) || (hit.pending && (hit.force === true || hit.force === force)))) return hit.view;
+    if (hit?.key === key && ((!force && Date.now() < hit.expiresAt) || (hit.pending && ((hit.force === true && force !== 'gitlab' && force !== 'github') || hit.force === force)))) return hit.view;
     const generatedAt = Math.max(Date.now(), (hit?.generatedAt ?? 0) + 1);
-    const assemble = () => buildWork(project, new Map(snap.sessions.map((s) => [s.id, s])), this.settings, undefined, force).then((work) => ({ ...work, generatedAt }));
+    const assemble = async () => {
+      // The read may have waited behind an earlier poll while the source changed.
+      if (typeof force === 'string') checkIssueSource(project, force, connectionVersion);
+      const work = await buildWork(project, new Map(snap.sessions.map((s) => [s.id, s])), this.settings, undefined, force);
+      if (typeof force === 'string') checkIssueSource(project, force, connectionVersion);
+      return { ...work, generatedAt };
+    };
     // A force behind a poll still makes a new read. Serialize project views so a later refresh of a
     // different source already incorporates the earlier refresh when it recomputes the forecast.
     const view = hit?.pending ? hit.view.catch(() => undefined).then(assemble) : assemble();
@@ -826,17 +833,19 @@ export class Engine extends EventEmitter {
   async applyTracker(projectId: string, trackerId: string, patch: Partial<TrackerConfig>, token?: string) {
     const { project } = await this.trackerContext(projectId);
     const plan = readPlan(project);
+    checkIssueSource(project, trackerId, patch.connectionVersion);
     const config = updateTrackerConfig(trackerId, plan.trackers, { ...patch, enabled: true });
     const priorJira = plan.trackers?.jira;
     if (trackerId === 'jira' && config.jiraSource === 'codex' && token !== undefined) throw new Error('Codex manages this Jira connection.');
     if (trackerId === 'jira' && config.jiraSource !== 'codex' && (priorJira?.jiraSource === 'codex' || String(config.site ?? '') !== String(priorJira?.site ?? '') || String(config.email ?? '') !== String(priorJira?.email ?? '') || String(config.scopedToken ?? false) !== String(priorJira?.scopedToken ?? false)) && !token?.trim()) throw new Error('Enter the token for this Jira site, account and token type before applying.');
     const trackers = { ...plan.trackers, [trackerId]: config };
     if (token?.trim() && !(await saveTrackerSecret(trackerId, trackers, token, project.id))) throw new Error('Couldn’t save to the Keychain.');
+    checkIssueSource(project, trackerId, patch.connectionVersion);
     // The plan can change while Keychain is open. Preserve unrelated changes.
     const current = readPlan(project);
     writePlan(project, { ...current, trackers: { ...current.trackers, [trackerId]: config } });
     this.version++;
-    return this.work(projectId, trackerId);
+    return this.work(projectId, trackerId, typeof patch.connectionVersion === 'string' ? patch.connectionVersion : undefined);
   }
 
   async trackerCreateOptions(projectId: string, trackerId: string, selection: TrackerCreateSelection) {
@@ -910,6 +919,12 @@ export class Engine extends EventEmitter {
       this.workCache.delete(projectId);
     }
     return result;
+  }
+
+  repositorySourceChanged(projectId: string) {
+    forgetTrackers(projectId, 'github');
+    forgetTrackers(projectId, 'gitlab');
+    this.workCache.delete(projectId);
   }
 
   jiraChanged(projectId: string) {

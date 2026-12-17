@@ -34,6 +34,9 @@ jobs:
         run: npm ci
       - name: Type check, test, build and verify the guides
         run: npm run check
+      - name: Exercise the desktop tour, project tabs and loop decisions with fictional data
+        if: matrix.node == '24'
+        run: npm run check:walkthrough
       - name: Verify the source archive
         run: |
           npm run package:source

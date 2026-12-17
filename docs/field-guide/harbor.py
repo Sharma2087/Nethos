@@ -11,7 +11,7 @@ def setup():
               "Two developers are changing sign-in. Before either asks an agent to code, give them one shared example they can check.")
     t = shot(t, "harbor-setup.png", "Harbor is fictional. This setup keeps review with the developer. The test has not run.", width=418, x=(W-418)/2)
     t = step(t, 1, "Choose the checkout and base",
-             "Map it under <b>+ New</b> or open your existing project. Choose <b>Coordinate → Project loop → Set up with me</b>. You can skip this and keep using Threads.")
+             "Map it under <b>+ New</b> or open your existing project. Choose <b>Project loops → Workflow preview → Set up with me</b>. You can skip this and keep using Threads.")
     t = step(t, 2, "Choose who reviews",
              "Start with <b>Code with review</b>. For two tools, <b>Separate agents</b> suggests the other reviewer. Expand <b>First time with this tool?</b> for setup instructions. Sign in with the provider.")
     t = step(t, 3, "Save a draft",
@@ -25,7 +25,7 @@ def queue():
               "The client engineer needs a header decision. A second question about punctuation can wait, even if both relate to the same feature.")
     t = shot(t, "harbor-pin.png", "This example pins a cache question. The pin changes the order and leaves the question open.")
     t = group(t, "Choose the right decision",
-              "Open <b>Coordinate → Review queue</b>. A feature link suggests related work. Use <b>Confirm a dependency</b> only when a listed thread needs that exact answer. Use <b>Review next</b> to prioritize a specific question yourself. A new observation can invalidate a dependency.")
+              "In <b>Threads → Needs you</b>, open a question and check <b>Context</b>. Choose <b>Confirm a dependency</b> only if the other thread needs this answer. Use <b>More actions → Review next</b> to put the question first.")
     t = group(t, "Check the outcome",
               "Inspect the original conversation and destination before replying. An uncertain receipt calls for checking the conversation before retrying. A delivered decision still needs a test.")
     t = shot(t, "harbor-checklist.png", "The checklist marks one item reviewed. Both questions remain open.")

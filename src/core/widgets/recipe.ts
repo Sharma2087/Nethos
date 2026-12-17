@@ -23,7 +23,7 @@ export type WidgetRecipe = Pick<WidgetSpec, 'appearance' | 'title' | 'html' | 'k
 export const recipeBytes = 24 * 1024;
 const localFields = new Set(['project', 'branch', 'feature', 'featureKey', 'assignee', 'model', 'type']);
 function needsLocalValue(field: string, value: unknown) {
-  return localFields.has(field) || (field === 'tracker' && !['jira', 'linear', 'docs', 'github', 'tasks'].includes(String(value)));
+  return localFields.has(field) || (field === 'tracker' && !['jira', 'linear', 'docs', 'github', 'gitlab', 'tasks'].includes(String(value)));
 }
 const portableStatus = /^(open|to do|todo|backlog|new|in progress|active|in review|blocked|resolved|done|finished|complete|completed|closed|reopened)$/i;
 function portableStatuses(values: string[]) {

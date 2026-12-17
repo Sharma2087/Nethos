@@ -13,7 +13,7 @@ export interface ThreadDraft {
   replyKey?: string | null;
   route?: ReturnType<typeof import('./threadMessaging').replyRoute>;
   target?: string;
-  submitting?: 'send' | 'codex' | 'queue';
+  submitting?: 'send' | 'codex' | 'claude' | 'queue';
   receipt?: import('./threadMessaging').OutgoingReply;
   /** Custom text to restore when the user switches back from a suggested answer. */
   alternate?: string;

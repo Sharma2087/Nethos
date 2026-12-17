@@ -8,6 +8,18 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
+// The build stamp covers source files. macOS reads the app's identity from
+// the bundle itself, which can have been replaced since the last build.
+export function macBundleInfo(app) {
+  const plist = path.join(app, 'Contents/Info.plist');
+  const result = spawnSync('/usr/bin/plutil', ['-convert','json','-o','-',plist], {encoding:'utf8'});
+  if (result.status !== 0) return;
+  const info = JSON.parse(result.stdout);
+  if (info.CFBundleIdentifier === 'local.nethos.dashboard' &&
+      ['CFBundleName','CFBundleDisplayName','CFBundleExecutable'].every(key => info[key] === 'Nethos'))
+    return info;
+}
+
 export function desktop() {
   // Importing the development runtime can download an extra copy on first use.
   // A Mac should only build or reopen the branded application.
@@ -23,7 +35,7 @@ export function desktop() {
     if (existsSync(file)) hash.update(file).update(readFileSync(file));
   }
   const digest = hash.digest('hex');
-  if (!existsSync(binary) || !existsSync(stamp) || readFileSync(stamp,'utf8') !== digest) {
+  if (!existsSync(binary) || !existsSync(stamp) || readFileSync(stamp,'utf8') !== digest || !macBundleInfo(app)) {
     if (existsSync(binary)) {
       // Check just this executable. Avoid replacing a bundle under a running window.
       const use = spawnSync('/usr/sbin/lsof', ['-t', '--', binary], {encoding:'utf8'});

@@ -6,10 +6,13 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 import type { LoopBoard } from './board';
 import type { LoopResources } from './resources';
-import { parseVerdict, prepare, reviewInstructions, ruleHold, type Reading } from './run-policy';
+import { prepare, ruleHold, type Reading } from './run-policy';
+import { choiceSnapshot, reviewInstructions, routeReview, verificationInstructions, verifyGoal } from './run-review';
+import { AnswerRules } from './answer-rules';
 import type { RunAction, RunDraft, RunEvent, RunLog, RunView } from './run-types';
+import { runSummaries, threadStatus } from './thread-status';
 
-type Receipt = { turn: string; thread: string; at: number; answer: string; confirmed?: boolean };
+type Receipt = { turn: string; thread: string; at: number; answer: string; confirmed?: boolean; superseded?: boolean };
 type Stored = RunLog & { receipts: Receipt[] };
 type Event = Omit<RunEvent,'at'|'id'>;
 interface Services {
@@ -39,7 +42,9 @@ export class LoopRuns {
   private active = new Map<string, Promise<void>>();
   private closed = false;
   private broken = false;
+  private library: AnswerRules;
   constructor(private file:string, private io: Services) {
+    this.library=new AnswerRules(file+'.rules.json');
     if (!existsSync(file)) return;
     try {
       const saved = JSON.parse(readFileSync(file,'utf8'));
@@ -53,6 +58,10 @@ export class LoopRuns {
 
   private record(run: Stored, event:Event) {
     run.events.unshift({...event,id:randomUUID(),at:this.io.now()});
+    this.persist();
+  }
+
+  private persist() {
     const tmp = this.file + '.' + randomUUID();
     try {
       mkdirSync(path.dirname(this.file),{recursive:true,mode:0o700});
@@ -92,6 +101,13 @@ export class LoopRuns {
     }
   }
 
+  summary(project:string, thread?:string) {
+    if (this.closed || this.broken) throw Error('Loop status is unavailable. Check the desktop app and storage.');
+    if (!project) throw Error('Choose a project to check loops.');
+    return thread ? threadStatus(this.runs,project,thread,this.io.now(),this.io.sending(),()=>this.io.current()) :
+      runSummaries(this.runs,project,this.io.now(),this.io.sending());
+  }
+
   view():RunView {
     if (this.broken) throw Error('Loop history is unavailable. Check storage before starting a new run.');
     this.checkTime();
@@ -99,14 +115,34 @@ export class LoopRuns {
       [...projects(r)].flatMap(pid => this.io.board.rows(pid,r.id).map(s => ({
         id:s.thread, at:s.at, text:s.text, title:s.title, finished:s.done,
       }))) : []);
-    return { sending:this.io.sending(), statuses, candidates:this.io.current().map(r => r.member),
-      runs:this.runs.map(({receipts,...run}) => ({...run, awake:run.state === 'running' && !!this.io.power?.(run)})) };
+    const current=this.io.current();
+    const byId=new Map(current.map(o=>[o.member.id,o]));
+    return { sending:this.io.sending(), statuses, candidates:current.map(r=>({
+        ...r.member,hold:r.issue || r.hold || (!r.member.branch ? 'Confirm the checkout before automatic replies.' : undefined),
+      })), savedRules:this.library.list,
+      runs:this.runs.map(({receipts,...run}) => {
+        const members=new Map(run.members.map(m=>[m.id,m.identity]));
+        const events=run.events.map(e=>{
+          if (!e.thread || !e.turn || !['owner','error','wait'].includes(e.kind)) return e;
+          const row=byId.get(e.thread);
+          if (!row || row.member.identity!==members.get(e.thread) || (row.issue && !row.requestClosed)) return e;
+          return {...e,resolved:!!row.requestClosed || row.turn!==e.turn || row.member.phase!=='asked'};
+        });
+        return {...run,events,awake:run.state === 'running' && !!this.io.power?.(run)};
+      }) };
   }
 
   act(action: RunAction) {
     if (this.closed || this.broken) throw Error('Loops are unavailable. Check the desktop app and storage.');
     this.checkTime();
-    if (action?.action === 'start') {
+    if (action?.action==='save-rule' || action?.action==='forget-rule') {
+      this.library.change(action,this.runs,this.io.now());
+    } else if (action?.action==='dismiss-suggestion') {
+      const event=this.runs.find(r=>r.id===action.id)?.events.find(e=>e.id===action.event);
+      if (!event?.suggestion) throw Error('Refresh to see the current suggestion.');
+      delete event.suggestion;
+      this.persist();
+    } else if (action?.action === 'start') {
       const { draft, members } = prepare(action,this.io.current(),this.io.sending());
       if (this.runs.some(r=>r.state==='running' && r.members.some(m=>draft.ids.includes(m.id))))
         throw Error('One of these threads is already in a loop. Pause it first.');
@@ -149,17 +185,28 @@ export class LoopRuns {
       for (const m of run.members) {
         const o=byId.get(m.id);
         const key=run.id+':'+m.id;
-        const event=(e:Event)=>this.record(run,{thread:m.id,...e});
+        const event=(e:Event)=>this.record(run,{thread:m.id,...(o && o.member.identity===m.identity
+          ? {turn:o.turn,question:o.member.question} : {}),...e});
         if (!o || o.member.identity !== m.identity) {
           if (this.seen.get(key)!=='missing') event({kind:'owner',title:'Check thread scope',detail:'The thread moved or is missing. Review its project and checkout.'});
           this.seen.set(key,'missing');
           continue;
         }
-        const pending = run.receipts.find(r=>r.thread===m.id && !r.confirmed);
+        // Only the next observed user message can acknowledge a reservation.
+        // A later identical message may answer an entirely different question.
+        const pending = run.receipts.findLast(r=>r.thread===m.id && !r.confirmed && !r.superseded);
         if (pending && o.lastAskAt && o.lastAskAt >= pending.at && o.lastAskAt <= now + 5000 &&
-            o.lastAsk?.trim() === pending.answer && o.turn !== pending.turn) {
-          pending.confirmed=true;
-          event({kind:'confirmed',title:'Reply visible in thread',detail:'The transcript contains the matching message.',answer:pending.answer});
+            o.lastAsk?.trim() && o.turn !== pending.turn) {
+          const prior={turn:pending.turn,question:run.events.find(e=>e.turn===pending.turn && e.question)?.question};
+          if (o.lastAsk.trim()===pending.answer) {
+            pending.confirmed=true;
+            event({...prior,kind:'confirmed',title:'Reply visible in thread',
+              detail:'The transcript contains the matching message.',answer:pending.answer});
+          } else {
+            pending.superseded=true;
+            event({...prior,kind:'owner',title:'Delivery unconfirmed',
+              detail:'Another message appeared first. Check the original thread before sending again.'});
+          }
         }
         // The coordinator marks a handed-off item while the transcript catches up.
         // That is the same delivery, not another question for the owner.
@@ -167,7 +214,7 @@ export class LoopRuns {
         // A user setting a prompt aside also silences reminders for this turn.
         if (o.requestClosed) continue;
         const phase = o.member.phase;
-        const state = o.issue || (phase==='asked' ? o.turn : phase);
+        const state = o.issue ? o.issue+o.turn : (phase==='asked' ? o.turn : phase);
         if (this.seen.get(key) !== state) {
           const changed=this.seen.has(key);
           this.seen.set(key,state);
@@ -180,7 +227,7 @@ export class LoopRuns {
         this.reviewed.add(run.id+o.turn);
         if (this.runs.some(r => r.receipts.some(a=>a.turn===o.turn || (a.thread===m.id && !a.confirmed &&
             (!o.lastAskAt || o.lastAskAt<=a.at))))) {
-          event({kind:'wait',title:'Already requested',detail:'Check the previous delivery in the original thread. No automatic retry.'});
+          event({kind:'owner',title:'Already requested',detail:'Check the previous delivery in the original thread. No automatic retry.'});
           continue;
         }
         if (run.reviews>=12) {
@@ -205,7 +252,7 @@ export class LoopRuns {
     const {head,input} = o;
     const controller=this.controllers.get(run.id)!;
     const signal=AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1,run.until-this.io.now()))]);
-    const event=(e:Event)=>this.record(run,{thread,head,question,...e});
+    const event=(e:Event)=>this.record(run,{thread,head,question,turn:o.turn,...e});
     const guard=()=>{
       signal.throwIfAborted();
       this.checkTime();
@@ -213,29 +260,64 @@ export class LoopRuns {
           this.io.current().find(r=>r.member.id===thread)?.input!==input)
         throw Error('The reviewed thread changed.');
     };
-    const rule = draft.rules.find(r=>r.question===question);
-    const hold = rule && ruleHold(rule,o);
-    if (hold && draft.mode==='auto') {
-      event({kind:'owner',title:'Review before replying',detail:hold});
-      return;
+    const literal=draft.rules.find(r=>r.question===question);
+    if (draft.mode==='auto') {
+      const hold=(o.contextual || o.listed || !question.endsWith('?')) && draft.match!=='meaning' ? 'Review this question in context before replying.' :
+        literal ? ruleHold(literal,o) : o.hold;
+      if (hold) {
+        event({kind:'owner',title:'Review before replying',detail:hold,
+          decision:{...choiceSnapshot(draft,o),outcome:'held'}});
+        return;
+      }
     }
-    run.reviews++;
-    event({kind:'review',title:'Checking the question',detail:'Reviewing the goal and latest exchange with '+draft.reviewer+'.'});
-    const packet = { goal:draft.goal, question, approvedAnswer:rule?.answer, options:o.options, branch, head,
-      previousRequest:o.lastAsk?.slice(-1200), lastReply:o.context };
-    const response = await this.io.ask(draft.reviewer,reviewInstructions,JSON.stringify(packet),
-      AbortSignal.any([signal,AbortSignal.timeout(90_000)]));
-    guard();
-    const result = parseVerdict(response.output,question);
-    const evidence=[response.model || draft.reviewer, rule ? 'Exact rule match' : 'No matching rule',result.reason].join(' · ');
-    if (draft.mode!=='auto' || !rule || !result.routine || !head || run.sends>=6 ||
+    const packet = {goal:draft.goal, question, approvedAnswer:literal?.answer, options:o.options,
+      descriptions:o.descriptions, recommended:o.recommended, branch, head,
+      ...(draft.match==='meaning' ? {rules:draft.rules.map(({question,answer,test},id)=>({id,question,answer,test}))} : {}),
+      previousRequest:o.lastAsk, lastReply:o.context};
+    const ask=async(system:string, body:object, title:string, progress:Partial<Event>={})=>{
+      guard();
+      run.reviews++;
+      event({kind:'review',title,detail:'Reviewing the goal and latest exchange with '+draft.reviewer+'.',...progress});
+      const response=await this.io.ask(draft.reviewer,system,JSON.stringify(body),
+        AbortSignal.any([signal,AbortSignal.timeout(90_000)]));
+      guard();
+      return response;
+    };
+    const response=await ask(reviewInstructions(draft),packet,'Checking the question');
+    const result=routeReview(draft,o,response.output);
+    const {reply:rule, info}=result;
+    const decision=info.decision;
+    const held=()=>({...info, suggestion:undefined, decision:{...decision,outcome:'held' as const}});
+    let evidence=response.model || draft.reviewer;
+    if (draft.mode!=='auto' || !rule || !head || run.sends>=6 ||
         run.receipts.some(a=>a.thread===thread && a.answer===rule.answer)) {
       const reason = run.sends>=6 ? 'The six-reply limit was reached.' :
         rule && run.receipts.some(a=>a.thread===thread && a.answer===rule.answer) ?
           'This reply was already tried. Review the question before repeating it.' : result.reason;
-      event({kind:'owner',title:draft.mode==='auto' && !rule?'No exact rule':'Your decision',detail:reason,
-        answer:result.suggestion || (result.routine ? rule?.answer : undefined),evidence});
+      event({...(rule ? held() : info),kind:'owner',title:'Your decision',detail:reason,
+        answer:rule ? undefined : result.draft,evidence});
       return;
+    }
+    if (info.basis==='goal') {
+      if (run.reviews>=12) {
+        event({...held(),kind:'owner',title:'Review limit reached',detail:'A second review is required for goal replies.'});
+        return;
+      }
+      // For a menu, ask for a fresh choice without disclosing the first pick.
+      // For free text the second pass must verify the exact proposed sentence.
+      const independent=o.options.length>0;
+      const verification=await ask(verificationInstructions,independent ? packet : {...packet,proposedReply:rule.answer},
+        independent ? 'Comparing the options again' : 'Checking the proposed reply',
+        {basis:'goal',decision:{...decision},detail:result.reason});
+      const second=verifyGoal(verification.output,rule,decision,draft.rules.length>0);
+      evidence+=' · '+(verification.model || draft.reviewer);
+      if (!second.ok) {
+        event({...held(),kind:'owner',title:'Check the proposed step',detail:second.reason,
+          confidence:second.confidence,evidence});
+        return;
+      }
+      info.confidence=Math.min(info.confidence!,second.confidence!);
+      decision.verification=second.reason;
     }
     if (rule.test) {
       if (!draft.test) throw Error('An authorized check is required.');
@@ -250,20 +332,22 @@ export class LoopRuns {
       });
       if (signal.aborted) return;
       const passed=check.phase==='passed' && check.exitCode===0 && check.head===head && check.thread===thread && check.project===project;
-      event({kind:passed?'test':'owner',title:passed?'Command exited successfully':'Check needs attention',detail:check.detail,
+      event({...(!passed ? held() : {}),kind:passed?'test':'owner',title:passed?'Command exited successfully':'Check needs attention',detail:check.detail,
         evidence:draft.test.image+' · '+JSON.stringify(draft.test.argv)+' · '+check.run});
       if (draft.share) this.io.board.post(project,run.id,thread,'Isolated check · '+check.phase+'. '+check.detail.slice(0,180));
       if (!passed) return;
       guard();
     }
     if (run.sends>=6) {
-      event({kind:'owner',title:'Reply limit reached',detail:'This run already requested six replies.'});
+      event({...held(),kind:'owner',title:'Reply limit reached',detail:'This run already requested six replies.'});
       return;
     }
+    guard();
+    decision.outcome='verified';
     const answer=rule.answer;
     run.receipts.push({thread,turn:o.turn,answer,at:this.io.now()});
     run.sends++;
-    event({kind:'review',title:'Reply reserved',detail:result.reason,answer,evidence});
+    event({...info,kind:'review',title:'Reply reserved',detail:result.reason,answer,evidence});
     try {
       const route=await this.io.deliver(o,answer,guard);
       event({kind:'send',title:route==='queued'?'Queued in Codex':'Turn requested',

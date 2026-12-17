@@ -6,6 +6,8 @@ email, a bug tracker. What needs your reply shows in the Inbox and on Home.
 
 ## Home
 
+In the default layout, **Activity** opens **Waiting on you** when a request is pending. Otherwise, it starts with **Recent sessions** when available. Choose a different filter and it stays selected through refreshes while it has results. If you added a separate **Needs you** section, the request shortcuts take you there.
+
 New layouts start with **Activity**, followed by **Projects** and **Timeline**. An empty timeline stays out of the way when there are other sections. Existing saved layouts keep their order.
 
 Choose **Customize** in the top right to see **Add section**, layout controls and **Explore sample workspace**. With no projects, the sample is available directly on Home. **Ask for a widget** stays in the toolbar. You can still drag a section or resize it without opening Customize. Choose **Done** to leave customization. Changes save to `data/home-layout.json`.
@@ -23,7 +25,7 @@ Select **Ask across projects** in the toolbar to ask a question. Your draft stay
 
 | Section | What it shows |
 |---|---|
-| **Activity** | Choose **Waiting on you**, **Messages**, **Working**, **Merge candidates** or **Checks** to see the matching items. Empty categories stay hidden. Checks distinguish running, passed and failed results. |
+| **Activity** | Choose **Waiting on you**, **Recent sessions**, **Messages**, **Working**, **Merge candidates** or **Checks** to see the matching items. Empty categories stay hidden. Checks distinguish running, passed and failed results. |
 | **Needs you** | The highest priority requests come first. **Messages** includes all matching open conversations, newest first. When both sections are present, the Activity shortcuts take you here. |
 | **Projects** | Select a project to open it or expand its waiting questions in place. |
 | **Timeline** | What happened across your projects and sources in the last week, newest first, by day: agents asking, finishing, stopping and working again, features done, merges, sends, and messages from the sources you follow. *Agents* and *Messages* narrow it. Select a message to read that conversation. Select an agent event to open its project. |
@@ -79,9 +81,13 @@ An available connection means Nethos found a compatible route. A preview verifie
 
 Claude listings and Codex reads refresh separately. A Codex catalog can be reused for up to a minute. **Check again** requests a fresh listing.
 
-**The sidebar folds.** « at its top (or `⌘\`) folds it to a rail of icons: Home with its count,
-Connected tools, a button per project with its initials, Rescan and Settings. » or `⌘\` opens it
-again. The choice is remembered.
+**Hide the sidebar** with the button beside the window controls or `⌘\`.
+Hover over that button to preview the sidebar without moving your work. Move away or
+press Escape to dismiss it. Click the button to keep the sidebar open.
+The folder beside search lists up to four projects, starting with the current one.
+Choose **All projects** or press `⌘K` while the sidebar is hidden to search by name or folder.
+Choose **New project** to group folders. The guide and Settings are at the bottom.
+Nethos remembers the layout.
 
 **Settings** opens with *Connected tools* and *Customize Home*. A project's own settings (name,
 base branch, hide) show only when Settings is opened from that project.

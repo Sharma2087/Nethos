@@ -148,7 +148,7 @@ export const docsTracker: Tracker = {
   fields: [
     { key: 'ledgerFiles', label: 'Selected Markdown files', advanced: true },
     { key: 'pattern', advanced: true, label: 'Ledger files (regex)', placeholder: '(JIRA_BREAKDOWN|BACKLOG|TICKETS)[^/]*\\.md$', help: 'Matched against each file path on the base branch.' },
-    { key: 'mirror', label: 'Mirror ledger tickets', options: [{ value: 'auto', label: 'Detect exact linked copies' }, { value: 'jira', label: 'These ledger tickets mirror Jira' }, { value: 'linear', label: 'These ledger tickets mirror Linear' }, { value: 'github', label: 'These ledger tickets mirror GitHub' }, { value: 'separate', label: 'Keep ledger work independent' }], help: 'A matching ID is used only in the source you choose. Confirmed copies count once; unrelated tickets stay separate.', advanced: true },
+    { key: 'mirror', label: 'Mirror ledger tickets', options: [{ value: 'auto', label: 'Detect exact linked copies' }, { value: 'jira', label: 'These ledger tickets mirror Jira' }, { value: 'linear', label: 'These ledger tickets mirror Linear' }, { value: 'github', label: 'These ledger tickets mirror GitHub' }, { value: 'gitlab', label: 'These ledger tickets mirror GitLab' }, { value: 'separate', label: 'Keep ledger work independent' }], help: 'A matching ID is used only in the source you choose. Confirmed copies count once; unrelated tickets stay separate.', advanced: true },
   ],
   validate(config) {
     const pattern = String(config.pattern ?? '').trim();
@@ -160,7 +160,7 @@ export const docsTracker: Tracker = {
       }
     }
     const mirror = String(config.mirror || 'auto');
-    if (!['auto', 'separate', 'jira', 'linear', 'github'].includes(mirror)) throw new Error('Choose how ledger copies should be handled.');
+    if (!['auto', 'separate', 'jira', 'linear', 'github', 'gitlab'].includes(mirror)) throw new Error('Choose how ledger copies should be handled.');
     const files = selectedLedgers(config.ledgerFiles);
     return { ...config, pattern, mirror, ledgerFiles: files.length ? JSON.stringify(files) : '' };
   },

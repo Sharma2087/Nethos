@@ -76,12 +76,17 @@ export interface ThreadTrackingChange {
   updatedAt: number;
 }
 
-/** A question an agent put to you with set answers (Claude's wrap-up ask, AskUserQuestion). */
+/** A question with the original labels in the order offered by the agent. */
 export interface TurnQuestion {
   text: string;
   options: string[];
   /** Explanations in option order, never part of the answer text. */
   descriptions?: string[];
+  /** Zero-based suggestion from the agent, not an instruction to select it. */
+  recommended?: number;
+  multiSelect?: boolean;
+  /** The original form cannot be represented by a single complete list of choices. */
+  incomplete?: boolean;
 }
 
 /**
@@ -104,6 +109,8 @@ export interface Turn {
   lastAskAt?: number;
   /** The agent's last message to you. */
   reply?: string;
+  /** Part of the latest request or reply was omitted from the transcript excerpt. */
+  exchangeTruncated?: boolean;
   question?: TurnQuestion;
   /** A tool call still waiting for its result. A question or plan here is waiting on you. */
   pending?: { tool: string; since?: number; question?: TurnQuestion; plan?: boolean };

@@ -5,6 +5,7 @@ import { useState } from 'react';
 import type { Attempt, DeskView, Request } from '../../../src/core/integration/desk';
 import { api } from '../api';
 import { Spinner } from '../bits';
+import { CombinedCiAction } from './CombinedCi';
 
 const states = {
   pending: 'Push unconfirmed',
@@ -23,12 +24,14 @@ export function DraftRequest({
   moved = false,
   row,
   remotes,
+  sources,
   refresh,
   disabled,
 }: {
   moved?: boolean;
   row: Attempt;
   remotes: string[];
+  sources: DeskView['sources'];
   refresh: () => void;
   disabled: boolean;
 }) {
@@ -39,6 +42,8 @@ export function DraftRequest({
     c = row.candidate;
   const [choice, select] = useState(remotes.length === 1 ? remotes[0] : '');
   const remote = p?.destination.remote ?? choice;
+  const source = sources.find(s => s.remote === remote &&
+    (!p || s.repository === p.destination.host + '/' + p.destination.project));
   if (!c || (!p && (row.stage !== 'verified' || !remotes.length))) return null;
   const url = p?.number
     ? 'https://' +
@@ -58,6 +63,7 @@ export function DraftRequest({
         project: row.pair.project,
         id: row.id,
         remote,
+        source: action === 'ci' ? source?.key : undefined,
         action,
         intent,
         approval: approval?.id,
@@ -75,7 +81,7 @@ export function DraftRequest({
   const kind = d?.provider === 'gitlab' ? 'MR' : 'PR';
   const cli = d?.provider === 'gitlab' ? 'glab' : 'gh';
   const canPublish = !moved && row.stage === 'verified' && !p?.number;
-  const ci = row.ci?.remote === remote && row.ci.sha === c.sha ? row.ci : undefined;
+  const ci = source && row.ci?.remote === remote && row.ci.sha === c.sha && row.ci.source === source.key ? row.ci : undefined;
   return (
     <div className="ig-publish">
       {p && (
@@ -184,22 +190,16 @@ export function DraftRequest({
               Close draft…
             </button>
           )}
-          {row.stage === 'verified' && (
-            <button
-              type="button"
-              className="btn ghost small"
-              disabled={busy || disabled || !remote}
-              onClick={() => void submit('ci')}
-            >
-              Check combined CI · Direct
-            </button>
+          {!moved && row.stage === 'verified' && source && (
+            <CombinedCiAction source={source} branch={c.branch} disabled={busy || disabled}
+              onCheck={() => void submit('ci')} />
           )}
           {busy && <Spinner />}
         </div>
       )}
       {ci && (
         <small>
-          CI {ci.state} · {remote} · {ci.sha.slice(0, 8)} · {new Date(ci.at).toLocaleString()}
+          {(moved || error || busy) && 'Previous '}{source?.pushOnly ? 'Push CI' : 'CI'} {ci.state} · {remote} · {ci.sha.slice(0, 8)} · {new Date(ci.at).toLocaleString()}
         </small>
       )}
       {error && <p role="alert">{error}</p>}

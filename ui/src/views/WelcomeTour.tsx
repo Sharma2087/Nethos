@@ -4,7 +4,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Icon } from '../icons';
 import { BrandMark } from '../BrandMark';
-import { HARBOR_THREADS } from '../sampleWorkflow';
+import { HARBOR_NIGHT, HARBOR_THREADS } from '../sampleWorkflow';
 import { SAMPLE_TICKETS } from '../sampleWorkspace';
 import { ViewHelp } from './ViewHelp';
 
@@ -13,21 +13,19 @@ const Practice = lazy(() => import('./SampleWorkspace').then(m => ({default:m.Sa
 // Every scene is a local example. It needs no live sessions, models or trackers.
 const scenes = [
   { label:'Threads', title:'One of your three agents needs an answer', next:'See overnight rules',
-    copy:'Codex is waiting on an API decision. You can answer here with the branch and Jira issue in view.' },
-  { label:'Overnight loops', title:'Answer routine questions overnight', next:'Review the morning log',
-    copy:'Give Claude a standing answer for the test fixture. A model checks each exact match. Other questions wait for you.' },
-  { label:'Activity', title:'Which decision is still yours?', next:'Trace the Jira blocker',
-    copy:'Claude got the fixture after the test passed. Codex needs a decision on the API. Select an event to see the evidence.' },
-  { label:'Jira', title:'See what’s blocking the API rollout', next:'Open sample sprint',
-    copy:'The rollout needs HARBOR-8. Preview the update from its linked thread. Posting requires Jira write access and closing the issue is a separate decision.' },
+    copy:'Codex is waiting for an API decision. You can answer here with the branch and Jira issue in view.' },
+  { label:'Overnight loops', title:'Keep routine work moving overnight', next:'Review the morning log',
+    copy:'A saved rule tells Claude which test fixture to use. Codex is asking about API behavior, so the decision stays with you.' },
+  { label:'Activity', title:'Review the decision left open', next:'Trace the Jira blocker',
+    copy:'Claude got a reply after the test passed. Codex still needs an API decision. Open either question to see the evidence.' },
+  { label:'Jira', title:'Trace the rollout delay to HARBOR-8', next:'Open sample sprint',
+    copy:'HARBOR-7 has to wait for the compatibility fix. Preview a Jira comment based on the linked merge request.' },
 ] as const;
 
 const statuses = ['Needs you','Working','Ready for review'];
-const fixture = 'Which fixture should I use for older clients?';
-const answer = 'Use the legacy error fixture.';
-const decision = HARBOR_THREADS[0].question;
+type Selection = { index:number; select:(index:number)=>void };
 
-function Threads({index, select}: {index:number; select:(index:number)=>void}) {
+function Threads({index, select}: Selection) {
   const thread = HARBOR_THREADS[index];
   return <>
     <div className="tour-list">
@@ -45,54 +43,45 @@ function Threads({index, select}: {index:number; select:(index:number)=>void}) {
   </>;
 }
 
-function Overnight() {
-  const [held, setHeld] = useState(false);
+function Overnight({index, select}: Selection) {
+  const { reply } = HARBOR_NIGHT[index];
   return <>
-    <div className="tour-line"><Icon name="moon"/>Reply by rule <span>2 threads · 8 hours</span></div>
+    <div className="tour-line"><Icon name="moon"/>Auto-answer <span>2 threads · 8 hours</span></div>
     <div className="tour-list">
-      {[fixture, decision].map((q,i)=><button type="button" key={q} className="tour-choice"
-        aria-pressed={held===!!i} onClick={()=>setHeld(!!i)}>
-        <BrandMark name={i?'codex':'claude'}/>{q}<Icon name="chevronRight"/>
+      {HARBOR_NIGHT.map((item,i)=><button type="button" key={item.thread.id} className="tour-choice"
+        aria-pressed={index===i} onClick={()=>select(i)}>
+        <BrandMark name={item.thread.tool.toLowerCase()}/>{item.question}<Icon name="chevronRight"/>
       </button>)}
     </div>
-    <div className="tour-detail" key={String(held)} aria-live="polite">
-      <strong className={held?'tour-amber':'tour-green'}><Icon name={held?'pause':'check'}/>
-        {held?'Held for you':'Automatic reply to Claude'}</strong>
-      <p>{held?'Your rule covers test fixtures. It leaves API behavior up to you.':'“'+answer+'”'}</p>
-      <small>{held?'No reply sent to Codex':'Exact match · Reviewer approved · Docker check passed'}</small>
+    <div className="tour-detail" key={index} aria-live="polite">
+      <strong className={reply?'tour-green':'tour-amber'}><Icon name={reply?'check':'pause'}/>
+        {reply?'Automatic reply to Claude':'Held for you'}</strong>
+      <p>{reply?'“'+reply+'”':'Your rule covers test fixtures. It leaves API behavior up to you.'}</p>
+      <small>{reply?'Matched by meaning · Docker check passed':'No reply sent to Codex'}</small>
     </div>
   </>;
 }
 
-const events = [
-  { at:'2:18 AM', icon:'pause', text:'Codex asked about API compatibility', note:decision,
-    why:'No matching rule. Review HARBOR-8 before replying.' },
-  { at:'1:14 AM', icon:'check', text:'Reply visible in Claude', note:'“'+answer+'”',
-    why:'A matching message appeared in the thread. Check the next turn for results.' },
-  { at:'1:13 AM', icon:'terminal', text:'Contract test passed', note:'Legacy error response · Exit code 0',
-    why:'Docker ran the test on the committed files from test/legacy-contract.' },
-];
-
-function Activity() {
-  const [index, select] = useState(0);
-  const event = events[index];
+function Activity({index, select}: Selection) {
+  const event = HARBOR_NIGHT[index];
   return <>
     <div className="tour-list tour-log">
-      {events.map((item,i)=><button type="button" key={item.at} className="tour-event"
+      {HARBOR_NIGHT.map((item,i)=><button type="button" key={item.thread.id} className="tour-event"
         aria-pressed={i===index} onClick={()=>select(i)}>
         <time>{item.at}</time>
-        <Icon className={i===0?'tour-amber':i===1?'tour-green':''} name={item.icon}/>
-        <span>{item.text}</span><Icon name="chevronRight"/>
+        <Icon className={item.reply?'tour-green':'tour-amber'} name={item.reply?'check':'pause'}/>
+        <span>{item.thread.tool} · {item.reply?'Reply visible':'Needs you'}</span><Icon name="chevronRight"/>
       </button>)}
     </div>
     <div className="tour-detail" key={event.at} aria-live="polite">
-      <p>{event.note}</p><small>{event.why}</small>
+      <p>{event.question}</p>
+      {event.reply && <p>“{event.reply}”</p>}
+      <small>{event.evidence}</small>
     </div>
   </>;
 }
 
-function Jira() {
-  const [preview, setPreview] = useState(false);
+function Jira({preview, setPreview}: {preview:boolean; setPreview:(show:boolean)=>void}) {
   return <>
     <div className="tour-line tour-example-tabs">
       <BrandMark name="jira"/>Plan → Sprint
@@ -109,7 +98,10 @@ function Jira() {
       <button type="button" className="tour-preview" aria-expanded={preview} onClick={()=>setPreview(!preview)}>
         <Icon name={preview?'chevronDown':'chevronRight'}/>Preview comment for HARBOR-8
       </button>
-      {preview ? <p>GitLab MR !42 is open at commit <code>8ec05a3f9b10</code>. The pipeline passed for this commit.</p>
+      {preview ? <>
+        <p>GitLab MR !42 is open at commit <code>8ec05a3f9b10</code>. The pipeline passed for this commit.</p>
+        <small>Posting requires Jira write access. Closing the issue is a separate choice.</small>
+      </>
         : <small>Sample only. Nothing will be posted to Jira.</small>}
     </div>
   </>;
@@ -118,7 +110,12 @@ function Jira() {
 export function WelcomeTour({ close }: { close: () => void }) {
   const [step, setStep] = useState(0);
   const [selected, select] = useState(0);
+  const [question, selectQuestion] = useState(0);
+  const [activity, selectActivity] = useState(() => Math.max(0, HARBOR_NIGHT.findIndex(item => !item.reply)));
+  const [preview, setPreview] = useState(false);
   const [practice, setPractice] = useState(false);
+  const practiceAction = useRef<HTMLButtonElement>(null);
+  const returning = useRef(false);
   const ref = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -130,15 +127,17 @@ export function WelcomeTour({ close }: { close: () => void }) {
     return () => { dialog?.close(); if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll:true }); };
   }, [practice]);
   useEffect(() => {
+    if (practice) return;
     body.current?.scrollTo(0,0);
-    title.current?.focus({preventScroll:true});
+    (returning.current ? practiceAction.current : title.current)?.focus({preventScroll:true});
+    returning.current = false;
   }, [step, practice]);
   const current = scenes[step];
   const last = step===scenes.length-1;
   // Replace the dialog while practicing so the sample has one focus trap and no live destinations.
   if (practice) return <Suspense fallback={<div className="sample-overlay" role="status">Opening sample…</div>}>
     <Practice initialStep={last?'plan':'coordinate'} initialThread={last?'compat':HARBOR_THREADS[selected].id}
-      close={()=>setPractice(false)}/>
+      close={()=>{ returning.current = true; setPractice(false); }}/>
   </Suspense>;
   return <dialog ref={ref} className="welcome-tour" aria-labelledby="welcome-title" aria-describedby="welcome-copy"
     onKeyDown={e=>{
@@ -163,16 +162,19 @@ export function WelcomeTour({ close }: { close: () => void }) {
         <h1 ref={title} tabIndex={-1} id="welcome-title">{current.title}</h1>
         <p id="welcome-copy">{current.copy}</p>
         <section className="tour-example" aria-label={'Harbor sample · '+current.label}>
-          {step===0 ? <Threads index={selected} select={select}/> : step===1 ? <Overnight/> : step===2 ? <Activity/> : <Jira/>}
+          {step===0 && <Threads index={selected} select={select}/>}
+          {step===1 && <Overnight index={question} select={selectQuestion}/>}
+          {step===2 && <Activity index={activity} select={selectActivity}/>}
+          {step===3 && <Jira preview={preview} setPreview={setPreview}/>}
         </section>
       </div>
     </div>
     <footer className="tour-actions">
       {step>0 && <button type="button" className="btn ghost" onClick={()=>setStep(step-1)}><Icon name="chevronLeft"/> Back</button>}
-      <button type="button" className={'btn tour-next '+(step===0?'ghost':'primary')} onClick={()=>last?setPractice(true):setStep(step+1)}>
+      <button type="button" ref={last?practiceAction:undefined} className={'btn tour-next '+(step===0?'ghost':'primary')} onClick={()=>last?setPractice(true):setStep(step+1)}>
         {current.next} <Icon name="chevronRight"/>
       </button>
-      {step===0 && <button type="button" className="btn primary tour-practice" onClick={()=>setPractice(true)}>
+      {step===0 && <button type="button" ref={practiceAction} className="btn primary tour-practice" onClick={()=>setPractice(true)}>
         {selected===0?'Try a sample reply':'Open sample thread'}
       </button>}
     </footer>

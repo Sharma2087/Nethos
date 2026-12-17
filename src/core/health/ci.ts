@@ -140,7 +140,7 @@ export function githubStatus(status: string, conclusion: string | null): RunStat
   return 'other';
 }
 
-const githubApi = (host: string) => (host === 'github.com' ? 'https://api.github.com' : `https://${host}/api/v3`);
+export const githubApi = (host: string) => (host === 'github.com' ? 'https://api.github.com' : `https://${host}/api/v3`);
 
 async function githubRuns(t: CiTarget, query: string, token?: string): Promise<CiRun[]> {
   const body = await getJson<{ workflow_runs: { id: number; head_sha: string; status: string; conclusion: string | null; html_url: string; name: string; updated_at: string }[] }>(

@@ -3,14 +3,15 @@
 
 import { productEnv } from '../product-env';
 import { countUnknown } from './unknown-records';
-import type { ThreadMessage } from '../coord/types';
+import type { CodexProgress, ThreadMessage } from '../coord/types';
+import { createHash } from 'node:crypto';
 import { existsSync, promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { codexThreadContext } from './threadContext';
 import type { Session, SessionKind, Turn } from '../types';
 import type { ProjectHint, ScanReport, SessionSource, SourceContext } from './types';
 import { retainedClause } from './types';
-import { HOME, clip, clipEnds, clipText, parseJsonLines, readHeadTail, sqliteJson } from '../util';
+import { HOME, clip, finishExchange, parseJsonLines, readHeadTail, sqliteJson, turnQuestion } from '../util';
 import { cleanPrompt, takeLast } from './claude';
 
 /** Tests point this at a folder of hand-written fixtures. */
@@ -81,7 +82,16 @@ function questionReplies(raw: string): { question: string; answer: string }[] | 
   }
 }
 
-type Payload = { type?: string; role?: string; name?: string; call_id?: string; last_agent_message?: string; content?: { type?: string; text?: string }[] };
+type Payload = {
+  type?: string; role?: string; name?: string; call_id?: string; last_agent_message?: string;
+  arguments?: unknown;
+  turn_id?: string; message?: string; channel?: string; phase?: string;
+  content?: { type?: string; text?: string }[];
+};
+
+function visibleMessage(p:Payload) {
+  return p.phase !== 'analysis' && (!p.channel || p.channel === 'final' || p.channel === 'commentary');
+}
 
 /**
  * Where a Codex thread stands. Codex marks each turn with task_started and
@@ -92,7 +102,7 @@ export function codexTurn(recs: Record<string, unknown>[]): Turn {
   const unknown = countUnknown('codex', recs);
   if (unknown) turn.unknown = unknown;
   if (!recs.length || unknown?.total === recs.length) turn.unreadable = true;
-  const pending = new Map<string, { tool: string; since?: number }>();
+  const pending = new Map<string, NonNullable<Turn['pending']>>();
   let reply: string | undefined;
   let replyAt: number | undefined;
   let open = false;
@@ -100,7 +110,15 @@ export function codexTurn(recs: Record<string, unknown>[]): Turn {
     const at = typeof r.timestamp === 'string' ? Date.parse(r.timestamp) || undefined : undefined;
     const p = (r.payload ?? {}) as Payload;
     if (r.type === 'event_msg') {
-      if (p.type === 'task_started') { open = true; turn.startedAt = at; delete turn.interrupted; }
+      if (p.type === 'task_started') {
+        // A silent follow-up cannot make a previous question current again.
+        if (reply) turn.prior = { reply, at:replyAt };
+        reply = replyAt = undefined;
+        pending.clear();
+        open = true;
+        turn.startedAt = at;
+        delete turn.interrupted;
+      }
       else if (p.type === 'task_complete' || p.type === 'turn_aborted') {
         open = false;
         replyAt = at;
@@ -109,7 +127,7 @@ export function codexTurn(recs: Record<string, unknown>[]): Turn {
         pending.clear();
       }
     } else if (r.type === 'response_item') {
-      if (p.type === 'message' && Array.isArray(p.content)) {
+      if (p.type === 'message' && visibleMessage(p) && Array.isArray(p.content)) {
         const raw = p.content
           .filter((b) => b.type === 'input_text' || b.type === 'output_text')
           .map((b) => b.text ?? '')
@@ -122,7 +140,7 @@ export function codexTurn(recs: Record<string, unknown>[]): Turn {
           if (!text) continue;
           if (answers) turn.prior = { reply: answers.map((a) => a.question).join('\n'), question: { text: answers.map((a) => a.question).join('\n'), options: [] }, at: replyAt };
           else if (reply) turn.prior = { reply, at: replyAt };
-          turn.lastAsk = clipText(text, 3000);
+          turn.lastAsk = text;
           if (!open) { turn.startedAt = at; delete turn.interrupted; }
           turn.lastAskAt = at;
           reply = replyAt = undefined;
@@ -133,46 +151,132 @@ export function codexTurn(recs: Record<string, unknown>[]): Turn {
           replyAt = at;
         }
       } else if (p.call_id && /_call$/.test(p.type ?? '')) {
-        pending.set(p.call_id, { tool: p.name ?? p.type!, since: at });
+        const call: NonNullable<Turn['pending']> = { tool: p.name ?? p.type!, since: at };
+        // An asynchronous question does not establish that work has stopped.
+        // Only expose a blocking form while its native call is outstanding.
+        if (p.name === 'request_user_input' && visibleMessage(p)) {
+          try {
+            const input = typeof p.arguments === 'string' ? JSON.parse(p.arguments) : p.arguments;
+            call.question = turnQuestion(input);
+          } catch { /* An incomplete JSON record is still just a pending call. */ }
+        }
+        pending.set(p.call_id, call);
       } else if (p.call_id && /_output$/.test(p.type ?? '')) {
         pending.delete(p.call_id);
       }
     }
   }
   turn.open = open;
-  turn.reply = clipEnds(reply, 8000);
+  finishExchange(turn, reply);
   if (!open) turn.endedAt = replyAt;
   const last = [...pending.values()].pop();
   if (open && last) turn.pending = last;
   return turn;
 }
 
-async function readMessages(session: Session): Promise<ThreadMessage[]> {
-  const file = session.transcriptPath;
-  if (!file || !existsSync(file)) return [];
-  const { tail } = await readHeadTail(file, 0, 1536 * 1024);
+function activityFor(p: Payload): CodexProgress['activity'] {
+  if (p.name === 'apply_patch') return 'editing';
+  if (p.type === 'web_search_call' || p.name === 'web_search') return 'search';
+  if (p.type === 'local_shell_call' || /^(?:exec_command|shell|shell_command)$/.test(p.name ?? '')) return 'command';
+  return 'tool';
+}
+
+/** Messages and activity must describe the same read. A writer lock, a queue
+ * receipt and the mere presence of a user prompt do not establish execution. */
+export function codexConversation(records: Record<string,unknown>[], receipts = false) {
   const messages: ThreadMessage[] = [];
-  for (const r of parseJsonLines(tail)) {
+  let progress: CodexProgress | undefined;
+  let turnId: string | undefined;
+  let awaitingInput = false;
+  let currentReply = false;
+  let echo: { source: string; text: string } | undefined;
+  for (const r of records) {
     const p = r.payload as Payload | undefined;
-    if (r.type === 'event_msg' && p?.type === 'task_complete' && typeof p.last_agent_message === 'string') {
-      const final = p.last_agent_message.trim();
-      const last = messages.at(-1);
-      if (final && (last?.who !== 'thread' || last.text !== final)) messages.push({ who: 'thread', text: final });
+    if (!p || !visibleMessage(p)) continue;
+    const at = typeof r.timestamp === 'string' ? Date.parse(r.timestamp) : NaN;
+    const valid = Number.isFinite(at) && at > 0 && at <= Date.now();
+    const event = r.type === 'event_msg';
+    if (event && p.type === 'task_started') {
+      turnId = p.turn_id;
+      awaitingInput = progress?.state !== 'received';
+      currentReply = false;
+      echo = undefined;
+      progress = valid ? { state:'working', at } : undefined;
       continue;
     }
-    if (r.type !== 'response_item' || p?.type !== 'message' || (p.role !== 'user' && p.role !== 'assistant') || !Array.isArray(p.content)) continue;
-    const text = p.content
-      .filter((b) => b.type === 'input_text' || b.type === 'output_text')
-      .map((b) => b.text ?? '')
-      .join('\n');
-    if (p.role === 'user' && INJECTED.test(text)) continue;
-    const answers = p.role === 'user' ? questionReplies(text) : undefined;
-    const t = answers ? answers.map(answer => answer.answer).join('\n') : p.role === 'user' ? cleanPrompt(text) : text.trim();
+    if (turnId && p.turn_id && p.turn_id !== turnId) continue;
+    if (event && (p.type === 'task_complete' || p.type === 'turn_aborted' || p.type === 'task_failed')) {
+      const state = p.type === 'task_complete' ? 'completed' : p.type === 'turn_aborted' ? 'interrupted' : 'failed';
+      progress = valid ? {state, at} : undefined;
+      awaitingInput = false;
+      echo = undefined;
+      const final = typeof p.last_agent_message === 'string' && p.last_agent_message.trim();
+      const last = messages.at(-1);
+      if (final) {
+        if (last?.who !== 'thread' || last.text !== final) messages.push({who:'thread', text:final});
+        currentReply = true;
+      }
+      continue;
+    }
+    if (r.type === 'response_item' && /_call(?:_output)?$/.test(p.type ?? '')) {
+      // Large outputs can push the start marker outside our bounded read.
+      // A new call still proves work, an orphaned result alone does not.
+      const result = p.type?.endsWith('_output');
+      if (valid && ((!progress && !result) || progress?.state === 'received' || progress?.state === 'working')) {
+        progress = {state:'working', at, activity:result ? undefined : activityFor(p)};
+      }
+      awaitingInput = false;
+      echo = undefined;
+      continue;
+    }
+    const userEvent = event && p.type === 'user_message' && typeof p.message === 'string';
+    if (!userEvent && (r.type !== 'response_item' || p.type !== 'message' ||
+        (p.role !== 'user' && p.role !== 'assistant') || !Array.isArray(p.content))) continue;
+    const user = userEvent || p.role === 'user';
+    const text = userEvent ? p.message! : p.content!
+      .filter(b => b?.type === 'input_text' || b?.type === 'output_text')
+      .map(b => b.text ?? '').join('\n');
+    if (user && INJECTED.test(text)) continue;
+    const answers = user ? questionReplies(text) : undefined;
+    const t = answers ? answers.map(answer => answer.answer).join('\n') : user ? cleanPrompt(text) : text.trim();
     if (!t) continue;
-    const at = p.role === 'user' && typeof r.timestamp === 'string' && Date.parse(r.timestamp);
-    messages.push({ who: p.role === 'user' ? 'you' : 'thread', text: t, ...(at && { at }) });
+    if (user) {
+      // Some versions log both representations of the same prompt.
+      if (echo && echo.source !== r.type && echo.text === text) { echo = undefined; continue; }
+      echo = {source: String(r.type), text};
+      const codexHash = receipts && valid && !answers && Buffer.byteLength(text) <= 32768
+        ? createHash('sha256').update(text.trim()).digest('hex') : undefined;
+      messages.push({who:'you', text:t, ...(valid && {at}), ...(codexHash && {codexHash})});
+      currentReply = false;
+      if (!awaitingInput) turnId = p.turn_id;
+      progress = valid ? {state:awaitingInput && progress?.state === 'working' ? 'working' : 'received', at} : undefined;
+    } else {
+      messages.push({who:'thread', text:t});
+      currentReply = true;
+      echo = undefined;
+      if (valid && (progress?.state === 'working' || progress?.state === 'received'))
+        progress = {state:'working', at, activity:'reply'};
+    }
+    awaitingInput = false;
   }
-  return messages;
+  return {messages, progress, currentReply};
+}
+
+export async function readCodexConversation(session:Session, receipts = false) {
+  const file = session.transcriptPath;
+  if (!file || !existsSync(file)) return;
+  const limit = 1536 * 1024;
+  const {tail,size} = await readHeadTail(file, 0, limit);
+  const start = size > limit ? tail.indexOf('\n') : 0;
+  if (start < 0) return;
+  const records = parseJsonLines(tail.slice(start));
+  if (records.some(r => r.type === 'session_meta' && (r.payload as {id?:string})?.id &&
+      (r.payload as {id:string}).id !== session.nativeId)) return;
+  return codexConversation(records, receipts);
+}
+
+async function readMessages(session: Session): Promise<ThreadMessage[]> {
+  return (await readCodexConversation(session))?.messages ?? [];
 }
 
 export const codexSource: SessionSource = {
@@ -263,8 +367,11 @@ export const codexSource: SessionSource = {
   async turn(session) {
     const file = session.transcriptPath;
     if (!file || !existsSync(file)) return;
-    const { head, tail } = await readHeadTail(file, 0, 1024 * 1024);
-    return codexTurn(parseJsonLines(tail || head));
+    const limit=1024 * 1024;
+    const { tail, size } = await readHeadTail(file, 0, limit);
+    const turn=codexTurn(parseJsonLines(tail));
+    if (size>limit && !turn.lastAsk) turn.exchangeTruncated=true;
+    return turn;
   },
 
   messages: readMessages,

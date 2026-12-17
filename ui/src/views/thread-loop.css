@@ -1,0 +1,18 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.thread-heading .btn.thread-loop {
+  flex: none;
+  min-height: 30px;
+  padding: 4px 6px;
+  gap: 4px;
+  font: 500 12px/1.4 var(--sans);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.thread-head.is-compact .thread-loop { order: 1; }
+.thread-heading .thread-loop[data-state=auto] { color: var(--ready); }
+.thread-heading .thread-loop:is([data-state=check],[data-state=limit]) { color: var(--warn); }
+@container (max-width: 600px) {
+  .thread-heading .thread-loop svg { display: none; }
+}

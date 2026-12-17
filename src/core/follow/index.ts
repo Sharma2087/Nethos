@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import type { Engine } from '../engine';
 import type { Project } from '../types';
-import { DATA_DIR } from '../settings';
+import { readPlan } from '../work';
+import { sourceDefaults } from './defaults';
+import { followPath as file, readFollow as read } from './file';
 import { readSecret, removeSecret, saveSecret } from '../keychain';
 import { DAY, HOME, MINUTE } from '../util';
 import { claudeBinary } from '../agent/cli';
@@ -34,27 +36,7 @@ export type { FollowItem, FollowSource, FollowView, FoundTool, McpServer, McpSta
 export const EVERYWHERE = '~everywhere';
 const EVERYWHERE_PROJECT = { id: EVERYWHERE, slug: '_everywhere', name: 'Everywhere', root: HOME } as unknown as Project;
 
-/** Kept in data/follow/<slug>.json: the sources, the last items each found, and what you marked done. */
-const file = (p: Project) => path.join(DATA_DIR, 'follow', `${p.slug}.json`);
 const SLACK = { account: 'slack:user-token', env: ['SLACK_USER_TOKEN'] };
-
-const empty = (): FollowFile => ({ version: 1, sources: [], items: [], done: {}, status: {} });
-
-function read(p: Project): FollowFile {
-  let text: string;
-  try {
-    text = readFileSync(file(p), 'utf8');
-  } catch {
-    return empty();
-  }
-  try {
-    return { ...empty(), ...JSON.parse(text) };
-  } catch {
-    // Unreadable: set it aside rather than overwrite it with an empty one.
-    renameSync(file(p), `${file(p)}.unreadable-${Date.now()}`);
-    return empty();
-  }
-}
 
 function write(p: Project, f: FollowFile): void {
   mkdirSync(path.dirname(file(p)), { recursive: true });
@@ -277,6 +259,7 @@ export class Follower extends EventEmitter {
       metadata = { slack: { saved: !!slack.value, from: slack.source }, claude: { available: !!bin, detail: bin ? undefined : 'Claude Code CLI not found. Set its path in Settings.' }, trusted: trusted(p.root) };
     }
     return {
+      sourceDefaults: sourceDefaults(f, p.id === EVERYWHERE ? undefined : readPlan(p).trackers),
       sources: f.sources.map((s) => ({ ...s, status: { ...f.status[s.id], running: this.running.has(`${p.id}:${s.id}`) } })),
       items,
       ...(await this.related(p, f)),

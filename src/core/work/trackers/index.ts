@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import { healthRoutes } from '../../health/routes';
 import { productEnv } from '../../product-env';
 import { estimateCoverage } from '../estimate-coverage';
 import { populationOf, reconcileSources, type WorkPopulation } from '../population';
@@ -10,7 +11,8 @@ import { docsTracker } from './docs';
 import { jiraTracker, readJiraDetail } from './jira';
 import { ISSUE_KEY } from './jira-evidence';
 import { tasksTracker } from './tasks';
-import { githubTracker } from './github';
+import { githubSource, githubTracker, githubTrackerAccess, suggestedGitHubApi } from './github';
+import { gitlabTracker, gitlabSource } from './gitlab';
 import { linearTracker } from './linear';
 import type { Tracker, TrackerConfig, TrackerContext, TrackerFeature, TrackerStatus } from './types';
 import { cleanTicketCreateInput, TrackerCreateNotSentError, TrackerCreateUnconfirmedError, type TrackerCreateOptions, type TrackerCreateSelection, type ScopeCheck, type TrackerScopePreview, type TrackerSetupOptions, type TrackerTicketCreateInput, type TrackerTicketReceipt, type TrackerTicketTransport } from './action-types';
@@ -26,7 +28,7 @@ export type { Tracker, TrackerConfig, TrackerFeature, TrackerStatus, TrackerTick
 export type TrackerRefresh = boolean | string;
 
 /** Where features come from. Add a tracker (Azure Boards, Shortcut, …) here. */
-export const TRACKERS: Tracker[] = [docsTracker, tasksTracker, githubTracker, linearTracker, jiraTracker];
+export const TRACKERS: Tracker[] = [docsTracker, tasksTracker, githubTracker, gitlabTracker, linearTracker, jiraTracker];
 
 export const trackerById = (id: string) => TRACKERS.find((t) => t.id === id);
 
@@ -39,7 +41,17 @@ type BaseContext = Omit<TrackerContext, 'config' | 'secret'>;
 
 async function contextFor(t: Tracker, base: BaseContext, config: TrackerConfig): Promise<{ ctx: TrackerContext; secret?: TrackerStatus['secret'] }> {
   if (t.id === 'jira' && config.jiraSource === 'codex') return { ctx: { ...base, config }, secret: { label: 'API token', help: 'Read access is enough for Plan.', saved: false } };
+  if (t.id === 'gitlab') return { ctx: { ...base, config, gitlab: gitlabSource(base.project, config) } };
   if (!t.secret) return { ctx: { ...base, config } };
+  if (t.id === 'github') {
+    const github = githubSource(base.project, config);
+    const access = config.enabled ? await githubTrackerAccess(github, () => readTrackerAccess(t.id, base.project.id, config)) : undefined;
+    github.shared = access?.shared;
+    return {
+      ctx: { ...base, config, github, secret:access?.value },
+      secret: {label:t.secret.label,help:t.secret.help,saved:!!access?.value,from:access?.source},
+    };
+  }
   if (!config.enabled) return { ctx: { ...base, config }, secret: { label: t.secret.label, help: t.secret.help, saved: false } };
   const s = await readTrackerAccess(t.id, base.project.id, config);
   return { ctx: { ...base, config, secret: s.value }, secret: { label: t.secret.label, help: t.secret.help, saved: !!s.value, from: s.source } };
@@ -50,7 +62,7 @@ async function contextFor(t: Tracker, base: BaseContext, config: TrackerConfig):
 interface Cached {
   key: string;
   at: number;
-  attemptedAt: number;
+  attemptedAt?: number;
   features: TrackerFeature[];
   error?: string;
   readAt?: number;
@@ -84,7 +96,8 @@ const fingerprint = (trackerId: string, ctx: TrackerContext) =>
     .update(JSON.stringify([
       ctx.config, ctx.secret,
       // GitHub can resolve its repository from the project's remotes, without a settings change.
-      trackerId === 'github' ? ctx.project.remotes : undefined,
+      trackerId === 'github' ? [ctx.project.remotes, ctx.github] : undefined,
+      trackerId === 'gitlab' ? ctx.gitlab : undefined,
       trackerId === 'linear' ? productEnv('LINEAR_URL') : undefined,
     ]))
     .digest('hex')
@@ -141,6 +154,14 @@ async function fetchCached(t: Tracker, ctx: TrackerContext, force: boolean): Pro
   const previous = cached?.key === key ? cached : undefined;
   const running = inflight.get(slot);
   if (running?.key === key) return running.promise;
+  const manual = ctx.gitlab?.via === 'claude' ? 'GitLab through Claude' :
+    ctx.github?.via === 'claude' ? 'GitHub through Claude' : ctx.github?.via === 'codex' ? 'GitHub through Codex' : undefined;
+  if (!ctx.explicit && manual) {
+    if (!previous) return {key, at:Date.now(), features:[], complete:false,
+      error:'Choose Read again in Trackers to read ' + manual + '.'};
+    if (Date.now() - previous.at < t.ttlMs) return previous;
+    return {...previous, complete:false, error:'Choose Read again in Trackers to update ' + manual + '.'};
+  }
   if (!force && previous && Date.now() - previous.at < t.ttlMs) return previous;
   const promise = attempt(t, ctx, key, previous).then((result) => {
     // A settings change can start another collection. Never publish the old scope over the new one.
@@ -198,8 +219,23 @@ export async function collectTrackers(base: BaseContext, saved?: Record<string, 
   const results = await Promise.all(
     TRACKERS.map(async (t) => {
       const config = trackerConfig(t, saved);
+      if (t.id === 'github' && !saved?.github) {
+        const api = suggestedGitHubApi(base.project);
+        if (api) config.api = api;
+      }
       const { ctx, secret } = await contextFor(t, base, config);
       const status: TrackerStatus = { id: t.id, label: t.label, description: t.description, enabled: !!config.enabled, config, fields: t.fields, secret, features: 0, tickets: 0 };
+      status.connectionVersion = (ctx.gitlab ?? ctx.github)?.version;
+      if (ctx.gitlab) {
+        const {repo,via,choices} = ctx.gitlab;
+        status.gitlab = {repo,via,choices};
+        ctx.explicit = force === 'gitlab';
+      }
+      if (ctx.github) {
+        const {repo,via,choices,shared} = ctx.github;
+        status.github = {repo,via,choices,shared};
+        ctx.explicit = force === 'github';
+      }
       if (!config.enabled) return { status, features: [] };
       const got = t.ttlMs > 0 ? await fetchCached(t, ctx, force === true || force === t.id) : await attempt(t, ctx, '');
       status.features = got.features.length;
@@ -230,7 +266,7 @@ export async function collectTrackers(base: BaseContext, saved?: Record<string, 
     source.warnings = [...new Set([...(source.warnings ?? []), ...owned.flatMap((f) => f.warnings ?? [])])];
     if (owned.some((f) => f.scopeComplete === false)) source.complete = false;
   }
-  return { features, status };
+  return { features, status: status.filter(t => t.id !== 'gitlab' || t.enabled || !!t.gitlab?.choices.length) };
 }
 
 /** Checks and merges new settings for one tracker; throws a message for the user. */
@@ -272,15 +308,25 @@ export async function testTracker(id: string, base: BaseContext, saved?: Record<
   if (!t) throw new Error(`Unknown tracker ${id}`);
   const { ctx } = await contextFor(t, base, trackerConfig(t, saved));
   try {
+    if (id === 'gitlab' || id === 'github') ctx.explicit = true;
     if (t.test) return await t.test(ctx);
     const features = await t.collect(ctx);
     return `Found ${features.length} features with ${features.reduce((n, f) => n + f.tickets.length, 0)} tickets.`;
   } catch (error) { throw new Error(safeMessage(error, ctx.secret)); }
 }
 
+/** This value travels with the open form, never with saved tracker settings. */
+export function checkIssueSource(project: TrackerContext['project'], id: string, version?: unknown) {
+  if ((id === 'github' || id === 'gitlab') && version !== undefined &&
+      String(healthRoutes.version(project)) !== version)
+    throw new Error('The repository connection changed. Reopen Trackers and check the source.');
+}
+
 async function actionContext(id: string, base: BaseContext, saved?: Record<string, TrackerConfig>, patch?: Partial<TrackerConfig>, token?: string, allowDocs = false, keylessSetup = false): Promise<{ tracker: Tracker; ctx: TrackerContext }> {
   const tracker = trackerById(id);
-  if (!tracker || !['jira', 'linear', ...(allowDocs ? ['docs','tasks','github'] : [])].includes(id)) throw new Error('Choose a supported source for this operation.');
+  if (!tracker || !['jira', 'linear', ...(allowDocs ? ['docs','tasks','github','gitlab'] : [])].includes(id)) throw new Error('Choose a supported source for this operation.');
+  checkIssueSource(base.project, id, patch?.connectionVersion);
+  if (id === 'gitlab' && token !== undefined) throw new Error('Manage GitLab access in Connected tools.');
   if ((id === 'docs' || id === 'tasks') && token !== undefined) throw new Error('Repository documents do not use a token.');
   const merged = { ...trackerConfig(tracker, saved), ...patch } as TrackerConfig;
   if (id === 'jira' && merged.jiraSource === 'codex') {
@@ -299,9 +345,12 @@ async function actionContext(id: string, base: BaseContext, saved?: Record<strin
       try { const url = new URL(endpoint ?? ''); local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && ['http:', 'https:'].includes(url.protocol); } catch { /* No fixture endpoint. */ }
       if (!local) throw new Error('Scratch mode cannot send a draft token to a live tracker. Use a loopback mock for this check.');
     }
-    ctx = { ...base, config, secret: token.trim() };
+    ctx = { ...base, config, secret: token.trim(), ...(id === 'github' && {github:githubSource(base.project, config)}) };
   } else if (patch && ['jira', 'linear'].includes(id) && trackerCredentialIdentity(id, config, productEnv('LINEAR_URL') || 'https://api.linear.app/graphql') !== trackerCredentialIdentity(id, trackerConfig(tracker, saved), productEnv('LINEAR_URL') || 'https://api.linear.app/graphql')) ctx = { ...base, config };
   else ctx = (await contextFor(tracker, base, config)).ctx;
+  if (id === 'github' && token !== undefined && ctx.github?.via && ctx.github.via !== 'direct')
+    throw new Error('Manage the selected GitHub connection in Connected tools.');
+  checkIssueSource(base.project, id, patch?.connectionVersion);
   return { tracker, ctx };
 }
 
@@ -330,7 +379,7 @@ export async function previewTracker(id: string, base: BaseContext, saved?: Reco
   let sourceComplete = true;
   try {
     let boards: TrackerSetupOptions['boards'];
-    const features = await tracker.collect({ ...ctx, previewBoards: options => { boards = options; }, warn: (text) => warnings.add(safeMessage(text, ctx.secret)), scopeIncomplete: (text) => { sourceComplete = false; warnings.add(safeMessage(text, ctx.secret)); } });
+    const features = await tracker.collect({ ...ctx, explicit: id === 'gitlab' || id === 'github', previewBoards: options => { boards = options; }, warn: (text) => warnings.add(safeMessage(text, ctx.secret)), scopeIncomplete: (text) => { sourceComplete = false; warnings.add(safeMessage(text, ctx.secret)); } });
     for (const feature of features) for (const warning of feature.warnings ?? []) warnings.add(safeMessage(warning, ctx.secret));
     const population = populationOf(features.map((feature) => ({ ...feature, tracker: id })));
     for (const warning of population.warnings) warnings.add(safeMessage(warning, ctx.secret));

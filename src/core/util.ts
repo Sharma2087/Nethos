@@ -5,6 +5,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promises as fsp, existsSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { Turn, TurnQuestion } from './types';
 
 export const HOME = os.homedir();
 
@@ -148,11 +149,77 @@ export function clip(s: string | undefined, n: number): string | undefined {
   return one.length > n ? one.slice(0, n - 1) + '…' : one;
 }
 
+function normalizeMessage(s: string) {
+  return s.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function clipMessage(t: string, n: number) {
+  return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t;
+}
+
 /** Like clip, but keeps line breaks: for messages shown as written. */
 export function clipText(s: string | undefined, n: number): string | undefined {
-  if (!s) return s;
-  const t = s.replace(/\n{3,}/g, '\n\n').trim();
-  return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t;
+  return s && clipMessage(normalizeMessage(s), n);
+}
+
+export const REQUEST_LIMIT = 3000;
+
+/** Preserve a single choice form for review. Joining two forms or silently
+ * dropping a malformed option could make an unsafe alternative look unique. */
+export function turnQuestion(input: unknown, wrapUp = false): TurnQuestion | undefined {
+  if (!input || typeof input !== 'object') return;
+  const form = input as Record<string, unknown>;
+  const questions = wrapUp ? [form] : Array.isArray(form.questions) ? form.questions : [];
+  const text = questions.map(q => q?.[wrapUp ? 'ask' : 'question'])
+    .filter((q): q is string => typeof q === 'string' && !!q.trim()).join('\n').trim();
+  if (!text) return;
+  const result: TurnQuestion = { text, options: [] };
+  if (questions.length !== 1) return { ...result, incomplete: true };
+  const q = questions[0];
+  if (q.multiSelect === true) result.multiSelect = true;
+  else if (q.multiSelect !== undefined && q.multiSelect !== false) result.incomplete = true;
+  const choices = wrapUp ? q.actions : q.options;
+  if (choices === undefined) return result;
+  if (!Array.isArray(choices)) return { ...result, incomplete: true };
+
+  const descriptions: string[] = [];
+  const labels = new Set<string>();
+  const recommendations: number[] = [];
+  const suffix = /\s*\(recommended\)\s*$/i;
+  for (const choice of choices) {
+    const action = wrapUp ? choice?.action : undefined;
+    const label = choice?.label ?? action;
+    if (typeof label !== 'string' || !label.trim()) {
+      result.incomplete = true;
+      continue;
+    }
+    const key = label.normalize('NFKC').replace(suffix, '').trim().toLowerCase();
+    if (!key || labels.has(key)) result.incomplete = true;
+    labels.add(key);
+    if (choice.recommended === true || suffix.test(label)) recommendations.push(result.options.length);
+    if (choice.recommended !== undefined && typeof choice.recommended !== 'boolean') result.incomplete = true;
+    const details = new Set<string>();
+    for (const value of [choice.description, action]) {
+      if (value === undefined) continue;
+      if (typeof value !== 'string') result.incomplete = true;
+      else if (value.trim() && value.trim() !== label.trim()) details.add(value.trim());
+    }
+    result.options.push(label);
+    descriptions.push([...details].join('\n'));
+  }
+  if (descriptions.some(Boolean)) result.descriptions = descriptions;
+  if (recommendations.length === 1) result.recommended = recommendations[0];
+  if (recommendations.length > 1) result.incomplete = true;
+  return result;
+}
+
+/** Clip only the final exchange. A literal ellipsis is not evidence of lost instructions. */
+export function finishExchange(turn: Turn, reply: string | undefined) {
+  const replyLimit = 8000;
+  const ask = turn.lastAsk && normalizeMessage(turn.lastAsk);
+  if (ask) turn.lastAsk = clipMessage(ask, REQUEST_LIMIT);
+  turn.reply = clipEnds(reply, replyLimit);
+  if ((ask?.length ?? 0) > REQUEST_LIMIT || (reply?.length ?? 0) > replyLimit) turn.exchangeTruncated = true;
 }
 
 /** Keep the start and the end of a long message: the headline and the closing question. */

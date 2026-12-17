@@ -187,7 +187,7 @@ test('unavailable GitLab access exposes a recovery action without passing provid
   const view = await observeGitLab(target, base, [{ branch, head }], '', '', async () => {
     throw Error('sample response contents');
   });
-  assert.match(view.issue!, /Health/);
+  assert.match(view.issue!, /Connected tools/);
   assert.doesNotMatch(JSON.stringify(view), /sample response contents/);
   assert.deepEqual(view.gates, []);
 });

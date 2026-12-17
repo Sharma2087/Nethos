@@ -13,6 +13,16 @@ export const HARBOR_THREADS = [
 
 export const SAMPLE_THREAD_IDS = new Set<string>(HARBOR_THREADS.map(t => t.id));
 
+// The tour follows each question from the overnight loop into its morning entry.
+export const HARBOR_NIGHT = [
+  { at: '1:13 AM', thread: HARBOR_THREADS[1], question: 'Which fixture should I use for older clients?',
+    reply: 'Use the legacy error fixture.',
+    evidence: 'Docker ran the contract test on test/legacy-contract. Exit code 0. A matching message appeared in Claude at 1:14 AM.' },
+  { at: '2:18 AM', thread: HARBOR_THREADS[0], question: HARBOR_THREADS[0].question,
+    reply: undefined,
+    evidence: 'The test rule doesn’t cover API behavior. Check HARBOR-8 before replying to Codex.' },
+] as const;
+
 /** A fixed, fictional release with one decision, one active turn and one verified branch. */
 export function sampleWorkflow(startedAt: number): LoopView {
   const goal = 'Ship API v2 while preserving the response format for existing clients.';

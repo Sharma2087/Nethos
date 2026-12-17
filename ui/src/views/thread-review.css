@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
 /* SPDX-License-Identifier: MIT */
 
-.thread-review-controls, .thread-review-undo, .thread-review-reminder, .review-controls {
+.thread-review-controls, .thread-review-undo, .review-controls {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -32,8 +32,17 @@
 .thread-review-row .review-controls { padding-block: 12px; }
 .thread-review-row .review-evidence { margin: 0 8px 12px 36px; font-size: 13px; }
 .thread-review-row .review-evidence p { margin: 0 0 4px; color: var(--ink-2); }
-.thread-review-reminder { margin-block: 8px; }
-.thread-review-reminder .link-quiet { display: inline-flex; align-items: center; gap: 4px; }
+.thread-review-undo { padding-block: 8px; }
+.thread-review-undo span { min-width: 0; overflow-wrap: anywhere; }
+.thread-stop-confirm {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px 8px;
+}
+.thread-stop-confirm span { flex: 1 1 320px; line-height: 1.5; }
 @container coord (max-width: 720px) {
   .thread-review-controls > input { flex-basis: 100%; max-width: none; }
   .thread-review-row { grid-template-columns: minmax(0,1fr); gap: 0; }

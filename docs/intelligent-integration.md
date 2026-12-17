@@ -1,6 +1,6 @@
 # Intelligent integration
 
-Use **Intelligent integration** to answer a specific question. Can two finished changes coexist without dropping either requirement? A local candidate gives you code and tests to inspect. Both source branches stay in place. Starting a Project loop preview grants no integration permission.
+Use **Watch or test two branches** to answer a specific question. Can two finished changes coexist without dropping either requirement? A local candidate gives you code and tests to inspect. Both source branches stay in place. Starting a workflow preview grants no integration permission.
 
 ## Background checks
 
@@ -15,14 +15,14 @@ Suppose Claude is changing an importer and Codex is adding retries. You want to 
 | **Follow new commits** | Rechecks the latest commits on those two local branch names. A change in the Git result can trigger an in-app notice. No branch is created. |
 | **Prepare one local branch** | Requires a clean Git result, finished owners and complete evidence. If passing reports are missing, verify both goals and confirm them yourself. On the next fresh scan, unchanged inputs allow a single separate checkout. A moved commit or changed evidence cancels the request. |
 
-3. Return here or open **Coordinate → Project loop → Intelligent integration** for the last check, blockers and **Stop watching**. Starting and stopping take effect immediately. Closing Settings or choosing Cancel leaves an active watch running. A read-only watch refreshes local data about every three minutes, even in manual mode. It pauses when you quit and resumes on restart. Changes to conflicts or readiness appear in an in-app alert and in the run. A one-time checkout permission lasts at most an hour and ends on restart. A change to the target base or workflow also stops the watch.
+3. Return here or open **Plan → Merge order → Watch or test two branches** for the last check, blockers and **Stop watching**. Starting and stopping take effect immediately. Closing Settings or choosing Cancel leaves an active watch running. A read-only watch refreshes local data about every three minutes, even in manual mode. It pauses when you quit and resumes on restart. Changes to conflicts or readiness appear in an in-app alert and in the run. A one-time checkout permission lasts at most an hour and ends on restart. A change to the target base or workflow also stops the watch.
 4. If you see **Local branch · untested**, choose **Show in Finder** to inspect the separate repository. Neither original branch moves. Run your own checks before merging. For a conflict, review the files in **Health → Branch risks → Branch overlap** or explicitly choose the reviewed and tested process below.
 
 The three permissions in Settings use local Git and linked session evidence. They never fetch, push, send messages, call a reviewer, run project tests or grant CI approval. A clean Git result alone cannot tell whether both features work.
 
 ## Run once after a new commit
 
-In **Coordinate → Project loop → Intelligent integration**, select two branches and choose **Check readiness → Build and test locally**. Choose the goals, reviewer and tests as in the walkthrough. Set **Run once** to **After a new commit** and choose **Allow one run after a new commit**. The default remains an immediate run on the displayed commits.
+In **Plan → Merge order → Watch or test two branches**, select two branches and choose **Check readiness → Build and test locally**. Choose the goals, reviewer and tests as in the walkthrough. Set **Run once** to **After a new commit** and choose **Allow one run after a new commit**. The default remains an immediate run on the displayed commits.
 
 For up to an hour, Nethos checks local commits on project scans. At least one branch must advance. Both owners must provide passing completion reports for the latest commits. A manual confirmation on an older commit never carries over. A change in the base, branch history, owner identities, selected test contents or workflow scope cancels permission. **Stop watching** or restarting Nethos also cancels it.
 
@@ -32,11 +32,11 @@ This permission covers updated excerpts from the two branches and their linked t
 
 Suppose one agent is adding retries to an uploader. A second agent is speeding up an importer. Both add a handler at the same point in a registry. You want one registration for each handler.
 
-1. Open **Coordinate → Project loop → Intelligent integration**. Choose the branch whose lines should come first under **Start from** and the other under **Merge in**. From **Health → Branch risks → Branch overlap → Review**, the pair is already selected.
+1. Open **Plan → Merge order → Watch or test two branches**. Choose the branch whose lines should come first under **Start from** and the other under **Merge in**. From **Health → Branch risks → Branch overlap → Review**, the pair is already selected.
 2. Choose **Check readiness**. Check the base, branch names, short commit IDs, owners and coverage. While either agent is working, **Start watching** follows the pair on local scans. **Stop watching** before requesting a review. Re-select moved commits.
 3. Check the goal on each side. Replace a vague first prompt with a ticket key and a concrete requirement. For example, “UP-24 retries one transient failure” and “IM-8 imports each record once.” Check the combined requirement, such as “Both handlers register exactly once and retain their own retry behavior.” The app can use saved loop scopes and the shared goal. It does not infer that a ticket is complete from its title.
 4. Choose **Recommend a resolution** for one read-only assessment or **Build and test locally** to try a local candidate. Choose **Claude Code** or **Codex**. Expand **What the reviewer receives** before submitting. Suggested regression paths come from the changed files in each commit. Review the test assertions yourself. A suggested file can miss the requirement entirely.
-5. With automatic integration selected, verify one committed test file per owner branch. If passing reports are missing, verify the two completed turns against the task and explicitly confirm completion. Choose **Build and test locally** once. You can leave the panel and follow the attempt from Project loop. **Stop run** cancels further work. Closing a panel leaves the attempt running.
+5. With automatic integration selected, verify one committed test file per owner branch. If passing reports are missing, verify the two completed turns against the task and explicitly confirm completion. Choose **Build and test locally** once. You can leave the panel and follow the attempt in **Plan → Merge order**. **Stop run** cancels further work. Closing a panel leaves the attempt running.
 6. Check the results. The first two rows refer to different source commits. Both combined rows must name the same candidate commit. Expand **Run details and findings** to see each objective, the explanation for each conflicting file and what the second reviewer tried to disprove. **Show in Finder** opens the separate repository.
 
 ![A verified light-theme capture of the setup for two fictional branches](../ui/public/handbook/integration-setup.png)
@@ -106,7 +106,7 @@ For Auto-integrate, consent covers one project, an ordered pair of commits, the 
 | Construction | [Git three-way merges](https://git-scm.com/docs/git-merge) expose the ancestor. Limit automatic edits to reconciling pure insertions with a deterministic check that both original changes survive. | Check isolation, merge order, every conflicted path and both parents. No model-provided command runs. |
 | Verification | [Node test runner](https://nodejs.org/api/test.html) and [separate generation and evaluation](https://www.anthropic.com/research/harness-design-long-running-apps) inform baseline tests and a separate challenge. | Both approved tests must pass on their source and on the candidate. A fresh review must check for regressions. Stop on missing isolation or inconclusive checks. |
 | Lifecycle | [GitLab merged results](https://docs.gitlab.com/ci/pipelines/merged_results_pipelines/) depend on the exact combined revision. Keep a local record and distinguish local results from CI. | Changed inputs invalidate evidence. Pausing and restarting never replay a provider call. Give the engineer one next action. |
-| Whole product | [Apple’s progress guidance](https://developer.apple.com/design/human-interface-guidelines/progress-indicators) informs the visible stages and stop controls. Follow a fictional pair from Health through Project loop and back. | Verify dark and light layouts, keyboard navigation, cancellations, failure recovery and updated user guidance. |
+| Whole product | [Apple’s progress guidance](https://developer.apple.com/design/human-interface-guidelines/progress-indicators) informs the visible stages and stop controls. Follow a fictional pair from Health through Merge order and back. | Verify dark and light layouts, keyboard navigation, cancellations, failure recovery and updated user guidance. |
 
 
 ## Review record

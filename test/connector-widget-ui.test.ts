@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { WidgetSourceTool } from '../src/core/widget-sources/providers';
+import type { WidgetInventory, WidgetSourceTool } from '../src/core/widget-sources/providers';
 import type { WidgetSpec } from '../src/core/widgets/types';
-import { argumentFields, asksForTool, readArguments, requestedHost, scalarArguments, snapshotLimit, snapshotValue, sourceFilter, statusLines, suggestedPath, suggestedStatuses, suggestedTool, toolRef, withSavedFields } from '../ui/src/views/widgetSourceForm';
+import { argumentFields, asksForTool, readArguments, requestedHost, savedWidgetPreference, scalarArguments, snapshotLimit, snapshotValue, sourceFilter, statusLines, suggestedPath, suggestedStatuses, suggestedTool, toolRef, withSavedFields } from '../ui/src/views/widgetSourceForm';
 
 const tool: WidgetSourceTool = { provider: 'codex', server: 'apps', tool: 'bugx_list_tasks', fingerprint: 'a'.repeat(64), callable: true, description: '', inputSchema: {} };
 const other = { ...tool, tool: 'gmail_list_messages', fingerprint: 'b'.repeat(64) };
@@ -30,6 +30,44 @@ test('request routing and suggestions respect named connections, runnable tools 
   assert.equal(suggestedTool([tool], 'Track tasks'), undefined);
   assert.equal(suggestedTool([{ ...tool, callable: false }], 'Track BugX tasks'), undefined);
   assert.equal(suggestedTool([tool], 'Track BugX tasks', { ...tool, fingerprint: 'old' }), undefined);
+});
+
+test('a new widget suggests only the requested service from the current project’s saved grants', async () => {
+  const gmail = { ...other, provider: 'hub' as const, server: 'Work', tool: 'inbox_metadata', description: 'Gmail · Jira team · Manual refresh only' };
+  const gitlab = { ...tool, provider: 'hub' as const, server: 'Builds', tool: 'gitlab_list_work_items' };
+  const inventory: WidgetInventory = { provider: 'hub', tools: [gmail, gitlab], servers: ['Work', 'Builds'] };
+  const signal = new AbortController().signal;
+  const calls: string[] = [];
+  const list = async (project: string, provider: 'hub', received: AbortSignal) => {
+    assert.equal(received, signal);
+    calls.push(project + '/' + provider);
+    return project === place.id ? inventory : { ...inventory, tools: [] };
+  };
+  const suggest = (ask: string, project = place.id) => savedWidgetPreference(project, ask, signal, list);
+  for (const ask of ['Gmail via Claude Code', 'Gmail in Codex', 'Gmail under Cursor', 'Tools hub for Gmail', 'direct Gmail',
+    'Gmail and GitLab tasks', 'List my tasks', 'Track tasks from RocketDesk', 'Track GitLabMirror']) {
+    assert.equal(await suggest(ask), undefined);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal((await suggest('Count unread Gmail messages'))?.tool, gmail);
+  assert.equal((await suggest('Open tasks from GitLab'))?.tool, gitlab);
+  assert.equal(await suggest('Open tasks from GitLab', 'another'), undefined);
+  assert.equal(await suggest('Show Jira issues'), undefined);
+  assert.deepEqual(calls, ['harbor/hub', 'harbor/hub', 'another/hub', 'harbor/hub']);
+});
+
+test('ambiguous, unavailable or late widget preferences never replace a manual choice', async () => {
+  const hub = { ...tool, provider: 'hub' as const, tool: 'searchJiraIssues' };
+  const inventory: WidgetInventory = { provider: 'hub', tools: [hub], servers: ['apps'] };
+  const controller = new AbortController();
+  const suggest = (list: () => Promise<WidgetInventory>) => savedWidgetPreference(place.id, 'Jira tasks', controller.signal, list);
+  assert.equal(await suggest(async () => ({ ...inventory, tools: [hub, { ...hub, fingerprint: 'other' }] })), undefined);
+  assert.equal(await suggest(async () => ({ ...inventory, tools: [{ ...hub, callable: false }] })), undefined);
+  assert.equal(await suggest(async () => ({ ...inventory, provider: 'codex' })), undefined);
+  assert.equal((await suggest(async () => inventory))?.tool, hub);
+  const pending = suggest(async () => inventory);
+  controller.abort();
+  assert.equal(await pending, undefined);
 });
 
 test('tool form preserves typed inputs and exposes eligible scoping fields', () => {

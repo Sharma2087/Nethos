@@ -186,7 +186,7 @@ function startDesktop() {
   if (existsSync(devIcon)) app.dock?.setIcon(devIcon);
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
-      { role: 'appMenu' },
+      ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const, label: pkg.productName }] : []),
       { role: 'editMenu' },
       {
         label: 'View',

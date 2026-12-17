@@ -98,11 +98,13 @@ test('Home keeps a waiting thread’s recorded branch and opens that exact conve
   const row = Need({ ...actions, x: current });
   assert.match(row.props.where, /reported feature\/cache · checkout main/);
   NeedRow(row.props).props.onClick();
-  const stale = page.needs.find(x => x.id === 'waiting-codex:closed')!;
-  const fallback = Need({ ...actions, x: stale });
-  NeedRow(fallback.props).props.onClick();
+  // Closed, ambiguous, unrelated and missing sessions all fall back to the project's Threads view.
+  for (const stale of page.needs.filter(x => !x.threadId)) {
+    const fallback = Need({ ...actions, x: stale });
+    NeedRow(fallback.props).props.onClick();
+  }
   assert.deepEqual(threads, ['codex:cache']);
-  assert.deepEqual(projects, [[projectId, 'coord']]);
+  assert.deepEqual(projects, Array.from({length:4}, () => [projectId, 'chats']));
   let destination:unknown[]=[];
   const message=Need({...actions,x:{...current,type:'message',id:'source:ticket'},open:(...args)=>{destination=args;}});
   NeedRow(message.props).props.onClick();

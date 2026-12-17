@@ -11,7 +11,7 @@ import { baseRevisions, migrationConcerns, migrationDiff, type MigrationDiff } f
 import { pool } from '../util';
 import { inspectOrder, type Ordering } from './order';
 import { completed, nextForRequest } from './progress';
-import type { RequestLink } from './requests';
+import { GitLabReadError, type RequestLink } from './requests';
 
 export interface LandingPolicy {
   base?: string;
@@ -154,8 +154,8 @@ export async function observeLanding(
         policy.environment,
         policy.production,
       );
-    } catch {
-      return { gates: [], issue: 'GitLab credentials or pipeline evidence are unavailable.' };
+    } catch (error) {
+      return { gates: [], issue: error instanceof GitLabReadError ? error.message : 'Check GitLab read access in Connected tools.' };
     }
   };
   const forge = await remote();

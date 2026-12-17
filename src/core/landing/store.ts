@@ -5,10 +5,13 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { Engine } from '../engine';
+import { healthRoutes, type Access } from '../health/routes';
+import type { Project } from '../types';
 import { forgeTargets, observeGitLab } from './gitlab';
 import { createCheckout, localHeads } from './git';
 import { needsBaseReview, reviewFacts, withManualFinding } from './progress';
 import { discoverRequests, type Discovery, type RequestLink } from './requests';
+import { changedSource, sameSource, withGitLabSource } from './source';
 import { recordCheck, type CombinedCheck, type CheckDraft } from './combined';
 import { landingFile } from './memory';
 import { emptyPolicy, hash, observeLanding, validatePolicy, type LandingPolicy, type Observation } from './plan';
@@ -26,6 +29,7 @@ interface Checkout {
   inputs?: string;
 }
 interface Saved {
+  source?: Access;
   links?: { forge: string; base: string; requests: RequestLink[] };
   checks?: CombinedCheck[];
   revision: number;
@@ -36,17 +40,27 @@ interface Saved {
   error?: string;
 }
 export interface LandingView extends Saved {
+  sources?: Record<string, Access>;
   discovery?: Discovery;
   targets: string[];
   changes: string[];
 }
 export type LandingAction =
-  | { action: 'save'; revision: number; policy: LandingPolicy }
-  | { action: 'discover'; revision: number; forge: string; base: string }
+  | { action: 'save'; revision: number; policy: LandingPolicy; sourceId?: string }
+  | { action: 'discover'; revision: number; forge: string; base: string; sourceId?: string }
   | { action: 'refresh'; revision: number }
   | { action: 'combined'; revision: number; key: string; draft: CheckDraft }
   | { action: 'review'; revision: number; key: string; note: string }
   | { action: 'checkout'; revision: number; key: string };
+
+function selectedSource(project: Project, forge: string, sourceId?: string) {
+  const target = forgeTargets(project).find(t => t.key === forge)?.target;
+  if (!target) throw Error('Choose a configured GitLab project.');
+  const route = healthRoutes.route(project, target);
+  if (route.via === 'local') throw Error('Use local branches or connect GitLab in Connected tools.');
+  if (route.id !== (sourceId ?? 'direct')) throw Error(changedSource);
+  return { target, route };
+}
 
 export class LandingPlans {
   private readonly busy = new Set<string>();
@@ -55,7 +69,7 @@ export class LandingPlans {
   constructor(
     private dir: string,
     private engine: Pick<Engine, 'current' | 'observedWork'>,
-    private forgeRead = observeGitLab,
+    private forgeRead?: typeof observeGitLab,
   ) {}
   stop() {
     this.closed = true;
@@ -84,6 +98,9 @@ export class LandingPlans {
   async view(id: string): Promise<LandingView> {
     const { project } = await this.scope(id);
     const state = this.read(id);
+    const sources = Object.fromEntries(forgeTargets(project).map(t => [t.key, healthRoutes.route(project, t.target)]));
+    if (state.policy.forge && (!sources[state.policy.forge] || !sameSource(state.source, sources[state.policy.forge])))
+      state.error = changedSource;
     const older = state.review?.facts;
     const current = state.observed && reviewFacts(state.observed, state.checks ?? []);
     const changes =
@@ -91,7 +108,7 @@ export class LandingPlans {
         ? [...new Set([...Object.keys(older), ...Object.keys(current)])].filter((k) => older[k] !== current[k])
         : [];
     if (state.observed) state.observed = withManualFinding(state.observed, state.checks ?? []);
-    return { ...state, targets: [...new Set(forgeTargets(project).map((t) => t.key))], changes };
+    return { ...state, targets: Object.keys(sources), sources, changes };
   }
   async act(id: string, action: LandingAction): Promise<LandingView> {
     if (this.busy.has(id)) throw Error('A landing check is running. Try again when it finishes.');
@@ -102,16 +119,26 @@ export class LandingPlans {
       if (state.revision !== action.revision)
         throw Error('The plan changed in another window. Reload it before continuing.');
       if (action.action === 'discover') {
-        const target = forgeTargets(project).find((t) => t.key === action.forge);
-        if (!target || !action.base || action.base !== project.baseBranch)
+        const { target, route } = selectedSource(project, action.forge, action.sourceId);
+        if (!action.base || action.base !== project.baseBranch)
           throw Error('Choose a configured GitLab project and the current integration base.');
-        const discovery = await discoverRequests(target.target, action.base, await localHeads(project));
+        const heads = await localHeads(project);
+        const discovery = await withGitLabSource(project, target, route, get =>
+          discoverRequests(target, action.base, heads, get));
         return { ...(await this.view(id)), discovery };
       }
       if (action.action === 'save') {
         if (action.policy?.base === undefined && needsBaseReview(state.policy, state.observed, project.baseBranch))
           throw Error('Confirm the new integration base in Edit plan.');
         state.policy = validatePolicy(action.policy, project, await localHeads(project), state.policy);
+        const source = state.policy.forge ? selectedSource(project, state.policy.forge, action.sourceId).route : undefined;
+        if (source?.via === 'claude' && state.policy.watch)
+          throw Error('Claude checks run on request. Turn off periodic checks to save.');
+        if (source ? !sameSource(state.source, source) : state.source) {
+          delete state.links;
+          delete state.review;
+        }
+        state.source = source;
         if (state.links?.forge !== state.policy.forge || state.links?.base !== project.baseBranch)
           delete state.links;
         else if (state.links)
@@ -123,6 +150,8 @@ export class LandingPlans {
       } else if (['review', 'checkout', 'refresh', 'combined'].includes(action.action)) {
         if (needsBaseReview(state.policy, state.observed, project.baseBranch))
           throw Error('The integration base changed. Confirm the target in Edit plan.');
+        const selected = state.policy.forge ? selectedSource(project, state.policy.forge, state.source?.id) : undefined;
+        if (selected && !sameSource(state.source, selected.route)) throw Error(changedSource);
         let observed: Observation;
         this.attempted.set(id, Date.now());
         const tracked =
@@ -135,7 +164,11 @@ export class LandingPlans {
             sessions,
             state.policy,
             await this.engine.observedWork(id, false),
-            this.forgeRead,
+            this.forgeRead ?? ((target, base, steps, environment, production) => {
+              if (!selected) throw Error(changedSource);
+              return withGitLabSource(project, target, selected.route, get =>
+                observeGitLab(target, base, steps, environment, production, get));
+            }),
             tracked,
           );
         } catch (error) {
@@ -144,6 +177,7 @@ export class LandingPlans {
           throw error;
         }
         if (this.closed) throw Error('The server closed during the check.');
+        if (selected && !sameSource(selected.route, healthRoutes.route(project, selected.target))) throw Error(changedSource);
         const projectId = observed.forge?.projectId;
         if (projectId && !observed.forge?.issue) {
           const links = new Map(tracked.map((l) => [l.branch, l]));
@@ -215,6 +249,7 @@ export class LandingPlans {
       if (
         needsBaseReview(state.policy, state.observed, p.baseBranch) ||
         !state.policy.watch ||
+        state.source?.via === 'claude' ||
         !state.policy.order.length ||
         this.busy.has(p.id)
       )

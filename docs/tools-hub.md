@@ -1,5 +1,19 @@
 # Tools hub
 
+## Choose a source once
+
+Open **Connected tools** and choose the project under **Show for**. The label under a tool tells you where it reads from. **Available** means a provider was detected. A saved view has its own source, status and destination.
+
+| What you need | Where to start |
+| --- | --- |
+| GitLab or GitHub | Under **Repositories**, confirm the host and path, then **Connect** or **Manage**. Choose **Use as default** when several repositories share a provider. Health, issue tracking and GitLab Merge order use that repository’s saved connection. [Review CI and MR permissions](merge-and-ci.md#how-nethos-talks-to-gitlab-and-github). |
+| Issues in Plan | Choose **Track issues in Plan → Preview scope**. Check a familiar ticket and choose **Apply to project**. A working CI connection may need issue permissions. Use **Read again** for manual reads. |
+| Jira and Linear | Open **Sprint tracking** or **Cycle tracking**. A matching Jira project in Codex can carry over between Plan and Inbox. Direct planning access stays in Plan. |
+| Mail or Slack | **Set up for Home** or **New view** starts from an unambiguous saved source. Check the account and choose filters for this view. Different saved accounts require a choice. |
+| Widgets | A new widget can suggest a single matching read already allowed for project widgets. A shared template still requires your own selection. Scheduled refresh needs its own grant. |
+
+Changing a repository source pauses checks on an existing GitLab merge plan until you review and save it. Nethos keeps saved Inbox views and widgets on their original connections. Use their settings to change the account or filters.
+
 ## Plan and boundaries
 
 Start with one approved read in one project. A client names a saved connection. The server chooses the provider and checks the permission for the actual operation. Adding another provider should require an adapter, without adding a new credential path to a widget or agent.

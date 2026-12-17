@@ -12,6 +12,7 @@ export interface Activity {
   session: Session;
   thread?: ThreadView;
   request?: InboxItem;
+  pending?: 'asked' | 'approval';
   possible?: boolean;
   disposition?: 'dismissed' | 'copied' | 'requested';
   queued?: boolean;
@@ -21,11 +22,18 @@ export interface Activity {
 // Use the same evidence for the compact row and the full reader. A saved
 // question may still be present after the answer was sent or the turn resumed.
 function currentRequest(session: Session, turn: RequestTurn,
-    item: InboxItem | undefined, scannedAt: number, now: number): Pick<Activity, 'request' | 'possible' | 'disposition'> {
-  if (!item || session.closed || item.threadId !== session.id || item.tool !== session.tool ||
-      !(now - scannedAt < STATUS_LIMITS.unseenMs)) return {};
+    item: InboxItem | undefined, scannedAt: number, now: number): Pick<Activity, 'request' | 'possible' | 'disposition' | 'pending'> {
+  if (session.closed || !(now - scannedAt < STATUS_LIMITS.unseenMs)) return {};
   if (session.status && !waitingStatus(session.status, now)) return {};
-  if (item.kind !== turn.phase) return {};
+  // A confirmed prompt can precede inbox persistence. Never invent an item or
+  // treat a missing, previously linked item as an unanswered prompt.
+  if (!item) {
+    if (!('item' in turn && turn.item) && waitingStatus(turn.status ?? session.status, now) &&
+        (turn.phase === 'approval' || turn.phase === 'asked') &&
+        requestState({ ...turn, live: turn.live ?? session.live }, now) === 'confirmed') return { pending: turn.phase };
+    return {};
+  }
+  if (item.threadId !== session.id || item.tool !== session.tool || item.kind !== turn.phase) return {};
   if (item.status === 'dismissed') return { disposition: 'dismissed' };
   if (item.status === 'handed') return { disposition: item.requestedAt ? 'requested' : 'copied' };
   const state = requestState({ ...turn, live: turn.live ?? session.live }, now, item);
@@ -133,14 +141,14 @@ export function activityCopy({ session, thread, request }: Activity) {
 
 /** Status is evidence about the latest turn, independent of the wording of its reply. */
 export function activityStatus(entry: Activity, now: number) {
-  const { request, possible, session, thread } = entry;
+  const { request, pending, possible, session, thread } = entry;
   const state = session.status ?? thread?.status;
   const unknown = { kind: 'unknown', label: 'Unconfirmed', detail: 'No current, consistent status for this turn.' };
   if ([session.status, thread?.status].some(s => s && (s.disagreement || !freshStatus(s, now)))) return unknown;
   if (session.status && thread?.status && session.status.status !== thread.status.status) return unknown;
   if (thread && (thread.phase === 'asked' || thread.phase === 'approval') && state && state.status !== 'needs-you') return unknown;
-  if (request && !possible) return { kind: 'waiting', label: 'Waiting for you',
-    detail: request.kind === 'asked' ? 'Question' : state?.reason === 'sign-in' ? 'Sign-in needed' : 'Approval requested' };
+  if ((request || pending) && !possible) return { kind: 'waiting', label: 'Waiting for you',
+    detail: (request?.kind ?? pending) === 'asked' ? 'Question' : state?.reason === 'sign-in' ? 'Sign-in needed' : 'Approval requested' };
   if (entry.disposition === 'requested') return { kind: 'paused', label: 'Turn requested',
     detail: 'The tool accepted the request. The reply has yet to appear in the conversation.' };
   if ((thread?.queued || entry.queued) && state?.status !== 'working') return { kind: 'paused', label: 'Queued for check-in',
@@ -148,7 +156,7 @@ export function activityStatus(entry: Activity, now: number) {
   if (entry.disposition === 'copied') return { kind: 'paused', label: 'Reply copied',
     detail: 'Check the original conversation to see whether the reply was pasted.' };
   if (entry.disposition === 'dismissed') return { kind: 'dismissed', label: 'Set aside',
-    detail: 'Restore this request in Coordinate → Review queue → Set aside.' };
+    detail: 'Restore this request in Threads → Set aside.' };
   if (possible) return { kind: 'possible', label: 'Possible question', detail: 'Inferred from the reply. Check the chat before answering.' };
   switch (state?.status) {
     case 'working': return { kind: 'running', label: 'Running', detail: state.reason };

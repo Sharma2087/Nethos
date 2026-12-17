@@ -7,7 +7,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { activityCopy, activityRows, activityStatus, overviewActivity, readerStatus, singleReviewTarget } from '../ui/src/overviewFocus';
 import { threadsForReview } from '../ui/src/coordinateThreads';
-import { projectSessions } from '../ui/src/projectSessions';
+import { projectSessions, projectSessionTree } from '../ui/src/projectSessions';
 import { buildView, DEFAULT_FILTERS } from '../ui/src/model';
 import type { CoordView, Project, Session, Signal, ThreadDetail, ThreadView, InboxItem } from '../ui/src/api';
 
@@ -349,6 +349,21 @@ test('project Overview shows the newest session above pending questions and keep
   assert.ok(html.indexOf('Newest session') < html.indexOf('Keep the old route'));
 });
 
+test('Review next moves the waiting child and family together, until that request is set aside', () => {
+  const newer = sample('fresh'), pinned = sample('pinned', 5000);
+  const parent = {...newer.session, id:'parent', status:undefined, updatedAt:now-8000, projectId:'p'};
+  Object.assign(pinned.session, {parentId:'parent', projectId:'p', meta:{desktopSpawn:true}});
+  const tree = () => projectSessionTree([newer.session, pinned.session, parent], view(newer,pinned), '', now);
+  assert.equal(tree().next?.session.id,'fresh');
+  pinned.thread.pinnedForReview = true;
+  assert.equal(tree().roots[0].session.id,'parent');
+  assert.equal(tree().next?.session.id,'pinned');
+  assert.equal(tree().waiting.length,2);
+  pinned.item.status = 'dismissed';
+  assert.equal(tree().next?.session.id,'fresh');
+  assert.equal(tree().waiting.length,1);
+});
+
 test('Threads only counts confirmed requests, even when a previous prompt is still visible', () => {
   const a = sample('chat');
   const row = () => projectSessions([a.session], view(a), '', now)[0];
@@ -364,6 +379,13 @@ test('review counts include live requests without a saved item and exclude stale
   const { thread, session } = sample('request');
   const live = { ...thread, item: undefined, status: session.status };
   const stale = { ...thread, status: { ...session.status!, seenAt: now - 86400000 } };
+  const list = (t: ThreadView) => projectSessionTree([session], {generatedAt:now, threads:[t], items:[]} as unknown as CoordView, '', now);
+  assert.equal(list(live).next?.status, 'Question');
+  assert.equal(list(live).waiting.length, 1);
+  assert.equal(list({...live, phase:'approval', live:true}).next?.status, 'Approval');
+  assert.equal(list({...live, item:'missing'}).waiting.length, 0);
+  assert.equal(list({...live, awaitingReceipt:true}).waiting.length, 0);
+  assert.equal(list({...live, requestClosed:true}).waiting.length, 0);
   assert.deepEqual(threadsForReview([live, stale, { ...live, awaitingReceipt: true }], now), [live]);
 });
 

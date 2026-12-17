@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { Project, Session, Turn } from '../types';
+import { threadReferenceIdentity } from '../project-links';
 import type { Phase, ThreadReview, ThreadReviewView } from './types';
 import { phaseOf } from './phase';
 
@@ -48,6 +49,9 @@ export function reviewThread(project: Project, session: Session, evidence: Revie
   if (session.live || session.busy || session.activity === 'live' || session.activity === 'active' || phase === 'working') return { ...row, kind: 'protected', reasons: ['The thread is open or reports active work. Inspect it in its tool before changing its tracking.'] };
   if (session.waiting || evidence.waiting || phase === 'asked' || phase === 'approval' || evidence.turn?.pending) return { ...row, kind: 'protected', reasons: ['A question, approval or pending action is recorded. Inactivity does not resolve it.'] };
   if (evidence.queued > 0) return { ...row, kind: 'protected', reasons: [`${evidence.queued} message${evidence.queued === 1 ? ' is' : 's are'} still queued for this thread.`] };
+  // A manual stop concerns this conversation alone. It says nothing about whether its branch landed.
+  if (updatedAt && !evidence.sourceUnknown && !evidence.mailboxUnknown && session.projectId === project.id &&
+      session.kind === 'main' && !session.closed && !session.tracking) row.trackingIdentity = threadReferenceIdentity(session, project);
   if (!updatedAt || evidence.sourceUnknown || evidence.mailboxUnknown || phase === 'unknown') return { ...row, kind: 'unknown', reasons: [!updatedAt ? 'Last activity is unknown.' : evidence.sourceUnknown ? 'The source could not be read reliably.' : evidence.mailboxUnknown ? 'Queued-message status could not be read.' : 'Its last turn has not been checked. Open the thread to inspect it, then refresh this review.'] };
   const git = landing(project, session);
   return { ...row, ...git, canHide: git.kind === 'merged' && (phase === 'finished' || phase === 'stopped') };

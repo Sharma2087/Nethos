@@ -24,7 +24,6 @@ interface Props {
   context: GuideScreen;
   projects: { id: string; name: string }[];
   blocked: boolean;
-  compact: boolean;
   explore: () => void;
   navigate: (topic: GuideTopic, pid?: string) => void;
 }
@@ -34,13 +33,24 @@ const nextStop: Partial<Record<GuideTopic, GuideTopic>> = { projects:'chats', ch
 const projectTopic = (id: GuideTopic) => !['projects','tools','home','settings','usage','notifications','widgets'].includes(id);
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(n,max));
 
+function focusLauncher(launcher: HTMLElement | null) {
+  const button = launcher?.getClientRects().length ? launcher : document.querySelector<HTMLElement>('.side-toggle');
+  button?.focus({preventScroll:true});
+}
+
 /** Keep the card next to the control even when the window, content or sidebar changes size. */
 function usePlacement(active: boolean, origin: HTMLElement | null, card: HTMLElement | null) {
   const [position,setPosition] = useState({ left: 12, top: 80, edge: 'left', offset: 20 });
   useLayoutEffect(() => {
     if (!active || !origin || !card) return;
+    // A temporary sidebar can close as the pointer travels to the guide.
+    // Keep the card where it opened, even after its launcher leaves the layout.
+    let lastAnchor: DOMRect | undefined;
     const update = () => {
-      const a=origin.getBoundingClientRect(), b=card.getBoundingClientRect(), pad=12;
+      if (origin.getClientRects().length) lastAnchor=origin.getBoundingClientRect();
+      const a=lastAnchor ?? document.querySelector('.side-toggle')?.getBoundingClientRect();
+      if (!a) return;
+      const b=card.getBoundingClientRect(), pad=12;
       const right=a.right+pad+b.width <= innerWidth-pad;
       const fitsLeft=a.left-pad-b.width >= pad;
       const beside=right || fitsLeft;
@@ -96,7 +106,7 @@ function AgentGuide() {
   </div>;
 }
 
-export function DesktopGuide({ dock, request, section, context, projects, blocked, compact, explore, navigate }: Props) {
+export function DesktopGuide({ dock, request, section, context, projects, blocked, explore, navigate }: Props) {
   const [prefs,setPrefs] = useState<GuidePrefs>({seen:false,enabled:true});
   const [mode,setMode] = useState<Mode>('idle');
   const [pane,setPane] = useState<'menu'|'ask'|'agent'>('menu');
@@ -202,7 +212,7 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
     const watch=new MutationObserver(locate);
     watch.observe(document.body,{subtree:true,childList:true});
     const timer=window.setTimeout(()=>{if(!pointed?.isConnected){setTopic(undefined);setMode('panel');setError('This control is unavailable on the current screen.');}},4000);
-    const dismiss=(e:KeyboardEvent)=>{if(e.key==='Escape') {setTopic(undefined);launcher?.focus();}};
+    const dismiss=(e:KeyboardEvent)=>{if(e.key==='Escape') {setTopic(undefined);focusLauncher(launcher);}};
     const click=(e:PointerEvent)=>{
       if (e.target instanceof Element && !e.target.closest('.guide-pointer-card')) setTopic(undefined);
     };
@@ -239,7 +249,7 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
     return ()=>window.removeEventListener('nethos-handbook',open);
   },[context.screen]);
 
-  const close=()=>{setMode('idle');setPick(undefined);setTopic(undefined);launcher?.focus({preventScroll:true});};
+  const close=()=>{setMode('idle');setPick(undefined);setTopic(undefined);focusLauncher(launcher);};
   const show=(id:GuideTopic,pid?:string)=>{
 
     const choice=pid ?? context.project ?? (id!=='widgets' && projects.length===1 ? projects[0].id : undefined);
@@ -290,7 +300,7 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
   const openAgentGuide = () => { setError(''); setPane('agent'); };
   const localTask = guideTask(question, askPage)?.local;
   const next = topic && projects.length ? nextStop[topic] : undefined;
-  const button=<button ref={setLauncher} className={'guide-launch'+(floating?' floating':'')+(compact?' compact':'')} style={floating?{left:floating.x,top:floating.y}:undefined}
+  const button=<button ref={setLauncher} className={'guide-launch'+(floating?' floating':'')} style={floating?{left:floating.x,top:floating.y}:undefined}
     type="button" aria-label="Nethos guide" aria-expanded={mode==='panel'} title="Nethos guide · drag to move"
     onClick={e=>{if(suppressClick.current && e.detail!==0){suppressClick.current=false;return;}setTopic(undefined);setPick(undefined);setPane('menu');setMode(mode==='panel'?'idle':'panel');}}
     onPointerDown={e=>{if(e.button!==0)return;const rect=e.currentTarget.getBoundingClientRect();suppressClick.current=false;drag.current={x:e.clientX,y:e.clientY,left:rect.left,top:rect.top,moved:false};e.currentTarget.setPointerCapture(e.pointerId);}}

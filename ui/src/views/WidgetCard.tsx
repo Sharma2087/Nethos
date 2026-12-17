@@ -106,7 +106,7 @@ export function WidgetCard({r,scope,nav,onReveal,home,...actions}: Props) {
             const target = String(row._project);
             return <div className="home-project" key={target+i}>
               <button className="home-project-name" onClick={()=>nav.project(target)}>{row.project}</button>
-              {Number(row.waiting)>0 && <button onClick={()=>nav.project(target,'coord')}>{row.waiting} waiting</button>}
+              {Number(row.waiting)>0 && <button onClick={()=>nav.project(target,'chats')}>{row.waiting} waiting</button>}
               {Number(row.working)>0 && <button onClick={()=>nav.project(target,'chats')}>{row.working} working</button>}
               {Number(row.ready)>0 && <button onClick={()=>nav.project(target,'merge')}>{row.ready} ready</button>}
               {Number(row.stalled)>0 && <button onClick={()=>nav.project(target,'health')}>{row.stalled} stalled</button>}

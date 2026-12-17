@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 import { scanObservation } from '../status-scan';
+import { ClaudeInbox, eligibleClaude } from './claude-inbox';
+import { claudeReceipt, observedClaudeReceipt } from './claude-receipt';
+import { claudeLiveState } from '../sources/claude';
+import { readCodexConversation } from '../sources/codex';
+import { stat } from 'node:fs/promises';
 import { freshStatus } from '../status';
 import { threadDestinations, requestDestination } from './destinations';
 import { createHash } from 'node:crypto';
@@ -90,7 +95,9 @@ export class Coordinator extends EventEmitter {
   /** Drafts run one at a time. */
   private drafts: Promise<unknown> = Promise.resolve();
 
-  constructor(private engine: Engine) {
+  private pendingClaude = new Map<string,{digest:string; at:number; attempt:string; recorded:boolean}>();
+  private lastProbeScan = new Map<string, number>();
+  constructor(private engine: Engine, private readonly inbox = new ClaudeInbox()) {
     super();
   }
 
@@ -373,6 +380,7 @@ export class Coordinator extends EventEmitter {
         lastAsk: t?.lastAsk,
         lastAskAt: t?.lastAskAt,
         reply: t?.reply,
+        exchangeTruncated: t?.exchangeTruncated,
         replyAt: t?.reply && !t.open && t.endedAt ? t.endedAt : undefined,
         question: t?.pending?.question ?? t?.question,
         waiting: (s.live ? s.waiting : undefined) ?? (t?.pending?.plan ? 'a plan to accept' : undefined),
@@ -507,7 +515,8 @@ export class Coordinator extends EventEmitter {
     const item = this.stateOf(project).items.find(i => i.id === view.item && i.threadId === thread && i.kind === 'asked');
     if (!item || (item.status !== 'open' && item.status !== 'handed')) return;
     const content = JSON.stringify([project.id, session.nativeId, view.cwd, view.branch, view.updatedAt, item.id, item.status,
-      view.question?.text ?? view.reply ?? item.question, view.question?.options ?? item.options, view.question?.descriptions]);
+      view.question?.text ?? view.reply ?? item.question, view.question?.options ?? item.options, view.question?.descriptions,
+      view.question?.recommended, view.question?.multiSelect, view.question?.incomplete]);
     return createHash('sha256').update(content).digest('hex');
   }
 
@@ -595,7 +604,7 @@ export class Coordinator extends EventEmitter {
       if (!turn || !currentThread(session, turn, p.id) || turn.item !== item.id ||
           (action === 'reopen' ? !canRestoreRequest({ ...turn, status: session?.status ?? turn.status }, Date.now(), item)
             : item.status !== 'open')) {
-        throw new Error('The request changed. Refresh the review queue.');
+        throw new Error('The request changed. Refresh Threads.');
       }
     } else if (action === 'handed') this.checkCurrentItem(p,item);
     else throw new Error('Unknown review action.');
@@ -641,7 +650,7 @@ export class Coordinator extends EventEmitter {
     if (this.engine.snapshot !== snapshot || !freshStatus(session.status, Date.now()) || replyIdentity(session) !== identity)
       throw new Error('The thread changed. Refresh before replying.');
     check?.(snapshot);
-    return { session, project, phase };
+    return { session, project, phase, snapshot };
   }
 
   /** The CLI has already accepted the request. A local history or listener failure must
@@ -723,6 +732,73 @@ export class Coordinator extends EventEmitter {
     this.recordRequest(project, state, current, true);
   }
 
+  /** A cheap change detector for the visible reader. Never rescan the project to poll a rollout. */
+  async checkAvailability(thread: string) {
+    if (!thread.startsWith('codex:')) return this.checkClaude(thread);
+    const snap = await this.engine.current();
+    const s = snap.sessions.find(x => x.id === thread && x.tool === 'codex');
+    if (!s?.transcriptPath || s.closed || s.tracking === 'stopped') return '';
+    const file = await stat(s.transcriptPath).catch(() => undefined);
+    return createHash('sha256').update(JSON.stringify([replyIdentity(s), file?.ino, file?.size,
+      file?.mtimeMs, file?.ctimeMs, s.live, s.waiting, this.settings.send])).digest('hex');
+  }
+
+  /** Probe only the open conversation. A real transition or stale status
+   * needs a new snapshot. Polling an unchanged reader never triggers a scan. */
+  async checkClaude(thread:string) {
+    const snap = await this.engine.current();
+    const s = snap.sessions.find(x => x.id === thread);
+    if (!s || s.tool !== 'claude' || s.kind !== 'main' || s.closed || s.tracking === 'stopped') return '';
+    const live = await claudeLiveState(s.nativeId).catch(()=>null);
+    const changed = live !== null && (!!s.live !== !!live || !!s.busy !== (live?.status === 'busy') ||
+      !!s.waiting !== (live?.status === 'waiting'));
+    const now = Date.now();
+    if ((changed || !freshStatus(s.status,now)) && now-(this.lastProbeScan.get(thread) ?? 0)>15_000) {
+      this.lastProbeScan.set(thread,now);
+      for (const [id,at] of this.lastProbeScan) if (now-at > 15_000) this.lastProbeScan.delete(id);
+      await this.engine.refresh();
+    }
+    // The caller can compare opaque versions without re-reading a megabyte of
+    // chat history on every tick. Do not expose registry paths to the window.
+    const latest = this.engine.snapshot?.sessions.find(x=>x.id===thread) ?? s;
+    const inbox = live && await this.inbox.target(latest);
+    return createHash('sha256').update(JSON.stringify([replyIdentity(latest),latest.live,latest.busy,latest.waiting,
+      latest.status?.status,latest.status?.disagreement?.at,freshStatus(latest.status,now),
+      this.settings.send,inbox,live?.status,live?.startedAt])).digest('hex');
+  }
+
+  /** A peer message may be held or refused by Claude. Never fall back to a
+   * second CLI session, mark the question answered or retry a socket write. */
+  async messageClaude(thread:string, target:string, inbox:string, text:string, attempt:string,
+    beforeDispatch:(snapshot:Snapshot)=>void) {
+    if (!this.settings.send || !target || !inbox || !attempt) throw Error('Review this conversation before sending.');
+    const {session,phase,snapshot} = await this.refreshRecipient(thread,target,beforeDispatch);
+    const digest = claudeReceipt(text);
+    const check = () => {
+      beforeDispatch(snapshot);
+      if (this.engine.snapshot !== snapshot || !this.settings.send || phase === 'working' ||
+          !eligibleClaude(session) || replyIdentity(session) !== target)
+        throw Error('The conversation changed. Review the latest reply.');
+      const previous = this.pendingClaude.get(thread);
+      if (previous?.digest === digest && Date.now()-previous.at < 90_000)
+        throw Error('Already submitted. Check the conversation before sending again.');
+    };
+    check();
+    const receipt = {digest,attempt,at:Date.now(),recorded:false};
+    try {
+      await this.inbox.send(session,inbox,text,()=>{
+        check();
+        // Bound the receipt to the final check immediately before writing.
+        receipt.at = Date.now();
+      });
+    } catch (error) {
+      if (/confirm the reply/.test(String(error))) this.pendingClaude.set(thread,receipt);
+      throw error;
+    }
+    this.pendingClaude.set(thread,receipt);
+    for (const [id,row] of this.pendingClaude) if (Date.now()-row.at > 10*60_000) this.pendingClaude.delete(id);
+  }
+
   /** One thread in full: where it stands, its last exchange, and whether a reply can be sent. */
   async thread(threadId: string): Promise<ThreadDetail> {
     const snap = await this.engine.current();
@@ -731,17 +807,19 @@ export class Coordinator extends EventEmitter {
     const p = snap.projects.find((x) => x.id === s.projectId);
     const branch = p && branchForThread(p, s.id);
     const cachedView = p ? this.threads.get(p.id)?.find((t) => t.id === s.id) : undefined;
-    const view = p && cachedView && currentThread(s, cachedView, p.id) ? cachedView : undefined;
-    // A thread the board isn't watching (quiet, closed, merged) is read on the spot.
-    const turn = view?.reply && view.lastAsk ? undefined : await this.turnOf(s);
-    const phase = view?.phase ?? phaseOf(s, turn, Date.now(), this.settings.lookbackDays * DAY);
-    const item = view?.item && p ? this.stateOf(p).items.find((it) => it.id === view.item) : undefined;
+    // Read the visible conversation independently of the project's slower scan.
+    const readCodex = s.tool === 'codex' && !!s.transcriptPath;
+    const codex = readCodex ? await readCodexConversation(s,true).catch(() => undefined) : undefined;
+    const unavailable = readCodex && !codex;
+    const view = !unavailable && p && cachedView && currentThread(s, cachedView, p.id) ? cachedView : undefined;
+    const turn = readCodex || (view?.reply && view.lastAsk) ? undefined : await this.turnOf(s);
+    const scannedPhase = view?.phase ?? phaseOf(s, turn, Date.now(), this.settings.lookbackDays * DAY);
     let messages: ThreadMessage[] = [];
     try {
       const source = sourceById(s.tool);
-      messages = source?.messages
-        ? (await source.messages(s)).slice(-40).map(message => ({ ...message, text: clipEnds(message.text, 8000)! }))
-        : parseExcerpt((await source?.excerpt?.(s, 24000)) ?? '').slice(-40);
+      const history = readCodex ? codex?.messages : await source?.messages?.(s);
+      messages = history ? history.slice(-40).map(message => ({ ...message, text: clipEnds(message.text, 8000)! }))
+        : readCodex ? [] : parseExcerpt((await source?.excerpt?.(s, 24000)) ?? '').slice(-40);
     } catch {
       /* unreadable transcript: the drawer still shows what is known */
     }
@@ -751,7 +829,18 @@ export class Coordinator extends EventEmitter {
     const recorded = view?.reply ?? turn?.reply;
     // An older answer belongs in the transcript when a new request has arrived.
     const previousReply = !!recorded && messages.slice(0,-1).some(m => m.who === 'thread' && m.text === recorded);
-    const reply = !recorded || previousReply ? (latest?.who === 'thread' ? latest.text : undefined) : recorded;
+    // The rollout can advance while the project still reports yesterday's finished turn.
+    // Keep the scan identity for dispatch checks, but never attach an old reply to a new prompt.
+    const progress = codex?.progress;
+    const reply = progress ? (codex.currentReply && latest?.who === 'thread' ? latest.text : undefined)
+      : !recorded || previousReply ? (latest?.who === 'thread' ? latest.text : undefined) : recorded;
+    const phase: Phase = !progress || scannedPhase === 'approval' ? scannedPhase
+      : progress.state === 'completed' ? (asksYou(reply) ? 'asked' : 'finished')
+      : progress.state === 'failed' || progress.state === 'interrupted' ? 'stopped'
+      : progress.state === 'working' ? 'working' : 'quiet';
+    const currentExchange = !progress || phase === 'approval' || (phase === scannedPhase &&
+      !!view && view.lastAskAt === prompt?.at && same(view.reply,reply) && (view.replyAt ?? s.updatedAt) >= progress.at);
+    const item = currentExchange && view?.item && p ? this.stateOf(p).items.find(it => it.id === view.item) : undefined;
     const related = snap.sessions.filter(x => x.id !== s.id && x.tool === s.tool && x.projectId === s.projectId);
     const branches = p && branchesByThread(p);
     const relative = (x: Session) => {
@@ -762,7 +851,10 @@ export class Coordinator extends EventEmitter {
     const tracked = !!p && p.sessionIds.includes(s.id);
     const deliver = await this.delivery(s, tracked);
     const checkout = p?.worktrees?.find(w => w.path === s.worktreePath);
-    if (checkout && (!checkout.exists || checkout.detached || checkout.branch !== (s.reportedBranch ?? s.branch))) {
+    if (unavailable) {
+      deliver.send = {ok:false, why:'Couldn’t read this Codex conversation. Waiting for it to reconnect.'};
+      deliver.best = 'native';
+    } else if (checkout && (!checkout.exists || checkout.detached || checkout.branch !== (s.reportedBranch ?? s.branch))) {
       deliver.send = { ok:false, why:'The checkout changed. Check its branch in the original app.' };
       if (deliver.best === 'send') deliver.best = 'native';
     } else if (tracked && phase !== 'approval') {
@@ -772,11 +864,29 @@ export class Coordinator extends EventEmitter {
         if (!cli) deliver.send = { ok:false, why:'The configured Codex CLI has no supported queue. Check its path in Settings.' };
         else if (this.settings.send) deliver.codexQueue = target;
         else deliver.canEnableSending = true;
+      } else if (phase !== 'working' && eligibleClaude(s)) {
+        const inbox = await this.inbox.target(s);
+        const resumable = canSend({...s,live:false},true,!inbox);
+        if (!this.settings.send && (inbox || resumable.ok)) deliver.canEnableSending = true;
+        else if (this.settings.send && (inbox || resumable.ok)) {
+          deliver.sendTarget = replyIdentity(s);
+          if (inbox) deliver.claudeInbox = inbox;
+          else deliver.waitForClaude = true;
+        } else deliver.send = resumable;
       } else if (!this.settings.send) {
         const direct = canSend(s, true);
         if (direct.ok) deliver.canEnableSending = true;
         else deliver.send = direct;
       }
+    }
+    if (progress && (progress.state === 'working' || progress.state === 'received') && deliver.send.ok) {
+      deliver.send = {ok:false, why:'Codex has an open turn. Waiting for the next update.'};
+      if (deliver.best === 'send') deliver.best = 'native';
+    }
+    const pending = this.pendingClaude.get(s.id);
+    if (pending && Date.now()-pending.at <= 10*60_000) {
+      if (!pending.recorded && await observedClaudeReceipt(s,pending.at,pending.digest)) pending.recorded = true;
+      deliver.claudeReceipt = {attempt:pending.attempt,recorded:pending.recorded};
     }
     return {
       session: s,
@@ -786,14 +896,17 @@ export class Coordinator extends EventEmitter {
       verifiedBranch: branch?.name,
       checkoutBranch: checkout?.exists && !checkout.detached ? checkout.branch : undefined,
       phase,
-      since: view?.since,
-      lastAsk: ask || view?.lastAsk || turn?.lastAsk || s.lastPrompt || (!messages.length ? s.firstPrompt : undefined),
+      codexProgress: progress,
+      codexUnavailable: unavailable || undefined,
+      since: currentExchange ? view?.since : undefined,
+      lastAsk: unavailable ? undefined : ask || view?.lastAsk || turn?.lastAsk || s.lastPrompt || (!messages.length ? s.firstPrompt : undefined),
       lastAskAt: prompt?.at ?? (ask && ask !== (view?.lastAsk ?? turn?.lastAsk) ? undefined : view?.lastAskAt ?? turn?.lastAskAt),
       reply,
-      replyAt: reply && reply === recorded ? view?.replyAt ?? (turn?.reply && !turn.open && turn.endedAt ? turn.endedAt : undefined) : undefined,
-      question: view?.question ?? turn?.pending?.question ?? turn?.question,
-      waiting: view?.waiting,
-      running: view?.running,
+      replyAt: progress ? (reply && progress.state === 'completed' ? progress.at : undefined)
+        : reply && reply === recorded ? view?.replyAt ?? (turn?.reply && !turn.open && turn.endedAt ? turn.endedAt : undefined) : undefined,
+      question: currentExchange ? view?.question ?? turn?.pending?.question ?? turn?.question : undefined,
+      waiting: currentExchange ? view?.waiting ?? s.waiting : undefined,
+      running: progress ? undefined : view?.running,
       feature: branch && view?.branch === branch.name ? view.feature : undefined,
       waitsOn: branch && view?.branch === branch.name ? view.waitsOn : [],
       item,

@@ -32,7 +32,7 @@ export function LoopDecisionReviews({view, stale, openThread, openBranch, pinAns
       <summary>{entries.length>=REVIEW_LIMIT?'Unreviewed':'Up next'} · {view.upcoming.length} · {view.upcoming[0].priority}</summary>
       <div className="ld-detail">{view.upcoming.map(c=><p key={c.key}>
         <button type="button" className="link-quiet" onClick={()=>openThread(c.thread)}>{c.title}</button> · {c.priority}</p>)}
-        <small>Choose Review next in the Review queue to change the order. A check already in progress continues.</small>
+        <small>In Threads, choose More actions → Review next to change the order. A check already in progress continues.</small>
       </div>
     </details>}
     {!entries.length && <p className="muted small">{view.policy.preview?'Watching for a question or branch conflict in the selected threads.':'Start preview to review questions and branch conflicts as they appear.'}</p>}

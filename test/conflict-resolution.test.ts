@@ -7,11 +7,15 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { combinedCI, ResolutionWorkspaces } from '../src/core/record/resolution';
+import { combinedCI, readCombinedCI, resolutionSources, ResolutionWorkspaces } from '../src/core/record/resolution';
+import { healthRoutes, type Access } from '../src/core/health/routes';
 import { readConflictFile } from '../src/core/record/conflict-review';
 import { gatherReview } from '../src/core/record/merge-review';
 import type { Project, Session } from '../src/core/types';
-import { github, type RunStatus } from '../src/core/health/ci';
+import { github, gitlab, type RunStatus } from '../src/core/health/ci';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { CombinedCiAction } from '../ui/src/views/CombinedCi';
 
 test('two insertions conflict in Git; only the combined resolution passes both original regression cases',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'nethos-behaviors-')),root=join(dir,'source');
@@ -68,11 +72,13 @@ test('two insertions conflict in Git; only the combined resolution passes both o
     if (editDuringRead) writeFileSync(join(a.path,'uncommitted'),'pending');
     return [{id:'42',sha,status:'success',at:1}];
   });
-  assert.equal((await manager.check(project,pair,'origin')).state,'passed');
+  const source=resolutionSources(project)[0].key;
+  await assert.rejects(()=>manager.check(project,pair,'origin',source,{...final!,branch:'changed'}),/resolution changed/);
+  assert.equal((await manager.check(project,pair,'origin',source,final!)).state,'passed');
   editDuringRead=true;
-  await assert.rejects(()=>manager.check(project,pair,'origin'),/changed/);
+  await assert.rejects(()=>manager.check(project,pair,'origin',source,final!),/changed/);
   assert.equal((await manager.status(pair))?.state,'uncommitted');
-  await assert.rejects(()=>manager.check(project,pair,'origin'),/Commit the resolution/);
+  await assert.rejects(()=>manager.check(project,pair,'origin',source,final!),/Commit the resolution/);
   assert.equal(fetchCI.mock.callCount(),2);
   assert.equal(git(root,'show-ref'),refs);assert.equal(git(root,'status','--short'),'');assert.equal(readFileSync(join(root,'routes.cjs'),'utf8'),before);
 });
@@ -87,4 +93,67 @@ test('successful observed CI requires matching clean-commit evidence and complet
     assert.equal(combinedCI('paired',[run('skipped'),run('success')],forge),'unverified');
     assert.equal(combinedCI('paired',Array(forge==='gitlab'?10:30).fill(run('success')),forge),'unverified');
   }
+});
+
+test('combined CI uses only the displayed account and the exact combined branch and SHA',async t=>{
+  const project={id:'demo',root:'/fixture',remotes:[
+    {name:'origin',url:'https://gitlab.com/example/demo.git'},
+    {name:'upstream',url:'https://github.com/example/demo.git'},
+  ]} as Project;
+  const sha='a'.repeat(40);
+  let access:Access={via:'claude',id:'b'.repeat(64)};
+  t.mock.method(healthRoutes,'route',()=>access);
+  const lab=t.mock.method(gitlab,'runsForSha',async()=>[]);
+  const hub=t.mock.method(github,'runsForSha',async()=>[]);
+  let runs=[{id:'1',sha,status:'success',at:1}];
+  const reader=t.mock.method(healthRoutes,'checkBranch',async()=>runs);
+  const [source]=resolutionSources(project);
+  const markup=(via:Access['via'],branch?:string)=>renderToStaticMarkup(createElement(CombinedCiAction,{
+    source:{...source,via},branch,disabled:false,onCheck:()=>assert.fail('Unexpected check'),
+  }));
+  assert.match(markup('claude','trial/demo'),/Check combined CI · Claude/);
+  assert.match(markup('codex','trial/demo'),/Check combined CI · Codex/);
+  assert.match(markup('direct'),/Check combined CI · Direct/);
+  assert.doesNotMatch(markup('claude'),/button/);
+  assert.doesNotMatch(markup('local','trial/demo'),/button/);
+  await assert.rejects(readCombinedCI(project,'origin',sha,source.key),/named branch/);
+  await assert.rejects(readCombinedCI(project,'upstream',sha,source.key,'trial/demo'),/source changed/);
+  assert.equal(reader.mock.callCount(),0);
+  const ci=await readCombinedCI(project,'origin',sha,source.key,'trial/demo');
+  assert.equal(ci.state,'passed');
+  assert.equal(ci.source,source.key);
+  assert.deepEqual(reader.mock.calls[0].arguments.slice(2,5),['trial/demo',sha,access.id]);
+  access={via:'codex',id:'c'.repeat(64)};
+  await assert.rejects(readCombinedCI(project,'origin',sha,source.key,'trial/demo'),/source changed/);
+  const other=resolutionSources(project)[1];
+  runs=[{id:'2',sha:'d'.repeat(40),status:'success',at:2}];
+  assert.equal((await readCombinedCI(project,'upstream',sha,other.key,'trial/demo')).state,'unverified');
+  runs=Array.from({length:20},(_,i)=>({id:String(i+1),sha,status:'success',at:i}));
+  assert.equal((await readCombinedCI(project,'upstream',sha,other.key,'trial/demo')).state,'unverified');
+  reader.mock.mockImplementationOnce(async()=>{throw Error('Connector offline');});
+  await assert.rejects(readCombinedCI(project,'upstream',sha,other.key,'trial/demo'),/Connector offline/);
+  reader.mock.mockImplementationOnce(async()=>{access={via:'direct',id:'direct'};return [];});
+  await assert.rejects(readCombinedCI(project,'upstream',sha,other.key,'trial/demo'),/source changed/);
+  access={via:'local',id:'local'};
+  await assert.rejects(readCombinedCI(project,'origin',sha,resolutionSources(project)[0].key,'trial/demo'),/local only/);
+  assert.equal(lab.mock.callCount()+hub.mock.callCount(),0);
+});
+
+test('a manual resolution checks the displayed branch and rejects changes before or during the read',async t=>{
+  const project={id:'fixture',root:'/fixture',remotes:[{name:'origin',url:'https://gitlab.com/example/project.git'}]} as Project;
+  const pair={project:project.id,mergeFirst:'left',left:{branch:'left',head:'1'.repeat(40)},right:{branch:'right',head:'2'.repeat(40)}};
+  const checkout={path:'/fixture/checkout',state:'combined',sha:'3'.repeat(40),branch:'integration/review',remaining:0} as const;
+  const manager=new ResolutionWorkspaces('/unused');
+  t.mock.method(healthRoutes,'route',()=>({via:'codex',id:'a'.repeat(64)}));
+  const reader=t.mock.method(healthRoutes,'checkBranch',async()=>[{id:'1',sha:checkout.sha,status:'success',at:1}]);
+  const status=t.mock.method(manager,'status',async()=>checkout);
+  const source=resolutionSources(project)[0].key;
+  await assert.rejects(manager.check(project,pair,'origin',source,{...checkout,sha:pair.left.head}),/resolution changed/);
+  assert.equal(reader.mock.callCount(),0);
+  const result=await manager.check(project,pair,'origin',source,checkout);
+  assert.equal(result.state,'passed');
+  assert.deepEqual(reader.mock.calls[0].arguments.slice(2,4),[checkout.branch,checkout.sha]);
+  status.mock.mockImplementationOnce(async()=>checkout);
+  status.mock.mockImplementationOnce(async()=>({...checkout,branch:'other'}),status.mock.callCount()+1);
+  await assert.rejects(manager.check(project,pair,'origin',source,checkout),/changed during/);
 });

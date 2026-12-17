@@ -10,7 +10,7 @@ import { cursorThreadContext } from './threadContext';
 import type { Session, Turn } from '../types';
 import type { ScanReport, SessionSource, SourceContext } from './types';
 import { retainedClause } from './types';
-import { HOME, MINUTE, clip, clipEnds, clipText, parseJsonLines, readHeadTail, sqliteJson } from '../util';
+import { HOME, MINUTE, clip, finishExchange, parseJsonLines, readHeadTail, sqliteJson } from '../util';
 import { cleanPrompt, takeLast } from './claude';
 
 /** Tests point these at hand-written fixtures. */
@@ -121,7 +121,7 @@ export function cursorTurn(recs: Record<string, unknown>[], updatedAt: number): 
       const text = query && cleanPrompt(query);
       if (!text) continue;
       if (reply) turn.prior = { reply };
-      turn.lastAsk = clipText(text, 3000);
+      turn.lastAsk = text;
       turn.lastAskAt = cursorStamp(raw);
       reply = undefined;
       open = true;
@@ -131,7 +131,7 @@ export function cursorTurn(recs: Record<string, unknown>[], updatedAt: number): 
     }
   }
   turn.open = open;
-  turn.reply = clipEnds(reply, 8000);
+  finishExchange(turn, reply);
   if (!open) turn.endedAt = updatedAt;
   return turn;
 }

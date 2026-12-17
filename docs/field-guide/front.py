@@ -14,9 +14,11 @@ def cover():
     rect(0,0,W,H,NIGHT)
     mark(pdf,LEFT,H-61,26,dark=True)
     label(LEFT+38,34,"Nethos",21,PAPER,DISPLAY)
-    label(RIGHT,39,"Desktop    /    December 2026",10.6,"#c8ccc9",SANS,right=True)
-    label(LEFT-4,87,"Field guide",87,PAPER,DISPLAY)
-    label(LEFT,203,"Follow one decision across Claude, Codex and Cursor.",17,"#cdd0cd",SANS)
+    label(RIGHT,39,"Field guide    /    December 2026",10.6,"#c8ccc9",SANS,right=True)
+    label(LEFT-2,89,"See which agent",52,PAPER,DISPLAY)
+    label(LEFT-2,143,"needs your answer",52,PAPER,DISPLAY)
+    label(LEFT,222,"Follow Claude Code, Codex and Cursor in one place.",16,"#cdd0cd",SANS)
+    label(LEFT,245,"Answer now or let a loop handle routine replies overnight.",16,"#cdd0cd",SANS)
     # The three lanes are the same sessions the reader meets in the offline example.
     line(LEFT,298,RIGHT,"#393d3a")
     label(LEFT,318,"Harbor   /   API v2",13,PAPER,BOLD)
@@ -33,8 +35,8 @@ def cover():
     dot(LEFT+260,472,6,"#f4efe5")
     dot(LEFT+260,472,3,NIGHT)
     label(LEFT+286,430,"HARBOR-8",10.4,"#eabc79",MONO)
-    label(LEFT+286,452,"What should an older",20,PAPER,DISPLAY)
-    label(LEFT+286,477,"client receive?",20,PAPER,DISPLAY)
+    label(LEFT+286,452,"Keep the old error",20,PAPER,DISPLAY)
+    label(LEFT+286,477,"format for v1 clients?",20,PAPER,DISPLAY)
     for x, w, key, title in [
             (LEFT,152,"launch","Run Nethos"),
             (211,162,"sample","Try the sample"),
@@ -54,7 +56,7 @@ def contents():
     label(RIGHT,28,"Field guide    /    December 2026",10,MUTED,SANS,right=True)
     line(LEFT,57,RIGHT)
     label(LEFT,70,"Find a task",37,INK,DISPLAY)
-    label(LEFT,120,"Choose a task, or start with Harbor to practice without connecting any accounts.",12.6,MUTED,SANS)
+    label(LEFT,120,"Start with Harbor on page 4. Try a reply, then see which decisions can wait until morning.",12.6,MUTED,SANS)
     y = 150
     for i,(section,ink,tint,entries) in enumerate(SECTIONS):
         line(LEFT,y,RIGHT)

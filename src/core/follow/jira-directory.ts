@@ -68,7 +68,7 @@ function payload(value: unknown) {
 
 /** Look up only the current account's Jira sites and project names. A site
  * must be visible on this connection before a project request is made. */
-export async function jiraDirectory(client: JiraClient, site?: string, projectKey?: string): Promise<JiraDirectory> {
+export async function jiraDirectory(client: JiraClient, site?: string, projectKey?: string, preferredSite?: string): Promise<JiraDirectory> {
   const data = payload(await client.call('atlassian.getAccessibleAtlassianResources', {}));
   const resources = object(data) ? data.resources : data;
   if (!Array.isArray(resources)) throw new Error('Codex could not list your Jira sites.');
@@ -83,7 +83,12 @@ export async function jiraDirectory(client: JiraClient, site?: string, projectKe
   }
   const sites = [...found].sort();
   if (!sites.length) throw new Error('No readable Jira Cloud site found in Codex.');
-  const selected = site ? siteOrigin(site) : sites.length === 1 ? sites[0] : undefined;
+  const preferred = siteOrigin(preferredSite);
+  // If the saved account is unavailable, never query a different tenant even
+  // when the directory lists just one remaining site.
+  if (!site && preferredSite && (!preferred || !found.has(preferred)))
+    return { sites, projects: [], complete: false, note: 'The Inbox site is unavailable in Codex. Choose a Jira site.' };
+  const selected = site ? siteOrigin(site) : preferred || (sites.length === 1 ? sites[0] : undefined);
   if (site && (!selected || !found.has(selected))) throw new Error('Choose a Jira site available in Codex.');
   if (!selected) return { sites, projects: [], complete: false, note: 'Choose a Jira site.' };
 

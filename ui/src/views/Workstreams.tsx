@@ -145,7 +145,7 @@ export function WorkstreamsView({ project, coord, setCoord, work, openBranch, op
   const threads = groups.flatMap((group) => [...group.threads, ...group.branches.flatMap((row) => row.threads)]);
   const providers = [...new Set(threads.map((thread) => thread.tool))].sort((a, b) => toolLabel(a).localeCompare(toolLabel(b)));
   const shown = useMemo(() => {
-    // Use the same waiting definition as the project badge and Review queue.
+    // Use the same waiting definition as the Threads badge and Overview.
     const current = focus === 'attention' ? groups.map(group => ({
       ...group,
       threads: group.threads.filter(attention.waiting),

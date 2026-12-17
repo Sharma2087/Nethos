@@ -125,4 +125,16 @@ test('setup suggests only a unique match and never picks from a partial director
   assert.equal(suggestedProject(list,'Engineering'),'ENG');
   assert.equal(suggestedProject(list,'Other'),'');
   assert.equal(suggestedProject({...list,complete:false},'Application'),'');
+  const inbox = {kind:'codex', scope:{service:'jira', site:'test.atlassian.net', key:'APP'}} as const;
+  const same = await connectedOptions(client, {enabled:false}, inbox);
+  same.projects.push({id:'2',key:'ENG',label:'Engineering'});
+  assert.equal(suggestedProject(same,'Engineering'),'APP','the saved Inbox target wins over a project name match');
+  assert.equal(suggestedProject({...same,complete:false},'Application'),'');
+  for (const choice of [{...inbox,scope:{...inbox.scope,key:'GONE'}}, {ambiguous:true}]) {
+    const changed = await connectedOptions(client, {enabled:false}, choice);
+    assert.equal(suggestedProject(changed,'Application'),'','a stale or ambiguous binding must not select the only project');
+  }
+  const missing = await connectedOptions(client, {enabled:false}, {...inbox, scope:{...inbox.scope,site:'other.atlassian.net'}});
+  assert.equal(missing.jiraDirectory?.site,undefined);
+  assert.equal(missing.projects.length,0);
 });

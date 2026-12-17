@@ -104,6 +104,34 @@ def progress(top):
     return top+60
 
 
+def overnight(top):
+    """A sample run, with the decision and its delivery state kept separate."""
+    label(LEFT,top,"Harbor   /   Billing retries",10.5,INK)
+    label(RIGHT,top,"Example run",9,MUTED,MONO,right=True)
+    line(LEFT,top+19,RIGHT)
+    rows = [
+        ("12:26 AM", "Which fixture should I use?", "Rule", "Reply confirmed", GREEN,
+         "The saved reply tells the agent to use the legacy retry fixture."),
+        ("12:41 AM", "Should I save a summary or the full report?", "Goal", "Reply confirmed", GREEN,
+         "Both reviews chose the full local report. A summary would hide individual retries."),
+        ("12:59 AM", "When should a renewal be cancelled?", "Policy", "Needs you", RUST,
+         "The goal covers evidence. It leaves the cancellation window to you."),
+    ]
+    axis = LEFT+62
+    pdf.setStrokeColor(HexColor("#c7ccca"))
+    pdf.setLineWidth(.8)
+    pdf.line(axis,H-top-36,axis,H-top-36-2*54)
+    for i,(time,question,basis,status,ink,detail) in enumerate(rows):
+        y = top+29+i*54
+        label(LEFT,y+1,time,9,MUTED,MONO)
+        dot(axis,y+7,3,ink)
+        label(axis+14,y,question,11.8,INK)
+        label(RIGHT,y+1,status,9.6,ink,right=True)
+        para(axis+14,y+18,RIGHT-axis-14,"<b>"+basis+"</b> · "+detail,10.2,13,SANS,GRAPHITE)
+    line(LEFT,top+191,RIGHT)
+    return top+208
+
+
 def ledger(top):
     rect(LEFT,top,WIDTH,116,"#191b1a",7)
     label(LEFT+15,top+9,"PLAN.md",9.8,"#e4edf6",MONO)

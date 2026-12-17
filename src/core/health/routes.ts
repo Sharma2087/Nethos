@@ -15,7 +15,7 @@ import { CI_PROVIDERS, judgeCommit, type CiRun, type CiTarget } from './ci';
 import { checkArguments, checkRuns, claudeCheck } from './connector';
 
 type Host = 'claude' | 'codex';
-export type Access = { via: Host | 'direct' | 'local'; id: string; implicit?: boolean; pushOnly?: boolean };
+export type Access = { via: Host | 'direct' | 'local'; id: string; implicit?: boolean; primary?: boolean; pushOnly?: boolean };
 export interface Option extends Access {
   name: string;
   state: 'available' | 'sign-in' | 'unavailable' | 'metadata';
@@ -29,7 +29,7 @@ const key = (p: Project, t: CiTarget) => hash(p.id, p.root, t.provider, t.host, 
 const direct: Access = { via: 'direct', id: 'direct', implicit: true };
 export function ciTargets(project: Project) {
   const targets: CiTarget[] = [];
-  for (const remote of project.remotes) {
+  for (const remote of project.remotes ?? []) {
     for (const provider of CI_PROVIDERS) {
       const t = provider.target(remote.name, remote.url);
       if (t && !targets.some((x) => x.host === t.host && x.project === t.project)) targets.push(t);
@@ -230,18 +230,62 @@ export class HealthRoutes {
     try {
       const x = this.load()[key(p, t)];
       if (x === undefined) return direct;
-      if (x?.via === 'direct' && x.id === 'direct') return { via: 'direct', id: 'direct' };
+      const preference = x?.primary === true ? { primary: true } : {};
+      if (x?.via === 'direct' && x.id === 'direct') return { via: 'direct', id: 'direct', ...preference };
       if (x && (x.via === 'claude' || x.via === 'codex') && /^[a-f0-9]{64}$/.test(x.id))
-        return { via: x.via, id: x.id, ...(x.via === 'codex' && x.pushOnly === true ? { pushOnly: true } : {}) };
+        return { via: x.via, id: x.id, ...preference, ...(x.via === 'codex' && x.pushOnly === true ? { pushOnly: true } : {}) };
     } catch {
       /* Never fall back to API access when preferences are unreadable. */
     }
     return { via: 'local', id: 'local' };
   }
+  private save(prefs: Record<string, Access>) {
+    mkdirSync(path.dirname(this.file), { recursive: true });
+    const temp = this.file + '.' + process.pid + '.tmp';
+    writeFileSync(temp, JSON.stringify(prefs), { mode: 0o600 });
+    renameSync(temp, this.file);
+  }
+  prefer(p: Project, target: CiTarget, sourceId: string) {
+    const rows = ciTargets(p).filter(t => t.provider === target.provider);
+    const source = this.route(p, target);
+    if (source.via === 'local' || source.implicit || source.id !== sourceId ||
+        !rows.some(t => key(p,t) === key(p,target))) throw Error('Check the repository connection before choosing a default.');
+    const prefs = this.load();
+    for (const t of rows) {
+      const row = prefs[key(p,t)];
+      if (row?.primary) delete row.primary;
+    }
+    prefs[key(p,target)] = { ...source, primary: true };
+    this.save(prefs);
+    this.invalidate(p);
+  }
   version(p: Project) {
     return this.revisions.get(p.id) ?? 0;
   }
-  private changed(p: Project) {
+  /** Explicit, single-branch reads only. A source switch invalidates a pending result. */
+  async checkBranch(p: Project, target: CiTarget, branch: string, sha: string, expectedSource: string, includeOtherCommits = false) {
+    const access = this.route(p, target);
+    const version = this.version(p);
+    if ((access.via !== 'claude' && access.via !== 'codex') || access.id !== expectedSource ||
+        !ciTargets(p).some(t => key(p, t) === key(p, target)) ||
+        !branch || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha))
+      throw new Error('Check the selected repository and source in Connected tools.');
+    let runs: CiRun[];
+    try {
+      runs = await this.reader({ ...p, baseBranch: branch }, target, access, sha);
+    } catch (e) {
+      throw new Error(checkFailure(target, access, e));
+    }
+    if (this.version(p) !== version || this.route(p, target).id !== expectedSource) throw new Error('Connection changed. Check again.');
+    return includeOtherCommits ? runs : runs.filter(run => run.sha === sha);
+  }
+  async previewBranch(p: Project, t: CiTarget, branch: string, sha: string, source: string): Promise<HealthPreview> {
+    const tip = p.branches.find(b => b.exists && !b.detached && b.name === branch);
+    if (!tip || tip.head !== sha) throw Error('The branch changed. Refresh Health and choose it again.');
+    const runs = await this.checkBranch(p, t, branch, sha, source);
+    return { sha, verdict: judgeCommit(t.provider, runs).verdict };
+  }
+  invalidate(p: Project) {
     this.revisions.set(p.id, this.version(p) + 1);
   }
   snapshot(p: Project, t: CiTarget, route: Access, sha: string) {
@@ -269,7 +313,7 @@ export class HealthRoutes {
           if (saved.via !== host || saved.id !== snap.id) continue;
           if (!options.some((o) => o.via === host && o.id === saved.id && o.state === 'available')) {
             this.cache.delete(id);
-            this.changed(p);
+            this.invalidate(p);
           }
         }
       }
@@ -314,7 +358,7 @@ export class HealthRoutes {
           const failure = checkFailure(t, next, error);
           if (previous.id === source) {
             this.cache.set(k, { id: next.id, at: Date.now(), branch: p.baseBranch, sha, error: failure });
-            this.changed(p);
+            this.invalidate(p);
           }
           throw new Error(failure);
         }
@@ -327,14 +371,11 @@ export class HealthRoutes {
         }
       }
       const prefs = this.load();
-      prefs[k] = next;
-      mkdirSync(path.dirname(this.file), { recursive: true });
-      const temp = this.file + '.' + process.pid + '.tmp';
-      writeFileSync(temp, JSON.stringify(prefs), { mode: 0o600 });
-      renameSync(temp, this.file);
+      prefs[k] = { ...next, primary: next.via !== 'local' && prefs[k]?.primary ? true : undefined };
+      this.save(prefs);
       this.cache.delete(k);
       if (snapshot) this.cache.set(k, snapshot);
-      this.changed(p);
+      this.invalidate(p);
     } finally {
       this.pending.delete(k);
     }

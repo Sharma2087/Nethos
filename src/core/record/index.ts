@@ -12,9 +12,9 @@ import type { Phase, ThreadView } from '../coord/types';
 import { sentDecisions } from '../coord/store';
 import type { Branch, Project, Session, Snapshot } from '../types';
 import { commitsBetween, comparisonInputs, diffStat } from '../git';
-import { CI_PROVIDERS, readCiToken, type CiTarget } from '../health/ci';
-import { branchCi, type BranchCi } from '../health/branches';
-import { healthRoutes } from '../health/routes';
+import { readCiToken, type CiTarget } from '../health/ci';
+import { branchCi, ciTargetKey, directBranchTargets, type BranchCi, type VerifiedTips } from '../health/branches';
+import { ciTargets, healthRoutes } from '../health/routes';
 import { knownHealth } from '../health';
 import { isOpen, isReady } from '../lifecycle';
 import { conflicts, mergeTreeWorks, sandbox } from '../work/integration';
@@ -432,59 +432,62 @@ export class WorkRecord {
 
   // ---- Ready on evidence (Part 4) ----
 
-  private targets(project: Project): CiTarget[] {
-    const out: CiTarget[] = [];
-    for (const r of project.remotes) {
-      for (const p of CI_PROVIDERS) {
-        const t = p.target(r.name, r.url);
-        if (t && !out.some((x) => x.host === t.host && x.project === t.project)) out.push(t);
-      }
-    }
-    return out;
-  }
-
   /**
    * CI is only asked where you have connected it: a saved token for the forge, or a base health
    * check that already reads it. A private repository with no token gets no request at all.
    */
-  private async ciAllowed(project: Project, targets: CiTarget[]): Promise<boolean> {
-    if (knownHealth(project)?.ci.some((c) => c.access?.via==='direct' && c.connected && !c.error)) return true;
-    for (const t of targets) {
-      let hit = this.tokens.get(t.host);
-      if (!hit || Date.now() - hit.at > 10 * MINUTE) {
-        hit = { at: Date.now(), has: !!(await readCiToken(t).catch(() => ({ token: undefined }))).token };
-        this.tokens.set(t.host, hit);
-      }
-      if (hit.has) return true;
+  private async ciAllowed(project: Project, t: CiTarget): Promise<boolean> {
+    if (healthRoutes.route(project,t).via!=='direct') return false;
+    if (knownHealth(project)?.ci.some(c => ciTargetKey(c.target)===ciTargetKey(t) &&
+        c.access?.via==='direct' && c.connected && !c.error)) return true;
+    const key=JSON.stringify([project.id,ciTargetKey(t),healthRoutes.version(project)]);
+    let hit = this.tokens.get(key);
+    if (!hit || Date.now() - hit.at > 10 * MINUTE) {
+      hit = { at: Date.now(), has: !!(await readCiToken(t).catch(() => ({ token: undefined }))).token };
+      if (this.tokens.size>=256) this.tokens.clear();
+      this.tokens.set(key, hit);
     }
-    return false;
+    return hit.has;
   }
 
   private async ci(project: Project, names: string[]): Promise<Map<string, { rows?: BranchCi[]; skipped?: string }>> {
     const out = new Map<string, { rows?: BranchCi[]; skipped?: string }>();
-    const configured = this.targets(project);
-    const targets = configured.filter(t=>healthRoutes.route(project,t).via==='direct');
+    const version=healthRoutes.version(project);
+    const targets = directBranchTargets(project);
     if (!targets.length) {
-      const skipped = configured.length ? 'open branch checks require direct read access' : 'no CI for this repository';
+      const configured=ciTargets(project);
+      const skipped = !configured.length ? 'no CI for this repository' :
+        configured.every(t=>healthRoutes.route(project,t).via==='local') ? 'local only' : 'automatic branch checks require Direct';
       for (const n of names) out.set(n, { skipped });
       return out;
     }
     const heads = new Map(project.branches.map((b) => [b.name, b.head]));
     const pushed: string[] = [];
+    const verified:VerifiedTips = new Map();
     await pool(names, 4, async (n) => {
       const head = heads.get(n);
       let on = false;
-      for (const t of targets) if (head && (await git(project.root, ['rev-parse', '--verify', '-q', `refs/remotes/${t.remote}/${n}`])).stdout.trim() === head) on = true;
+      for (const t of targets) if (head && (await git(project.root, ['rev-parse', '--verify', '-q', `refs/remotes/${t.remote}/${n}`])).stdout.trim() === head) {
+        const key=ciTargetKey(t);
+        if (!verified.has(key)) verified.set(key,new Map());
+        verified.get(key)!.set(n,head);
+        on = true;
+      }
       if (on) pushed.push(n);
       else out.set(n, { skipped: 'not pushed' });
     });
     if (!pushed.length) return out;
-    if (!(await this.ciAllowed(project, targets))) {
-      for (const n of pushed) out.set(n, { skipped: 'no CI token' });
-      return out;
+    for (const t of targets) {
+      const key=ciTargetKey(t);
+      if (verified.has(key) && !await this.ciAllowed(project,t)) verified.delete(key);
     }
-    const rows = await branchCi(project, pushed).catch(() => [] as BranchCi[]);
-    for (const n of pushed) out.set(n, { rows: rows.filter((r) => r.branch === n) });
+    const rows = verified.size && version===healthRoutes.version(project)
+      ? await branchCi(project, pushed, verified).catch(() => [] as BranchCi[]) : [];
+    for (const n of pushed) {
+      if (version!==healthRoutes.version(project)) out.set(n,{skipped:'connection changed'});
+      else if (![...verified.values()].some(tips=>tips.has(n))) out.set(n,{skipped:'no CI token'});
+      else out.set(n,{rows: rows.filter(r=>r.branch===n)});
+    }
     return out;
   }
 

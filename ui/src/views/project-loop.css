@@ -438,6 +438,33 @@
   border-bottom: 1px solid var(--line);
   background: var(--bg);
 }
+.project-loop > .loop-heading[data-collapsed='true'] { border:0; }
+.loop-heading .loop-actions:empty { display:none; }
+.loop-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 0;
+  padding: 4px 0;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.loop-toggle svg { color:var(--ink-2); }
+.loop-toggle:hover svg { color:var(--ink); }
+.loop-toggle:focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+.loop-preview-summary {
+  padding: 2px 0 0 21px;
+  color: var(--ink-2);
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.loop-extras > summary { padding-bottom:8px; color:var(--ink-2); }
+.loop-extras > summary:hover { color:var(--ink); }
 .project-loop .loop-explain { margin-top: 8px; }
 .project-loop .loop-editor.card { padding: 0; background: transparent; box-shadow: none; border: 0; margin: 0; }
 .project-loop .loop-editor fieldset { gap: 16px; }

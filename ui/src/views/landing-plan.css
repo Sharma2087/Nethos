@@ -238,3 +238,8 @@
 .landing-file .mr-entry { margin-inline-start:auto; }
 .landing-file .risk-open { display:inline-flex; align-items:center; gap:4px; font:inherit; font-weight:550; padding:5px 10px; color:var(--panel); background:var(--ink); border:0; border-radius:6px; cursor:pointer; }
 .landing-file .risk-open:hover { opacity:.85; }
+
+.landing-source { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
+.landing-source > label { flex: 1 1 280px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.landing-source > label select { min-width: 0; text-overflow: ellipsis; }
+.landing-source > .repository-editor { flex-basis: 100%; border-block: 1px solid var(--line); }

@@ -3,11 +3,13 @@
 
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 
 // Exercise the desktop entry point with a fake Mac shell and no real windows, profile or server.
@@ -15,7 +17,7 @@ const esbuild = createRequire(path.resolve('package.json'))('esbuild') as typeof
 const entry = esbuild.transformSync(readFileSync('src/desktop/main.ts','utf8'), {loader:'ts',format:'cjs'}).code;
 
 function launch(ownsProfile: boolean, fail = false) {
-  const state = { name:'', servers:0, created:0, shown:0, quits:0, closes:0, error:'' };
+  const state = { name:'', menuName:'', servers:0, created:0, shown:0, quits:0, closes:0, error:'' };
   const app = Object.assign(new EventEmitter(), {
     setName: (name:string) => { state.name = name; },
     setAboutPanelOptions: () => {},
@@ -40,7 +42,12 @@ function launch(ownsProfile: boolean, fail = false) {
   }
   const imports: Record<string,unknown> = {
     'electron': { app, BrowserWindow:Window, powerMonitor:new EventEmitter(), nativeTheme:{},
-      Menu:{buildFromTemplate() {},setApplicationMenu() {}}, Notification:{isSupported:()=>false},
+      Menu:{
+        buildFromTemplate(items:{role?:string;label?:string}[]) { return items; },
+        setApplicationMenu(items:{role?:string;label?:string}[]) {
+          if (items[0]?.role==='appMenu') state.menuName=items[0].label ?? '';
+        },
+      }, Notification:{isSupported:()=>false},
       dialog:{showErrorBox:(title:string, message:string)=>{ state.error = title + message; }} },
     'node:fs': {existsSync:()=>false},
     'node:path':path,
@@ -68,6 +75,7 @@ test('a second launch reopens one branded desktop without starting another profi
   assert.equal(secondary.state.quits,1);
   assert.equal(secondary.state.servers,0);
   assert.equal(state.name,'Nethos');
+  assert.equal(state.menuName,'Nethos');
   assert.equal(state.created,1);
   assert.equal(Window.windows[0].options.title,'Nethos');
   assert.ok(state.shown>0);
@@ -76,6 +84,22 @@ test('a second launch reopens one branded desktop without starting another profi
   await setImmediate();
   assert.equal(state.created,2);
   assert.equal(state.servers,1);
+});
+
+test('the Mac launcher rejects a cached bundle with the developer runtime identity', {skip:process.platform!=='darwin'}, async t=>{
+  const {macBundleInfo}=await import(pathToFileURL(path.resolve('scripts/launch.mjs')).href);
+  const app=mkdtempSync(path.join(tmpdir(),'nethos-identity-'));
+  t.after(()=>rmSync(app,{recursive:true,force:true}));
+  mkdirSync(path.join(app,'Contents'));
+  const plist=path.join(app,'Contents/Info.plist');
+  const info={CFBundleName:'Nethos',CFBundleDisplayName:'Nethos',CFBundleExecutable:'Nethos',CFBundleIdentifier:'local.nethos.dashboard'};
+  assert.equal(macBundleInfo(app),undefined);
+  writeFileSync(plist,JSON.stringify(info));
+  assert.deepEqual(macBundleInfo(app),info);
+  for (const key of Object.keys(info)) {
+    writeFileSync(plist,JSON.stringify({...info,[key]:'Electron'}));
+    assert.equal(macBundleInfo(app),undefined,key);
+  }
 });
 
 test('quit waits a turn for native cancellation and ignores Dock activation during cleanup',async()=>{

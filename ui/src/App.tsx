@@ -6,7 +6,6 @@ import { currentWorking, threadCoverage, workingAt } from '../../src/core/status
 import { threadsForReview } from './coordinateThreads';
 import { useStatusClock } from './StatusChip';
 import { NotificationCenter } from './NotificationCenter';
-import { pendingThreadQuestion } from '../../src/core/coord/types';
 import { threadDrafts } from './threadDrafts';
 import { UsageBadge } from './AccountUsage';
 import { LaunchIntro } from './LaunchIntro';
@@ -18,6 +17,7 @@ import { MergePlanContext, ReviewProviderContext, useReviewProvider } from './vi
 import type { ConflictPair } from '../../src/core/record/conflict-review';
 import { ProjectBase } from './BaseBranchSelect';
 import { ProjectReads, type Comparison } from './projectReads';
+import { ProjectPicker } from './ProjectPicker';
 import { sidebarProjects } from './projectFolders';
 import { branchShows, buildView, DEFAULT_FILTERS, projectTools, resolveTools, type Filters } from './model';
 import { Spinner, toolLabel } from './bits';
@@ -25,7 +25,7 @@ import { OverviewView } from './views/Overview';
 import { SinceStrip } from './views/Since';
 import { WorkView, type Track } from './views/Work';
 import { PlanView, type PlanMode } from './views/Plan';
-import { CoordinateView, showWaitingThreads } from './views/Coordinate';
+import { CoordinateView } from './views/Coordinate';
 import { HealthView } from './views/Health';
 import { AskView, type ThreadAskScope } from './views/Ask';
 import { ViewHelp, ViewSectionContext, type ViewSection } from './views/ViewHelp';
@@ -102,7 +102,61 @@ function stored<T>(key: string, fallback: T): T {
   }
 }
 
-const isElectron = typeof navigator !== 'undefined' && navigator.userAgent.includes('Electron');
+// Only the pin is a preference. A pointer preview never changes layout or storage.
+function useSidebar() {
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem('nethos-side') === '1'; }
+    catch { return false; }
+  });
+  const [preview, setPreview] = useState(false);
+  const action = !collapsed ? 'Hide sidebar' : preview ? 'Pin sidebar' : 'Show sidebar';
+  const timer = useRef<number>();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const cancel = () => window.clearTimeout(timer.current);
+  const dismiss = () => { cancel(); setPreview(false); };
+  const toggle = () => { dismiss(); setCollapsed(value => !value); };
+  const peek = () => { cancel(); if (collapsed) setPreview(true); };
+  useEffect(() => {
+    try { localStorage.setItem('nethos-side', collapsed ? '1' : '0'); }
+    catch { /* storage blocked */ }
+  }, [collapsed]);
+  useEffect(() => {
+    if (!collapsed) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing ||
+          document.querySelector('dialog:modal, .guide-panel, .guide-target')) return;
+      cancel();
+      if (preview) {
+        dismiss();
+        trigger.current?.focus({ preventScroll: true });
+      }
+    };
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Element && !event.target.closest('.side-host, .guide-pointer-card')) dismiss();
+    };
+    window.addEventListener('keydown', escape);
+    window.addEventListener('pointerdown', outside, true);
+    window.addEventListener('blur', dismiss);
+    return () => {
+      cancel();
+      window.removeEventListener('keydown', escape);
+      window.removeEventListener('pointerdown', outside, true);
+      window.removeEventListener('blur', dismiss);
+    };
+  }, [collapsed, preview]);
+  const leave = () => {
+    cancel();
+    if (preview) timer.current = window.setTimeout(() => {
+      if (!document.querySelector('.side-peek .guide-target')) dismiss();
+    }, 130);
+  };
+  const hover = (event: React.PointerEvent) => {
+    if (!collapsed || preview || event.pointerType === 'touch' || event.buttons) return;
+    cancel();
+    timer.current = window.setTimeout(peek, 110);
+  };
+  return { collapsed, preview, action, trigger, toggle, peek, hover, cancel, leave, dismiss };
+}
 
 const THEMES: { id: 'light' | 'system' | 'dark'; label: string; icon: IconName }[] = [
   { id: 'light', label: 'Light', icon: 'sun' },
@@ -137,16 +191,6 @@ function SideSection({ id, label, count, actions, pinned, children }: { id: stri
     </>
   );
 }
-
-const NEXT_THEME = { system: 'light', light: 'dark', dark: 'system' } as const;
-
-const initials = (name: string) =>
-  name
-    .split(/[\s_-]+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase())
-    .join('');
 
 /** Green while an agent is live, blue while active today, else quiet. */
 const dotColor = (p: ProjectSummary) => (currentWorking(p, Date.now()) ? 'var(--live)' : p.counts.active ? 'var(--accent)' : 'var(--line-strong)');
@@ -253,18 +297,11 @@ export function App() {
     if (homeOpen || toolsOpen || tab!=='inbox') focusInbox(undefined);
   },[homeOpen,toolsOpen,tab]);
   const [homeEdit, setHomeEdit] = useState(0);
-  // Project search in the sidebar (⌘K), and the name shown beside a folded rail's icon.
   const [query, setQuery] = useState('');
+  const [allProjectsOpen, setAllProjectsOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
-  const [tip, setTip] = useState<{ text: string; top: number; left: number }>();
-  // The left pane folds to a rail of icons (⌘\), remembered between launches.
-  const [collapsed, setCollapsed] = useState(() => {
-    try {
-      return localStorage.getItem('nethos-side') === '1';
-    } catch {
-      return false;
-    }
-  });
+  const sidebar = useSidebar();
+  const { collapsed } = sidebar;
   const [notesOpen, setNotesOpen] = useState<'notes' | 'review'>();
   const [sampleOpen, setSampleOpen] = useState<'home' | 'workflow'>();
   const [noticeDock,setNoticeDock] = useState<HTMLSpanElement | null>(null);
@@ -429,6 +466,14 @@ export function App() {
         return;
       }
       if (e.type === 'notifications' || e.type === 'reply-edit' || e.type === 'tools' || e.type === 'loop' || e.type === 'loop-check') return;
+      if (e.type === 'repository-source') {
+        const scope = reads.current.active;
+        if (scope && scope.project === e.project) {
+          readWork(scope);
+          void readHealth(scope, true).catch(() => {});
+        }
+        return;
+      }
       if (e.type === 'project-git') {
         loadHome();
         if (e.project === pidRef.current) {
@@ -442,7 +487,7 @@ export function App() {
         loadHome();
       } else load();
     }, load);
-  }, [load, loadCoord, loadFollow, loadHome, receiveProject, notify]);
+  }, [load, loadCoord, loadFollow, loadHome, readHealth, readWork, receiveProject, notify]);
 
   useEffect(() => {
     try {
@@ -455,31 +500,26 @@ export function App() {
   }, [filters, projectId, homeOpen]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('nethos-side', collapsed ? '1' : '0');
-    } catch {
-      /* storage blocked */
-    }
-  }, [collapsed]);
-  useEffect(() => {
     if (sampleOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || !(e.metaKey || e.ctrlKey)) return;
       if (e.key !== '\\' && e.key.toLowerCase() !== 'k') return;
       // A sample can open from the tour or the project. Keep shortcuts out of
       // the real workspace while the sample loads and while a dialog owns focus.
-      if (document.querySelector('dialog:modal, .sample-overlay') || (e.target instanceof Element && e.target.closest('.guide-panel, .guide-handbook'))) return;
+      if (!sidebar.trigger.current || document.querySelector('dialog:modal, .sample-overlay, .chat-reader.is-focused') || (e.target instanceof Element && e.target.closest('.guide-panel, .guide-handbook'))) return;
       e.preventDefault();
       if (e.key === '\\') {
-        setCollapsed((c) => !c);
+        sidebar.toggle();
+      } else if (collapsed) {
+        sidebar.dismiss();
+        setAllProjectsOpen(true);
       } else {
-        setCollapsed(false);
-        setTimeout(() => searchRef.current?.focus(), 0);
+        searchRef.current?.focus();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [sampleOpen]);
+  }, [sampleOpen, collapsed]);
   useEffect(()=>{
     if(!projectId || !data) return;
     try { localStorage.setItem('nethos-view:'+projectId, JSON.stringify({tab,mode:planSetup})); } catch { /* optional navigation memory */ }
@@ -726,34 +766,22 @@ export function App() {
     void focusThreadAsk(pid, { id, title, tool, pendingQuestion }, ++askThreadRequest.current);
   const threadStamp = `${overview?.generatedAt}:${coord?.generatedAt}:${home?.generatedAt}`;
 
-  const askAboutThread = async (id: string) => {
-    const request = ++askThreadRequest.current;
-    const pid = pidRef.current;
-    try {
-      const detail = await api.thread(id);
-      if (askThreadRequest.current !== request || pidRef.current !== pid) return;
-      if (detail.session.id !== id || detail.project?.id !== pid) return notify('This thread is no longer mapped to the selected project.');
-      const { title, tool } = detail.session;
-      const pendingQuestion = pendingThreadQuestion(detail);
-      await focusThreadAsk(pid, { id, title, tool, pendingQuestion }, request);
-    } catch (e) {
-      if (askThreadRequest.current === request && pidRef.current === pid) notify((e as Error).message);
-    }
-  };
-
   const guideProject = !homeOpen && !toolsOpen ? data?.project.id : undefined;
   const selectedChat = guideProject && tab === 'chats' ? chatByProject[guideProject] : undefined;
-  const guideHost = <DesktopGuide dock={guideDock} request={guideRequest} compact={collapsed} section={guideProject ? helpSection : undefined}
+  const guideHost = <DesktopGuide dock={guideDock} request={guideRequest} section={guideProject ? helpSection : undefined}
     context={{ screen: !overview ? 'loading' : toolsOpen ? 'tools' : homeOpen ? 'home' : tab,
       project: guideProject, thread: data?.sessions.some(s => s.id === selectedChat && !s.closed) ? selectedChat : undefined }}
     projects={overview?.projects ?? []} blocked={!!(sampleOpen || editor || settingsOpen || notesOpen || chooseWorkflow || thread || drawer || feature)}
     explore={() => setSampleOpen('home')}
     navigate={(topic, id) => {
+      if (['home', 'settings', 'usage', 'notifications', 'projects', 'tools'].includes(topic)) {
+        setQuery('');
+        sidebar.peek();
+      }
       if (topic === 'home') { goHome(); return; }
       if (topic === 'settings') return;
       if (topic === 'widgets' && !id) { goHome(); return; }
-      if (topic === 'usage' || topic === 'notifications') { setCollapsed(false); setQuery(''); return; }
-      if (topic === 'projects') { setCollapsed(false); setQuery(''); return; }
+      if (topic === 'usage' || topic === 'notifications' || topic === 'projects') return;
       if (topic === 'tools') { setToolsOpen(true); return; }
       if (topic === 'ask') { setAskThread(undefined); setAskBranch(undefined); }
       if (id) void selectProject(id, topic === 'coordinate' ? 'coord' : topic === 'widgets' ? 'overview' : topic);
@@ -766,7 +794,24 @@ export function App() {
   const { mine, visibleProjects, quiet, childrenOf } = sidebarProjects(overview.projects, projectId, showQuiet);
   const sidebarProject = homeOpen || toolsOpen ? undefined : projectId;
   const currentProject = (p: ProjectSummary) => p.id === sidebarProject;
-  const railProjects = [...mine, ...visibleProjects].flatMap(p => [p, ...childrenOf(p).filter(currentProject)]);
+  const appearanceControls = (
+    <div className="side-look">
+      <div className="seg icons" role="group" aria-label="Theme">
+        {THEMES.map((t) => (
+          <button key={t.id} className={look.theme === t.id ? 'sel' : ''} aria-pressed={look.theme === t.id} onClick={() => setLook({ theme: t.id })} title={t.label} aria-label={t.label}>
+            <Icon name={t.icon} size={15} />
+          </button>
+        ))}
+      </div>
+      <span className="spacer" />
+      <span className="switch-label" id="glass-label">
+        Glass
+      </span>
+      <button className={`switch${look.glass ? ' on' : ''}`} role="switch" aria-checked={look.glass} aria-labelledby="glass-label" onClick={() => setLook({ glass: !look.glass })} title="Translucent, blurred panels over a soft colour backdrop">
+        <span />
+      </button>
+    </div>
+  );
   const quietToggle =
     quiet > 0 || showQuiet ? (
       <button className="btn ghost small" aria-expanded={showQuiet} onClick={() => setShowQuiet(!showQuiet)}>
@@ -800,8 +845,8 @@ export function App() {
   const coordWaiting = coord && !coordFailed ? threadsForReview(coord.threads, clock, coord.items).length : 0;
   const allTabs: ProjectTab[] = [
     { id: 'overview', label: 'Overview' },
-    { id: 'chats', label: 'Threads' },
-    { id: 'coord', label: 'Coordinate', pill: coordWaiting || undefined, accent: coordWaiting > 0 },
+    { id: 'chats', label: 'Threads', pill: coordWaiting || undefined, accent: coordWaiting > 0 },
+    { id: 'coord', label: 'Coordinate' },
     { id: 'inbox', label: 'Inbox', pill: (follow ? follow.items.length + follow.related.length : 0) || undefined, accent: !!follow && [...follow.items, ...follow.related].some((i) => i.kind === 'ask') },
     { id: 'plan', label: 'Plan' },
     { id: 'work', label: 'Branches' },
@@ -819,22 +864,6 @@ export function App() {
   const waitingAll = home?.needs.filter(x=>x.ask && !x.also).length ?? 0;
   const q = query.trim().toLowerCase();
   const matches = q ? overview.projects.filter((p) => p.name.toLowerCase().includes(q) || p.root.toLowerCase().includes(q)).slice(0, 40) : [];
-  const tipFor = (text: string) => ({
-    'aria-label': text,
-    onMouseEnter: (e: React.MouseEvent<HTMLElement>) => {
-      const r = e.currentTarget.getBoundingClientRect();
-      setTip({ text, top: r.top + r.height / 2, left: r.right + 12 });
-    },
-    onMouseLeave: () => setTip(undefined),
-    onFocus: (e: React.FocusEvent<HTMLElement>) => {
-      const r = e.currentTarget.getBoundingClientRect();
-      setTip({ text, top: r.top + r.height / 2, left: r.right + 12 });
-    },
-    onBlur: () => setTip(undefined),
-    // A click can change what the label says (Glass on or off), so it shows again on the next hover.
-    onPointerDown: () => setTip(undefined),
-  });
-
   return (
     <ReviewProviderContext.Provider value={reviewProvider}>
     <MergePlanContext.Provider value={project?.commonDir && !changingBase ? {
@@ -860,104 +889,64 @@ export function App() {
         setPreviewJob(job);
       }}
         viewing={thread ?? (!homeOpen && !toolsOpen && tab === 'chats' ? chatByProject[projectId] : undefined)} />
-      {collapsed ? (
-        <aside key="rail" className="sidebar rail" aria-label="Sidebar, folded">
-          <div className="sidebar-top drag">{!isElectron && <span className="logo" />}</div>
-          <div className="rail-items">
-            <span className="notice-dock" ref={setNoticeDock}/>
-            <button className="rail-btn" onClick={() => setCollapsed(false)} {...tipFor('Show the sidebar  ⌘\\')}>
-              <Icon name="sidebar" />
-            </button>
-            <button
-              className="rail-btn"
-              onClick={() => {
-                setCollapsed(false);
-                setTimeout(() => searchRef.current?.focus(), 0);
-              }}
-              {...tipFor('Search projects  ⌘K')}
-            >
-              <Icon name="search" />
-            </button>
-            <div className="rail-sep" />
-            <button data-guide="home" className={`rail-btn${homeOpen && !toolsOpen ? ' sel' : ''}`} aria-current={homeOpen && !toolsOpen ? 'page' : undefined} onClick={goHome} {...tipFor('Home')}>
-              <Icon name="home" />
-              {waitingAll > 0 && <span className="rail-badge">{waitingAll}</span>}
-            </button>
-            <button data-guide="tools" className={`rail-btn${toolsOpen ? ' sel' : ''}`} aria-current={toolsOpen ? 'page' : undefined} onClick={() => setToolsOpen(true)} {...tipFor('Connected tools')}>
-              <Icon name="plug" />
-            </button>
-            <div className="rail-sep" />
-            {railProjects.map((p) => (
-              <button key={p.id} className={`rail-btn rail-proj${currentProject(p) ? ' sel' : ''}`} aria-current={currentProject(p) ? 'page' : undefined} onClick={() => selectProject(p.id)} {...tipFor(p.group ? `${p.name}, clone of ${p.group}` : p.name)}>
-                {initials(p.name)}
-                {(currentWorking(p, clock) > 0 || p.counts.active > 0) && <span className="rail-dot" style={{ background: currentWorking(p, Date.now()) ? 'var(--live)' : 'var(--accent)' }} />}
-              </button>
-            ))}
-          </div>
-          <div className="rail-items rail-foot">
-            {sharing && <button className="rail-btn sel" aria-label={awayLabel} title={awayLabel} onClick={()=>setAwayOpen(true)}><Icon name="phone"/></button>}
-              <div className="guide-port" ref={setGuideDock} />
-            <button className="rail-btn" onClick={() => setLook({ theme: NEXT_THEME[look.theme] })} {...tipFor(`Theme: ${THEMES.find((t) => t.id === look.theme)!.label}`)}>
-              <Icon name={THEMES.find((t) => t.id === look.theme)!.icon} />
-            </button>
-            <button className={`rail-btn${look.glass ? ' sel' : ''}`} onClick={() => setLook({ glass: !look.glass })} aria-pressed={look.glass} {...tipFor(look.glass ? 'Glass is on' : 'Glass is off')}>
-              <Icon name="glass" />
-            </button>
-            <button className="rail-btn" onClick={refresh} disabled={refreshing} {...tipFor('Rescan')}>
-              {refreshing ? <Spinner /> : <Icon name="refresh" />}
-            </button>
-            <button data-guide="settings" className="rail-btn" onClick={() => setSettingsOpen(true)} {...tipFor('Settings')}>
-              <Icon name="gear" />
-            </button>
-          </div>
-          {tip && (
-            <div className="rail-tip" style={{ top: tip.top, left: tip.left }} role="tooltip">
-              {tip.text}
-            </div>
-          )}
-        </aside>
-      ) : (
-        <aside key="sidebar" className="sidebar">
+      <div className={`side-host${sidebar.preview ? ' side-peek' : ''}`}
+        onPointerEnter={sidebar.cancel} onPointerLeave={sidebar.leave}
+        onBlur={event => {
+          if (sidebar.preview && event.relatedTarget instanceof Element &&
+              !event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(':hover')) sidebar.leave();
+        }}>
+        <button type="button" className="side-toggle no-drag" ref={sidebar.trigger}
+          aria-label={sidebar.action} aria-controls="workspace-sidebar"
+          aria-expanded={!collapsed || sidebar.preview} aria-pressed={!collapsed}
+          title={sidebar.action + ' (⌘\\)'}
+          onPointerEnter={sidebar.hover} onClick={sidebar.toggle}>
+          <Icon name="sidebar" size={18} />
+        </button>
+        <aside className="sidebar" id="workspace-sidebar" aria-label="Sidebar" hidden={collapsed && !sidebar.preview}
+          onClick={event => {
+            if (event.target instanceof Element && event.target.closest('.proj')) sidebar.dismiss();
+          }}>
           <div className="sidebar-top drag">
             <span className="logo" />
-            <span className="brand">
-              <b>Nethos</b>
-              {!isElectron && <span>Agents, branches, messages</span>}
-            </span>
+            <span className="brand"><b>Nethos</b></span>
             <span className="spacer" />
             <span className="notice-dock" ref={setNoticeDock}/>
-            <button className="side-toggle no-drag" onClick={() => setCollapsed(true)} title="Fold the sidebar (⌘\)" aria-label="Fold the sidebar">
-              <Icon name="sidebar" size={17} />
-            </button>
           </div>
-          <label className="side-search">
-            <Icon name="search" />
-            <input
-              ref={searchRef}
-              value={query}
-              placeholder="Search projects"
-              aria-label="Search projects"
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
-                if (e.key === 'Escape') {
-                  setQuery('');
-                  e.currentTarget.blur();
-                }
-                if (e.key === 'Enter' && matches[0]) {
-                  selectProject(matches[0].id);
-                  setQuery('');
-                }
-              }}
-            />
-            {query ? (
-              <button className="side-search-clear" onClick={() => { setQuery(''); searchRef.current?.focus(); }} aria-label="Clear the search">
-                ✕
-              </button>
-            ) : (
-              <kbd>⌘K</kbd>
-            )}
-          </label>
+          <div className="side-find">
+            <label className="side-search">
+              <Icon name="search" />
+              <input
+                ref={searchRef}
+                value={query}
+                placeholder="Search projects"
+                aria-label="Search projects"
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === 'Escape' && query) {
+                    e.preventDefault();
+                    setQuery('');
+                    e.currentTarget.blur();
+                  }
+                  if (e.key === 'Enter' && matches[0]) {
+                    sidebar.dismiss();
+                    selectProject(matches[0].id);
+                    setQuery('');
+                  }
+                }}
+              />
+              {query ? (
+                <button className="side-search-clear" onClick={() => { setQuery(''); searchRef.current?.focus(); }} aria-label="Clear the search">
+                  ✕
+                </button>
+              ) : (
+                <kbd>⌘K</kbd>
+              )}
+            </label>
+            <ProjectPicker projects={overview.projects} current={sidebarProject}
+              select={id => { sidebar.dismiss(); void selectProject(id); }} create={() => setEditor({})}
+              openAll={allProjectsOpen} showAll={() => setAllProjectsOpen(true)} closeAll={() => setAllProjectsOpen(false)} />
+          </div>
           <div className="side-scroll">
             {query ? (
               <>
@@ -983,7 +972,6 @@ export function App() {
               </>
             ) : (
               <>
-                <div className="side-label">Main</div>
                 <button data-guide="home" className={`proj home-link${homeOpen && !toolsOpen ? ' sel' : ''}`} aria-current={homeOpen && !toolsOpen ? 'page' : undefined} onClick={goHome}>
                   <Icon name="home" className="home-icon" />
                   <span className="name">Home</span>
@@ -1045,22 +1033,7 @@ export function App() {
           </div>
           <div className="sidebar-foot">
             {sharing && <button className="btn small tonal" onClick={()=>setAwayOpen(true)}><Icon name="phone" size={14}/> {awayLabel}</button>}
-            <div className="side-look">
-              <div className="seg icons" role="group" aria-label="Theme">
-                {THEMES.map((t) => (
-                  <button key={t.id} className={look.theme === t.id ? 'sel' : ''} aria-pressed={look.theme === t.id} onClick={() => setLook({ theme: t.id })} title={t.label} aria-label={t.label}>
-                    <Icon name={t.icon} size={15} />
-                  </button>
-                ))}
-              </div>
-              <span className="spacer" />
-              <span className="switch-label" id="glass-label">
-                Glass
-              </span>
-              <button className={`switch${look.glass ? ' on' : ''}`} role="switch" aria-checked={look.glass} aria-labelledby="glass-label" onClick={() => setLook({ glass: !look.glass })} title="Translucent, blurred panels over a soft colour backdrop">
-                <span />
-              </button>
-            </div>
+            {appearanceControls}
             <div className="side-buttons">
               <div className="guide-port" ref={setGuideDock} />
               <button className="btn" style={{ flex: 1, justifyContent: 'center' }} onClick={refresh} disabled={refreshing}>
@@ -1072,7 +1045,7 @@ export function App() {
             </div>
           </div>
         </aside>
-      )}
+      </div>
 
       <main className="main">
         {toolsOpen ? (
@@ -1112,7 +1085,7 @@ export function App() {
             retry={loadHome}
             open={async (id, to, branch, message, sourceId) => {
               if(to==='inbox')focusInbox({project:id,id:sourceId,message});
-              if(to==='coord')showWaitingThreads(id);
+              if(to==='chats')setChatByProject(previous => ({ ...previous, [id]: undefined }));
               const selected=selectProject(id,to==='merge'?'plan':to);
               if(to==='merge')setPlanSetup('merge');
               await selected;
@@ -1219,14 +1192,23 @@ export function App() {
                 <OverviewView key={project.id} scanNotice={scanNotice}
                 resetFilters={filterActive ? () => setFilters(DEFAULT_FILTERS) : undefined}
                 inbox={follow} openInbox={(id,message)=>{focusInbox({project:project.id,id,message});setTab('inbox');}} previewJob={previewJob?.place === project.id ? previewJob : undefined} clearPreview={() => setPreviewJob(undefined)} v={view} filters={filters} open={setDrawer} openFeature={setFeature} goto={(t) => {
-                      if(t==='coord')showWaitingThreads(project.id);
+                      if (t === 'chats') {
+                        originButton.current = document.activeElement as HTMLElement;
+                        setChatByProject(previous => ({ ...previous, [project.id]: undefined }));
+                        setFromOverview(project.id);
+                        if (coordFailed) loadCoord(project.id);
+                      }
                       if(t==='merge'||t==='plan'||t==='forecast'){
                         setPlanSetup(t==='merge'?'merge':t==='forecast'?'forecast':'roadmap');setTab('plan');
                       }else setTab(t as Tab);
                     }} health={health} work={work} coord={coordFailed ? undefined : coord} coordFailed={coordFailed} windowDays={overview?.windowDays} openThread={openOverviewChat} notify={notify} widgetAsk={widgetAsk?.projectId === project.id ? widgetAsk.ask : undefined} clearWidgetAsk={() => setWidgetAsk(undefined)} />
               </div>}
             <div key={tab} className={tab === 'chats' ? 'content chats-content' : 'content'} style={tab === 'overview' ? {display:'none'} : tab === 'ask' ? { overflow: 'hidden', paddingBottom: 18 } : undefined}>
-              {tab === 'chats' && data && <ProjectChats key={project.id} scanNotice={scanNotice} sessions={data.sessions} coord={coordFailed ? undefined : coord}
+              {tab === 'chats' && data && <ProjectChats key={project.id}
+                scanNotice={coordFailed ? <>{scanNotice}<div className="read-retry" role="status">
+                  Questions unavailable. <button className="link-quiet" onClick={()=>loadCoord(project.id)}>Retry</button>
+                </div></> : scanNotice}
+                sessions={data.sessions} coord={coordFailed ? undefined : coord}
                 projectSnapshot={changingBase ? undefined : project} windowDays={overview.windowDays}
                 backToOverview={fromOverview === project.id ? () => setTab('overview') : undefined}
                 selected={chatByProject[project.id]} select={id => setChatByProject(previous => ({ ...previous, [project.id]: id }))}
@@ -1249,8 +1231,6 @@ export function App() {
                     notify={notify}
                     openBranch={setDrawer}
                     openFeature={setFeature}
-                    askAbout={askAbout}
-                    askThread={askAboutThread}
                     reviewReply={async (id, text, expected) => {
                       const pid = project.id;
                       const reply = await api.reviewLoopReply(id,{project:pid,thread:id,...expected});
@@ -1276,13 +1256,12 @@ export function App() {
                         throw new Error('The workflow or thread changed. Reopen its run review.');
                       await focusThreadAsk(pid,{id,title:detail.session.title,tool:detail.session.tool,loopRevision:revision},request);
                     }}
-                    track={track}
                     openThread={readFullThread}
                   />
                 ) : (
                   <div className="empty" role="status">{coordFailed ? <>Couldn’t read thread status. <button className="btn small" onClick={()=>{setCoordFailed(false);loadCoord(project.id);}}>Retry threads</button></> : <><GuideBot working /> Reading where each thread stands…</>}</div>
                 ))}
-              {tab === 'inbox' && <InboxView initialMessage={inboxFocus?.project===project.id ? inboxFocus.message : undefined} initialSource={inboxFocus?.project===project.id ? inboxFocus.id : undefined} project={project} view={follow} setView={v=>{if(pidRef.current===project.id){followRequest.current++;setFollow(v);}}} notify={notify} />}
+              {tab === 'inbox' && <InboxView openPlan={()=>{setPlanSetup('roadmap');setTab('plan');}} initialMessage={inboxFocus?.project===project.id ? inboxFocus.message : undefined} initialSource={inboxFocus?.project===project.id ? inboxFocus.id : undefined} project={project} view={follow} setView={v=>{if(pidRef.current===project.id){followRequest.current++;setFollow(v);}}} notify={notify} />}
               {tab === 'plan' && (changingBase?<div className="empty" role="status"><Spinner /> Updating branch comparisons…</div>:<PlanView setupTracker={trackerTarget?.project === project.id ? trackerTarget.id : undefined} openThread={readFullThread} askLanding={context=>{askAbout(); setLandingBrief({project:project.id,context});}} key={JSON.stringify([project.id, project.baseBranch])} project={project} work={work} savePlan={savePlan} setWork={(next) => void receiveRefreshedWork(comparison, next).catch(e => notify(e.message))} openFeature={setFeature} openBranch={setDrawer} track={track} explore={() => setSampleOpen('home')} mode={planSetup} setMode={setPlanSetup} failed={workFailed} retry={()=>{setWorkFailed(false);if(comparison)readWork(comparison);}} />)}
               {changingBase && (tab === 'work' || tab === 'health') && <div className="empty" role="status"><Spinner /> Updating branch comparisons…</div>}
               {tab === 'work' && !changingBase && <WorkView key={project.id} v={view} open={setDrawer} track={track} notify={notify}
@@ -1341,7 +1320,7 @@ export function App() {
         open={id => { setChooseWorkflow(false); setLoopTarget(id); void selectProject(id, 'coord'); }} />}
       {feature && project && work && !homeOpen && !toolsOpen && (
         <FeatureDrawer covered={!!(drawer || thread)} key={JSON.stringify([project.id, project.baseBranch, feature])} project={project} work={work} id={feature} close={() => setFeature(undefined)} savePlan={savePlan} openBranch={setDrawer} notify={notify} refreshWork={async (source) => {
-          const next = await api.work(project.id, source);
+          const next = await api.work(project.id, source, work.trackers.find(t=>t.id===source)?.connectionVersion);
           await receiveRefreshedWork(comparison, next);
           return next;
         }} />
@@ -1351,6 +1330,7 @@ export function App() {
       )}
       {thread && (
         <ThreadDrawer
+          coordinator={coordFailed ? undefined : coord}
           projectSnapshot={changingBase ? undefined : project}
           fullChat={typeof reader === 'object'}
           returnLabel={drawer ? 'branch' : homeOpen ? 'Home' : toolsOpen ? 'Connected tools' : allTabs.find(t => t.id === tab)?.label}

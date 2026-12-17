@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { useEffect, useRef, useState } from 'react';
-import type { Attempt, Preview, Request, Stage, WatchPermission } from '../../../src/core/integration/desk';
+import type { Attempt, DeskView, Preview, Request, Stage, WatchPermission } from '../../../src/core/integration/desk';
 import { sameIntegrationInputs } from '../../../src/core/landing/progress';
 import { GuideBot } from '../GuideBot';
 import type { Mode, IntegrationPlan } from '../../../src/core/integration/decision';
@@ -145,12 +145,14 @@ function Run({
   send,
   busy,
   remotes,
+  sources,
   openThread,
 }: {
   openThread?: (id: string) => void;
   moved?: boolean;
   row: Attempt;
   remotes: string[];
+  sources: DeskView['sources'];
   send: (r: Pick<Request, 'action' | 'id' | 'remote'>) => void;
   busy: boolean;
 }) {
@@ -285,6 +287,7 @@ function Run({
         moved={moved}
         row={row}
         remotes={moved ? [] : remotes}
+        sources={sources}
         disabled={busy}
         refresh={() => send({ action: 'list' })}
       />
@@ -391,6 +394,7 @@ export function IntegrationDesk({
   const id = fixed?.project ?? project!.id;
   const [open, setOpen] = useState(background),
     [remotes, setRemotes] = useState<string[]>([]),
+    [sources, setSources] = useState<DeskView['sources']>([]),
     [rows, setRows] = useState<Attempt[]>([]);
   const [selection, select] = useState({ left: '', right: '' }),
     [preview, setPreview] = useState<Preview>();
@@ -457,6 +461,7 @@ export function IntegrationDesk({
       const result = await api.integration({ project: id, ...request });
       if (ticket !== seq.current) return;
       setRemotes(result.remotes);
+      setSources(result.sources);
       setRows(result.items);
       if (!quiet) setError('');
       if (result.preview) {
@@ -543,6 +548,7 @@ export function IntegrationDesk({
       moved={!sameIntegrationInputs(project, row)}
       openThread={openThread}
       remotes={remotes}
+      sources={sources}
       row={row}
       busy={busy}
       send={(request) => {
@@ -557,7 +563,7 @@ export function IntegrationDesk({
   const heading = background ? 'Branch watch'
     : testSetup ? 'Test in a separate branch'
     : fixed ? 'Watch or test these branches'
-    : 'Intelligent integration';
+    : 'Watch or test two branches';
   return (
     <details
       ref={panel}
@@ -592,7 +598,7 @@ export function IntegrationDesk({
         <div className="ig-content">
           {latest && run(latest)}
           {current && current !== latest && (
-            <p role="status">Another integration is active ({labels[current.stage]}). Manage it in Coordinate → Project loop.</p>
+            <p role="status">Another integration is active ({labels[current.stage]}). Manage it in Plan → Merge order.</p>
           )}
           {!current && (
             <>
@@ -975,9 +981,10 @@ export function IntegrationRequests({
       {rows.map((row) => {
         const c = row.candidate;
         const moved = !sameIntegrationInputs(project, row);
+        const source = history.sources.find(s => s.key === row.ci?.source);
         const ci =
           row.ci?.sha === c?.sha &&
-          row.ci &&
+          row.ci && source &&
           (!row.publication || row.publication.destination.remote === row.ci.remote)
             ? row.ci
             : undefined;
@@ -996,7 +1003,7 @@ export function IntegrationRequests({
                       ? 'Ready for review'
                       : labels[row.stage])}
               </span>
-              {ci && <small>{moved ? 'Previous CI ' : 'CI '}{ci.state}</small>}
+              {ci && <small>{moved && 'Previous '}{source?.pushOnly ? 'Push CI ' : 'CI '}{ci.state}</small>}
             </summary>
             <div className="ig-content">
               {row.publication?.state === 'draft' && !moved && (
@@ -1007,6 +1014,7 @@ export function IntegrationRequests({
                 row={row}
                 moved={moved}
                 remotes={history.remotes}
+                sources={history.sources}
                 busy={busy}
                 send={async (req) => {
                   if (req.action === 'list') return refresh();

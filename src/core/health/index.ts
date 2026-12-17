@@ -105,6 +105,67 @@ export const knownHealth = (project: Project): BaseHealth | undefined => {
     ? withCheckout(hit.result, project) : undefined;
 };
 
+/** Show the saved connection without contacting any provider or checking other repositories. */
+export function repositoryStatus(project: Project, target: CiTarget): CiStatus {
+  const access = healthRoutes.route(project, target);
+  const cached = knownHealth(project)?.ci.find(c => c.target.provider === target.provider &&
+    c.target.host === target.host && c.target.project === target.project && c.access?.id === access.id);
+  if (cached) return cached;
+  const provider = CI_PROVIDERS.find(p => p.id === target.provider)!;
+  const sha = project.branches.find(b => b.name === project.baseBranch)?.head ?? '';
+  const snapshot = healthRoutes.snapshot(project, target, access, sha);
+  return {
+    target, access, label: provider.label, tokenHelp: provider.tokenHelp,
+    connected: !!snapshot?.runs, error: snapshot?.error, readAt: snapshot?.at,
+    runs: snapshot?.runs ?? [], failedJobs: [],
+    ...judgeRuns(target.provider, snapshot?.runs?.filter(r => r.sha === sha) ?? []),
+  };
+}
+
+/** Passive reads can reuse a connector snapshot, never start an agent turn.
+ * Recheck access between remote operations in case the user just switched it. */
+export async function readBaseCi(project: Project, t: CiTarget, baseSha: string): Promise<CiStatus> {
+  const p = CI_PROVIDERS.find(x => x.id === t.provider)!;
+  const access = healthRoutes.route(project, t);
+  const version = healthRoutes.version(project);
+  const current = () => healthRoutes.version(project) === version && healthRoutes.route(project, t).via === 'direct';
+  const s: CiStatus = { target: t, label: p.label, tokenHelp: p.tokenHelp, connected: false, access, runs: [], current: [], verdict: 'unknown', failedJobs: [] };
+  if (access.via === 'local') return s;
+  // Keep every remote visible, but a saved source (including Local only)
+  // suppresses implicit API reads on other repositories at this provider.
+  if (access.implicit && ciTargets(project).some(other =>
+      other.provider === t.provider && !healthRoutes.route(project, other).implicit)) return s;
+  if (access.via !== 'direct') {
+    const snap = healthRoutes.snapshot(project, t, access, baseSha);
+    s.readAt = snap?.at;
+    s.error = snap?.error;
+    if (snap?.runs) {
+      s.connected = true;
+      s.runs = snap.runs;
+      Object.assign(s, judgeRuns(t.provider, s.runs.filter(r => r.sha === baseSha)));
+    }
+    return s;
+  }
+  const {token, source} = await readCiToken(t);
+  if (!current()) return repositoryStatus(project, t);
+  s.tokenSource = source;
+  try {
+    s.runs = await p.runs(t, project.baseBranch, token);
+    if (!current()) return repositoryStatus(project, t);
+    s.connected = true;
+    Object.assign(s, judgeRuns(t.provider, s.runs.filter(r => !!baseSha && r.sha === baseSha)));
+    const failed = s.current.filter(r => r.status === 'failed');
+    if (failed.length) {
+      const jobs = await Promise.allSettled(failed.map(r => p.failedJobs(t, r, token)));
+      s.failedJobs = jobs.flatMap(job => job.status === 'fulfilled' ? job.value : []);
+      if (jobs.some(job => job.status === 'rejected')) s.jobDetailsUnavailable = true;
+    }
+  } catch (e) {
+    s.error = explainCiError(e, !!token, t.provider);
+  }
+  return current() ? s : repositoryStatus(project, t);
+}
+
 export async function baseHealth(project: Project, force = false): Promise<BaseHealth> {
   const inputs = inputsFor(project);
   const hit = cache.get(project.id);
@@ -163,41 +224,9 @@ async function collectHealth(project: Project): Promise<BaseHealth> {
   const baseSha = head?.sha ?? '';
   // CI, one target per remote host/project.
   const targets = ciTargets(project);
-  const ci = await Promise.all(
-    targets.map(async (t): Promise<CiStatus> => {
-      const p = CI_PROVIDERS.find((x) => x.id === t.provider)!;
-      const access=healthRoutes.route(project,t);
-      const s: CiStatus = { target: t, label: p.label, tokenHelp: p.tokenHelp, connected: false, access, runs: [], current: [], verdict: 'unknown', failedJobs: [] };
-      if(access.via==='local')return s;
-      if(access.via!=='direct'){
-        const snap=healthRoutes.snapshot(project,t,access,baseSha);
-        s.readAt=snap?.at;
-        s.error=snap?.error;
-        if(snap?.runs){
-          s.connected=true;
-          s.runs=snap.runs;
-          Object.assign(s,judgeRuns(t.provider, s.runs.filter(r=>r.sha===baseSha)));
-        }
-        return s;
-      }
-      const {token,source}=await readCiToken(t);
-      s.tokenSource=source;
-      try {
-        s.runs = await p.runs(t, base, token);
-        s.connected = true;
-        Object.assign(s, judgeRuns(t.provider, s.runs.filter(r => !!baseSha && r.sha === baseSha)));
-        const failed = s.current.filter((r) => r.status === 'failed');
-        if (failed.length) {
-          const jobs = await Promise.allSettled(failed.map((r) => p.failedJobs(t, r, token)));
-          s.failedJobs = jobs.flatMap((job) => job.status === 'fulfilled' ? job.value : []);
-          if (jobs.some((job) => job.status === 'rejected')) s.jobDetailsUnavailable = true;
-        }
-      } catch (e) {
-        s.error = explainCiError(e, !!token, t.provider);
-      }
-      return s;
-    }),
-  );
+  const version=healthRoutes.version(project);
+  const checked = await Promise.all(targets.map(t => readBaseCi(project, t, baseSha)));
+  const ci = version===healthRoutes.version(project) ? checked : targets.map(t=>repositoryStatus(project,t));
 
   const live = ci.filter((c) => c.connected && c.verdict !== 'unknown');
   const verdict: BaseHealth['verdict'] = live.some((c) => c.verdict === 'failing')

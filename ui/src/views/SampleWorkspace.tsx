@@ -40,13 +40,15 @@ export function SampleWorkspace({ close, finish, initialStep = 'home', initialTh
   initialStep?: Step;
   initialThread?: typeof HARBOR_THREADS[number]['id'];
 }) {
-  const [step, setStep] = useState<Step>(initialStep);
+  // Only “Review in Ask” carries a pinned question. Ordinary navigation opens project Ask.
+  const [{step, review}, setRoute] = useState<{step: Step; review?: SampleReviewContext}>({step:initialStep});
+  const setStep = (step: Step) => setRoute({step});
+  const [resetCount, setResetCount] = useState(0);
   const [harborOnly, setHarborOnly] = useState(true);
   const [workflow, setWorkflow] = useState(() => sampleWorkflow(Date.now()));
   const [noteEditor, setNoteEditor] = useState<MeetingNoteDraft | null>();
   const [briefThread, setBriefThread] = useState<string>();
   const [briefCopied, setBriefCopied] = useState(false);
-  const [review, setReview] = useState<SampleReviewContext>();
   const [threadId, setThreadId] = useState<string>(initialThread);
   const [drafts, setDrafts] = useState<Record<string, string>>({ compat: INITIAL_DRAFT });
   const [receipts, setReceipts] = useState<Record<string, SampleReceipt | undefined>>({});
@@ -89,7 +91,7 @@ export function SampleWorkspace({ close, finish, initialStep = 'home', initialTh
   useEffect(() => {
     heading.current?.focus({preventScroll:true});
     dialog.current?.querySelector('.sample-body')?.scrollTo(0,0);
-  }, [step]);
+  }, [step, review, resetCount]);
   useLayoutEffect(() => {
     if (!followReply.current) return;
     followReply.current = false;
@@ -116,9 +118,26 @@ export function SampleWorkspace({ close, finish, initialStep = 'home', initialTh
     followReply.current = true;
     setReceipts(previous => ({...previous, [thread.id]:sampleReceipt(previous[thread.id], action)}));
     setRun(undefined);
-    setReview(undefined);
   };
-  const reset = () => { setStep('home'); setWorkflow(sampleWorkflow(Date.now())); setNoteEditor(undefined); setBriefThread(undefined); setBriefCopied(false); setReview(undefined); setHarborOnly(true); setThreadId('compat'); setDrafts({ compat: INITIAL_DRAFT }); setReceipts({}); setOpened({}); setSource('jira'); setSprint(true); setShowOptions(false); setMode('deep'); setPick({ model: '', effort: '' }); setRun(undefined); };
+  const reset = () => {
+    setResetCount(count => count + 1);
+    setStep(initialStep);
+    setWorkflow(sampleWorkflow(Date.now()));
+    setNoteEditor(undefined);
+    setBriefThread(undefined);
+    setBriefCopied(false);
+    setHarborOnly(true);
+    setThreadId(initialThread);
+    setDrafts({ compat: INITIAL_DRAFT });
+    setReceipts({});
+    setOpened({});
+    setSource('jira');
+    setSprint(true);
+    setShowOptions(false);
+    setMode('deep');
+    setPick({ model: '', effort: '' });
+    setRun(undefined);
+  };
   const saveNote = async (value: MeetingNoteDraft | null) => {
     const previous = workflow.policy.references;
     const drafts = meetingNoteDrafts(previous);
@@ -131,9 +150,16 @@ export function SampleWorkspace({ close, finish, initialStep = 'home', initialTh
   const reviewDecision = (id: string) => {
     const row = workflow.rows.find(item => item.id === id);
     if (!row?.question) return;
-    setReview({ id, title: row.title, question: row.question, revision: workflow.policy.revision, notes: workflow.policy.references });
-
-    setStep('ask');
+    setRoute({ step:'ask', review:{ id, title: row.title, question: row.question,
+      revision: workflow.policy.revision, notes: workflow.policy.references } });
+  };
+  const continueSample = () => {
+    if (step === 'workflow') {
+      // “Check the sprint” always opens the Jira sprint, even after a release comparison.
+      setSource('jira');
+      setSprint(true);
+    }
+    setStep(STEPS[stepIndex + 1].id);
   };
   const finishTour = (target: Destination) => { close(); finish?.(target); };
   const ask = () => { if (run?.pending) return; setShowOptions(false); const now = performance.now(); setRun({ id: ++sequence.current, phase: 'preparing', pending: true, startedAt: now, lastActivityAt: now, answer: '' }); };
@@ -153,7 +179,7 @@ export function SampleWorkspace({ close, finish, initialStep = 'home', initialTh
           tab={step==='coordinate' ? 'chats' : step==='workflow' ? 'coord' : step}
           selected={step==='workflow' ? 'loop' : step==='plan' && source==='jira' && sprint ? 'sprint' : undefined}/>
       </nav>
-      <div className="sample-body">
+      <div className="sample-body" key={resetCount}>
         <h3 className="sample-reader-status" ref={heading} tabIndex={-1}>{current.title}</h3>
         {step === 'home' && <>
           <section className="sample-priority">
@@ -184,7 +210,13 @@ export function SampleWorkspace({ close, finish, initialStep = 'home', initialTh
                     <button className="btn ghost" onClick={() => act('cancel')}>Cancel sample queue</button>
                   </> : receipt !== 'returned' && <button ref={nextAction} className="btn primary" disabled={!draft.trim() || draft.split('\n').length > 40} onClick={() => act('queue')}>Queue sample answer</button>}
               </div>
-              <div ref={receiptText} tabIndex={-1} className="sample-receipt" role="status">{receipt === 'queued' ? 'Queued. Simulate a check-in to see Codex pick up the reply.' : receipt === 'returned' ? 'Returned at check-in. Check the next turn to see what Codex did.' : receipt === 'canceled' ? 'Sample queue canceled. Your draft is kept.' : opened[thread.id] ? 'Sample checkout selected. Find this conversation by title in the original tool.' : thread.action === 'queue' ? 'Edit the draft and try the queue. No real message will be sent.' : ''}</div>
+              <div ref={receiptText} tabIndex={-1} className="sample-receipt" role="status">
+                {receipt === 'queued' ? 'Queued. Simulate a check-in to see Codex pick up the reply.'
+                  : receipt === 'returned' ? 'Returned at check-in. Codex picked up the sample reply. Open Plan to see what still blocks the rollout.'
+                  : receipt === 'canceled' ? 'Sample queue canceled. Your draft is kept.'
+                  : opened[thread.id] ? 'Sample checkout selected. In a real project, find the conversation by title in '+thread.tool+'.'
+                  : thread.action === 'queue' ? 'Edit the draft and try the queue. No real message will be sent.' : ''}
+              </div>
             </>}
           </section>
         </div>}
@@ -204,7 +236,7 @@ export function SampleWorkspace({ close, finish, initialStep = 'home', initialTh
           <div className="sample-table-wrap"><table className="table"><thead><tr><th>Item</th><th>Work</th><th>Team</th><th>Status</th></tr></thead><tbody>{release.feature.tickets.map((ticket) => <tr key={ticket.canonicalId}><td><code>{source === 'linear' ? ticket.id.replace('HARBOR', 'API') : ticket.id}</code></td><td>{ticket.title}</td><td>{ticket.capacityGroup?.endsWith('platform') ? 'Platform' : 'API'}</td><td><span className={`tag${ticket.status === 'done' ? ' ok' : ticket.status === 'blocked' ? ' warn' : ''}`}>{ticket.rawStatus}</span></td></tr>)}</tbody></table></div></>}
         </section>}
         {step === 'ask' && review && <SampleReview key={review.id} review={review}
-          back={() => openThread(review.id, true)} projectAsk={() => setReview(undefined)} />}
+          back={() => openThread(review.id, true)} projectAsk={() => setStep('ask')} />}
         {step === 'ask' && !review && <section className="sample-ask card">
           <div className="sample-ask-heading">
             <span>Harbor · Scripted answer</span>
@@ -249,7 +281,7 @@ export function SampleWorkspace({ close, finish, initialStep = 'home', initialTh
         {step === 'workflow' && <button className="btn small ghost" onClick={() => finishTour('workflow')}>Set up my project loop</button>}
         <button className="btn ghost" onClick={() => setStep(STEPS[stepIndex - 1].id)}>Back</button>
         {stepIndex < STEPS.length - 1
-          ? <button className="btn" onClick={() => setStep(STEPS[stepIndex + 1].id)}>{current.next}</button>
+          ? <button className="btn" onClick={continueSample}>{step==='coordinate' && thread.project!=='Harbor'?'See Harbor workflow':current.next}</button>
           : <><button className="btn" onClick={() => finishTour('map')}>Map your folders</button><button className="btn" onClick={() => finishTour('tracker')}>Connect a tracker</button></>}
         </>}
       </footer>}

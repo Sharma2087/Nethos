@@ -299,7 +299,7 @@ test('Desktop spawn links resolve current CLI IDs within one organization, indep
   assert.equal(rows.get(loop)?.parentId,undefined);
   assert.deepEqual(await source.messages!(rows.get(parent)!),[{who:'you',text:'Same title'}]);
   assert.deepEqual((await source.turn!(rows.get(parent)!))?.pending?.question, {
-    text:'Which mode?',options:['Fast (Recommended)','Full'], descriptions:['Skip the cache.',''] });
+    text:'Which mode?',options:['Fast (Recommended)','Full'], descriptions:['Skip the cache.',''], recommended:0 });
   rmSync(path.join(records,'one','local_parent.json'));
   assert.equal((await source.collect(ctx)).find(s => s.id === lanes[0])?.parentId,undefined);
 });

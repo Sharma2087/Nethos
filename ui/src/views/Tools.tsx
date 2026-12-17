@@ -13,6 +13,7 @@ import { useReadCatalog } from './ReadSetup';
 import { routeName, SourceForm } from './Inbox';
 import { BrandMark, serviceMark } from '../BrandMark';
 import { ATLASSIAN_INBOX_URL, ConnectPanel } from './Connect';
+import { RepositoryEditor } from './HealthSources';
 import { EVERYWHERE } from './Home';
 
 type Notify = (m: string) => void;
@@ -128,7 +129,7 @@ export function plainError(detail?: string): string {
   return detail.replace(/\s*[{[].*$/s, '').trim().slice(0, 140) || detail.slice(0, 140);
 }
 
-function ScopedConnections({ project, close, refresh, notify, channels, chooseChannels, service, pin }: { service?:string; pin:(id:string)=>void;  project: Project; close: () => void; refresh: () => void; notify: Notify; channels: boolean; chooseChannels: () => void }) {
+function ScopedConnections({ project, close, refresh, notify, channels, chooseChannels, service, pin, openPlan }: { openPlan?:()=>void; service?:string; pin:(id:string)=>void;  project: Project; close: () => void; refresh: () => void; notify: Notify; channels: boolean; chooseChannels: () => void }) {
   const [view, setView] = useState<FollowView>();
   const [error, setError] = useState('');
   const [attempt, retry] = useState(0);
@@ -140,7 +141,7 @@ function ScopedConnections({ project, close, refresh, notify, channels, chooseCh
   }, [project.id, attempt]);
   if (error) return <p role="alert">{error} <button className="btn small" onClick={() => retry(n => n + 1)}>Retry</button></p>;
   if (!view) return <Spinner/>;
-  if (service) return <SourceForm service={service} project={project} view={view} setView={setView} close={close} saved={s=>pin(s.id)} notify={notify}/>;
+  if (service) return <SourceForm openPlan={openPlan} service={service} project={project} view={view} setView={setView} close={close} saved={s=>pin(s.id)} notify={notify}/>;
   if (channels) return <SourceForm project={project} view={view} setView={setView} kind0="slack" close={close} saved={refresh} notify={notify}/>;
   return <ConnectPanel project={project} view={view} setView={next => { setView(next); refresh(); }} close={close} followSlack={chooseChannels} notify={notify}/>;
 }
@@ -220,6 +221,7 @@ export function ToolsPage({ notify, addToHome, projectId, openSource,openHealth,
     requestAnimationFrame(()=>setupPanel.current?.scrollIntoView({block:'nearest'}));
     setConnectFor(scope);
   };
+  const [editingRepo, editRepo] = useState('');
   const [allRepos, setAllRepos] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [adding, setAdding] = useState<string>();
@@ -242,6 +244,7 @@ export function ToolsPage({ notify, addToHome, projectId, openSource,openHealth,
     load();
     return subscribe((e) => {
       // A listing landed, or a sign-in finished: the server has it ready (or fetches it if something changed).
+      if (e.type === 'repository-source') void load();
       if (e.type === 'tools') {
         setSigning(undefined);
         load();
@@ -306,13 +309,17 @@ export function ToolsPage({ notify, addToHome, projectId, openSource,openHealth,
   const matches = (sv:Service) => reads.filter(s=>s.kind==='codex' ? s.binding?.scope.service===sv.key : s.kind==='slack' ? sv.key==='slack' : sv.match?.test(s.tools?.join(' ') || ''));
   const hubReads = (sv:Service) => hub?.project===focus ? hub.rows.filter(r=>sv.match?.test([r.provider,r.server,r.tool].join(' '))) : [];
   const viaHub = (sv:Service) => catalog.data?.hubServices?.includes(sv.key as DetectedService);
-  const planTrackers = v.projects.find(p => p.id === focus)?.trackers ?? [];
+  const projectTools = v.projects.filter(p => !focus || p.id === focus);
+  const planTrackers = projectTools.flatMap(p => p.trackers ?? []);
   const available = (sv:Service) => viaHub(sv) || catalog.data?.services.includes(sv.key) || routesOf(sv).some(t=>t.state==='connected') || (sv.key==='slack' && v.slack.saved);
   const term = query.trim().toLowerCase();
-  const repos=v.projects.filter(p=>!focus||p.id===focus).flatMap(p=>(p.repositories??[]).map(repo=>({...repo,p})))
-    .filter(row=>!term||[row.provider,row.host,row.project,'pipelines checks',row.via].join(' ').toLowerCase().includes(term));
+  const repos=projectTools.flatMap(p=>(p.repositories??[]).map(repo=>({...repo,p})))
+    .filter(row=>!term||[row.provider,row.host,row.project,row.p.name,'pipelines checks',row.via].join(' ').toLowerCase().includes(term));
   const visible = SERVICES.filter(sv => {
-    if (term) return [sv.title, sv.connector, sv.official?.name, sv.key].join(' ').toLowerCase().includes(term);
+    if (term) return [sv.title, sv.connector, sv.official?.name, sv.key,
+      ...matches(sv).map(routeName), ...projectTools.map(p=>p.trackerRoutes?.[sv.key]),
+      ...hubReads(sv).map(r=>r.provider), ...(routesOf(sv).length ? ['claude'] : []),
+      ...(catalog.data?.services.includes(sv.key) ? ['codex'] : [])].join(' ').toLowerCase().includes(term);
     return more || planTrackers.includes(sv.key) || matches(sv).length > 0 || hubReads(sv).length > 0 || (available(sv) && !hiddenHints.includes(hintKey(sv.key)));
   });
   const routeLabel = (t: ConnectedTool) => (t.scope === 'claude.ai' ? 'claude.ai connector' : t.scope === 'plugin' ? 'Claude Code plugin' : 'MCP server');
@@ -343,7 +350,7 @@ export function ToolsPage({ notify, addToHome, projectId, openSource,openHealth,
         <button className="btn small ghost" onClick={()=>{dismiss(false);try{localStorage.setItem('nethos-reads-intro','seen');}catch{}}}>Got it</button>
       </div>}
       <div className="tools-bar">
-        <label className="tools-scope">Show for<select ref={scopePicker} className="field" aria-label="Show for" value={focus} onChange={e=>{setFocus(e.target.value);setConnectFor(undefined);configure(undefined);setHubRequest(undefined);}}>
+        <label className="tools-scope">Show for<select ref={scopePicker} className="field" aria-label="Show for" value={focus} onChange={e=>{setFocus(e.target.value);editRepo('');setConnectFor(undefined);configure(undefined);setHubRequest(undefined);}}>
           <option value="">All projects</option>{v.projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
         </select></label>
         <label className="tools-search"><Icon name="search" size={15}/>
@@ -357,7 +364,7 @@ export function ToolsPage({ notify, addToHome, projectId, openSource,openHealth,
         </button>
       </div>
       {connectFor && connectProject && <div className="tools-connect" ref={setupPanel}>
-        <ScopedConnections key={connectFor + ':' + channels + ':' + service} service={service} project={connectProject} channels={channels} chooseChannels={() => setChannels(true)} close={closeSetup} refresh={() => void load(true)} pin={id=>addToHome(id,connectFor)} notify={notify}/>
+        <ScopedConnections key={connectFor + ':' + channels + ':' + service} service={service} openPlan={openTracker && service && focus ? ()=>openTracker(focus,service) : undefined} project={connectProject} channels={channels} chooseChannels={() => setChannels(true)} close={closeSetup} refresh={() => void load(true)} pin={id=>addToHome(id,connectFor)} notify={notify}/>
       </div>}
       {err && <p role="alert">{err}</p>}
       {viewIssue && <p role="alert">{viewIssue}</p>}
@@ -382,17 +389,20 @@ export function ToolsPage({ notify, addToHome, projectId, openSource,openHealth,
           const ready = on.length > 0 || direct || codex;
           const hubOnly = viaHub(sv) && !ready;
           const tracked = planTrackers.includes(sv.key);
+          const trackers = projectTools.filter(p => p.trackers?.includes(sv.key));
           const inUse = matches(sv);
           const grants=hubReads(sv);
           const hidden=hiddenHints.includes(hintKey(sv.key));
           const custom = sv.key === 'company';
           const pending = routes.find(t => t.state === 'pending' || t.state === 'signing-in');
-          const providers: string[] = [];
-          if (codex || hubOnly) providers.push('Codex');
-          if (on.length) providers.push('Claude');
-          if (direct) providers.push('Direct');
-          if (grants.length) providers.push('Tools hub');
-          if (tracked) providers.push('Saved in Plan');
+          const savedRoutes = [...new Set([
+            ...trackers.map(p => p.trackerRoutes?.[sv.key] === 'codex' ? 'Codex' : 'Direct'),
+            ...inUse.map(routeName),
+            ...grants.map(g => g.provider === 'codex' ? 'Codex' : g.provider === 'claude' ? 'Claude' : g.provider === 'mcp' ? 'Custom MCP' : 'Direct'),
+          ])];
+          const providers = savedRoutes.length ? savedRoutes : [
+            ...(codex || hubOnly ? ['Codex'] : []), ...(on.length ? ['Claude'] : []), ...(direct ? ['Direct'] : []),
+          ];
           const problem = toSign || viaAccount || pending || failed;
           const description = hubOnly && sv.key==='linear' ? 'Use the Linear API for cycles or Codex for a widget.'
             : hubOnly ? 'Save a filtered read for this project or its widgets.'
@@ -408,7 +418,7 @@ export function ToolsPage({ notify, addToHome, projectId, openSource,openHealth,
                     {custom ? <span><BrandMark name="claude" size={13}/>Claude Code</span> : providers.length ? providers.map(provider =>
                       <span key={provider}>
                         {['Codex','Claude'].includes(provider) && <BrandMark name={provider.toLowerCase()} size={13}/>}
-                        {provider}
+                        {provider}{!savedRoutes.length ? ' available' : ''}
                       </span>
                     ) : checking ? <><Spinner/> Checking…</> : problem ?
                       <span className={'tool-state ' + STATE[problem.state].cls}>{STATE[problem.state].label}</span> : 'Not set up'}
@@ -420,6 +430,13 @@ export function ToolsPage({ notify, addToHome, projectId, openSource,openHealth,
                   {!ready && !hubOnly && problem === failed && failed?.detail ? plainError(failed.detail) : description}
                   {!ready && !hubOnly && sv.note && <details className="service-note"><summary>Setup details</summary><p>{sv.note}</p></details>}
                 </div>}
+                {trackers.map(p => <div key={p.id} className="service-view">
+                  <div>
+                    <strong>{!focus && p.name + ' · '}{sv.key === 'jira' ? 'Sprint and issues' : 'Cycles and issues'}</strong>
+                    <span className="view-status">Plan{providers.length > 1 && (p.trackerRoutes?.[sv.key] === 'codex' ? ' · Codex' : ' · Direct')}</span>
+                  </div>
+                  {!focus && openTracker && <button className="btn small" onClick={() => openTracker(p.id,sv.key)}>Open in Plan</button>}
+                </div>)}
                 {inUse.map(s => {
                   const homeAction = onHome.includes(s.id) ? 'Show on Home' : 'Add to Home';
                   const status = s.status.running ? 'Checking…' : s.status.error ? 'Check access'
@@ -439,7 +456,7 @@ export function ToolsPage({ notify, addToHome, projectId, openSource,openHealth,
                   </div>;
                 })}
                 {grants.map(g => <div key={g.id} className="service-view">
-                  <div><strong>{g.label}</strong><span className="view-status">{g.grants.widgets?'Widgets allowed':g.grants.manual?'Manual read':'Paused'}</span></div>
+                  <div><strong>{g.label}</strong><span className="view-status">{g.grants.widgets?'Widgets allowed':g.grants.manual?'Manual read':'Paused'}{providers.length > 1 && ' · ' + (g.provider === 'codex' ? 'Codex' : g.provider === 'claude' ? 'Claude' : g.provider === 'mcp' ? 'Custom MCP' : 'Direct')}</span></div>
                   <button className="btn small" onClick={manageHub}>Manage</button>
                 </div>)}
               </div>
@@ -488,15 +505,55 @@ export function ToolsPage({ notify, addToHome, projectId, openSource,openHealth,
         })}
       </section>)}
       {repos.length>0 && <section className="service-group" aria-label="Repositories">
-        <h3>Repositories · Read-only checks</h3>
-        {(focus || term || allRepos ? repos : repos.slice(0,3)).map(({p,provider,host,project,via})=><article key={JSON.stringify([p.id,host,project])} className="service-row" aria-label={host+'/'+project}>
-          <div className="service-name"><BrandMark name={provider} size={24}/><div>
-            <strong>{provider==='gitlab'?'GitLab':'GitHub'}</strong>
-            <div className="service-routes">{via==='claude'||via==='codex'?<span><BrandMark name={via} size={13}/>{via==='claude'?'Claude':'Codex'}</span>:via==='local'?'Local only':via==='direct'?'Direct API':'Branch checks'}</div>
-          </div></div>
-          <div className="service-content">{!focus && <strong>{p.name} · </strong>}{host}/{project}</div>
-          <button className="btn small" onClick={()=>openHealth?.(p.id,host+'/'+project)}>Manage in Health<Icon name="chevronRight" size={14}/></button>
-        </article>)}
+        <h3>Repositories</h3>
+        {(focus || term || allRepos ? repos : repos.slice(0,3)).map(({p,provider,host,project,via,verified,problem,issues,primary,sourceId})=>{
+          const address = host + '/' + project;
+          const key = JSON.stringify([p.id,address,p.baseBranch]);
+          const expanded = editingRepo === key;
+          const multiple = (p.repositories ?? []).filter(r => r.provider === provider).length > 1;
+          const agent = via === 'claude' || via === 'codex';
+          const label = via === 'local' ? 'Local only' : via === 'claude' ? 'Claude' : via === 'codex' ? 'Codex' : via === 'direct' ? 'Direct' : 'Choose a source';
+          return <article key={key} className="service-row" aria-label={address}>
+            <div className="service-name"><BrandMark name={provider} size={24}/><div>
+              <strong>{provider==='gitlab'?'GitLab':'GitHub'}</strong>
+              <div className="service-routes"><span>{agent && <BrandMark name={via} size={13}/>}{label}{multiple && primary && ' · Default'}</span></div>
+            </div></div>
+            <div className="service-content">
+              <div>{!focus && <strong>{p.name} · </strong>}{address}</div>
+              <span className={'view-status' + (problem ? ' bad' : '')}>
+                {problem ? 'Check access' : via === 'local' ? 'Remote checks off' : verified ? 'CI access verified' : via ? 'CI access unverified' : 'No verified connection'}
+                {via && via !== 'local' && <>
+                  {provider === 'gitlab' && ' · Merge order'}
+                  {issues && ' · Issues in Plan'}
+                </>}
+              </span>
+            </div>
+            <div className="service-actions">
+              <button className="btn small" aria-expanded={expanded} onClick={()=>editRepo(expanded?'':key)}>
+                {expanded ? 'Close' : via ? 'Manage' : 'Connect'} <Icon name={expanded?'chevronDown':'chevronRight'} size={14}/>
+              </button>
+            </div>
+            {expanded && <div className="repo-settings">
+              <RepositoryEditor project={{...p,baseBranch:p.baseBranch ?? ''}} address={address}
+                notify={notify} changed={()=>void load()} close={()=>editRepo('')}/>
+              <div className="service-actions">
+                {multiple && !primary && sourceId && via !== 'local' &&
+                  <button className="btn small" onClick={async () => {
+                    try {
+                      await api.preferRepository(p.id,p.baseBranch ?? '',address,sourceId);
+                      editRepo('');
+                      notify('Default for new ' + (provider === 'gitlab' ? 'GitLab plans and trackers' : 'GitHub trackers') + ' in ' + p.name);
+                      void load();
+                    } catch (error) { notify((error as Error).message); }
+                  }}>Use as default</button>}
+                {openTracker && via !== 'local' && (issues || !multiple || primary || p.trackers?.includes(provider)) && <button className="btn small ghost" onClick={()=>openTracker(p.id,provider)}>
+                  {issues ? 'Manage issues in Plan' : p.trackers?.includes(provider) ? 'Change issue tracker' : 'Track issues in Plan'}
+                </button>}
+                {openHealth && <button className="btn small ghost" onClick={()=>openHealth(p.id,address)}>Open Health<Icon name="chevronRight" size={14}/></button>}
+              </div>
+            </div>}
+          </article>;
+        })}
         {!focus && !term && repos.length>3 && <button className="btn small ghost" onClick={()=>setAllRepos(!allRepos)}>{allRepos?'Show fewer':'Show all '+repos.length+' repositories'}</button>}
       </section>}
       </section>

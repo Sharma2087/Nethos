@@ -8,7 +8,8 @@ import { BrandMark } from '../BrandMark';
 import { Icon } from '../icons';
 import { since } from '../format';
 
-const labels = { claude: 'Claude', codex: 'Codex', direct: 'Direct', local: 'Local only' };
+import { connectionLabels as labels } from '../../../src/core/repository-choice';
+type RepositoryProject = Pick<Project,'id'|'name'|'root'|'baseBranch'> & Partial<Pick<Project,'branches'>>;
 type Host = 'codex' | 'claude';
 type Sources = Partial<Record<Host, Directory | null>>;
 const hosts: Host[] = ['claude', 'codex'];
@@ -130,6 +131,41 @@ function RunList({ c }: { c: CiStatus }) {
   );
 }
 
+function BranchCheck({project,c}: {project: RepositoryProject; c: CiStatus}) {
+  const [name, choose] = useState('');
+  const [working, busy] = useState(false);
+  const [result, show] = useState<{sha:string; text:string}>();
+  const branches = (project.branches ?? []).filter(b => b.exists && !b.detached && b.name !== project.baseBranch && b.head);
+  const selected = branches.find(b => b.name === name);
+  const access = c.access;
+  if (!branches.length || !access || (access.via !== 'codex' && access.via !== 'claude')) return null;
+  const check = async () => {
+    if (!selected?.head || working) return;
+    busy(true);
+    show(undefined);
+    try {
+      const check = await api.checkBranchSource(project.id,project.baseBranch,c.target,access.id,selected.name,selected.head);
+      show({sha:check.sha,text:previewStatus[check.verdict] + ' · ' + check.sha.slice(0,8)});
+    } catch (e) { show({sha:selected.head,text:(e as Error).message}); }
+    finally { busy(false); }
+  };
+  return <details className="health-permissions">
+    <summary>Check another branch</summary>
+    <div className="health-actions">
+      <select className="field" aria-label="Branch to check" value={selected?.name ?? ''} disabled={working}
+        onChange={e=>{choose(e.target.value);show(undefined);}}>
+        <option value="">Choose a branch</option>
+        {branches.map(b=><option key={b.name} value={b.name}>{b.name}</option>)}
+      </select>
+      <button className="btn small" disabled={!selected || working} onClick={check}>
+        {working ? 'Checking…' : 'Check with ' + labels[access.via]}
+      </button>
+      {access.via === 'claude' && <small>One Claude turn</small>}
+      {result && result.sha === selected?.head && <span role="status">{result.text}</span>}
+    </div>
+  </details>;
+}
+
 function Remote({
   project,
   c,
@@ -145,8 +181,10 @@ function Remote({
   sync,
   reload,
   notify,
+  compact,
 }: {
-  project: Project;
+  compact?: boolean;
+  project: RepositoryProject;
   c: CiStatus;
   sources: Sources;
   refresh: () => void;
@@ -158,7 +196,7 @@ function Remote({
   expanded: boolean;
   toggle: (show: boolean) => void;
   sync?: BaseHealth['sync'][number];
-  reload: () => void;
+  reload: (via?: string) => void;
   notify: (m: string) => void;
 }) {
   const t = c.target;
@@ -258,8 +296,8 @@ function Remote({
           if (id === c.access?.id) reload();
           throw e;
         }
+        reload(host ?? id);
         toggle(false);
-        reload();
       },
     );
   }
@@ -269,9 +307,9 @@ function Remote({
         const saved = await api.saveCiToken(project.id, t.host, t.project, t.provider, token);
         if (!saved.ok) throw new Error('Read access verified. Keychain could not save the token.');
         await api.chooseHealthSource(project.id, project.baseBranch, t, 'direct');
-        toggle(false);
         notify('Read access verified for ' + address);
-        reload();
+        reload('direct');
+        toggle(false);
       } finally {
         setToken('');
       }
@@ -314,7 +352,7 @@ function Remote({
         : 'Read access unverified for ' + runs;
   return (
     <article className="health-remote" aria-label={address}>
-      <div className="health-repo">
+      {!compact && <div className="health-repo">
         <button type="button" className="health-identity" aria-expanded={expanded} onClick={() => toggle(!expanded)}>
           <Icon name={expanded ? 'chevronDown' : 'chevronRight'} size={16} />
           <BrandMark name={t.provider} size={20} />
@@ -386,16 +424,18 @@ function Remote({
             <Icon name="chevronDown" size={14} />
           </button>
         </div>
-      </div>
+      </div>}
       {expanded && (
         <div className="health-source">
+          {compact && busy && <span role="status">{busy}</span>}
           <div className="health-options-head">
-            <strong>Read-only checks · {project.baseBranch}</strong>
+            <strong>{compact ? 'Connection for ' + project.name : 'Read-only checks · ' + project.baseBranch}</strong>
             <a href={requests} target="_blank" rel="noreferrer">
               {t.provider === 'gitlab' ? 'Merge requests' : 'Pull requests'} <Icon name="arrowUpRight" size={12} />
             </a>
           </div>
           {problem && <p role="alert">{problem}</p>}
+          {compact && disconnected && !disconnected.replacement && <p role="status">{disconnected.message}</p>}
           {disconnected?.replacement && (
             <p className="health-setup">{disconnected.message}. Switching requires a successful read.</p>
           )}
@@ -421,7 +461,7 @@ function Remote({
           <details className="health-permissions">
             <summary>Permissions · {readStatus}</summary>
             <p>
-              Your {name} account and MCP server, plugin or token may allow repository metadata but restrict {runs}.
+              {name} checks {runs} on {project.baseBranch}. Plan uses the same connection. Reading issues{name === 'GitLab' && ' or merge requests'} requires separate permission from {name}.
             </p>
             <p>Publishing a branch or changing a draft requires separate write access and your confirmation.</p>
           </details>
@@ -473,7 +513,7 @@ function Remote({
           <div className="health-method">
             <Icon name="plug" size={16} />
             <span>
-              <strong>Direct</strong>
+              <strong>Direct{via === 'direct' && !unlinked && ' · Selected'}</strong>
               <small>
                 {c.tokenSource === 'env'
                   ? 'Uses the environment token'
@@ -485,7 +525,7 @@ function Remote({
               </small>
             </span>
             <div className="health-actions">
-              {via !== 'direct' && (
+              {(via !== 'direct' || c.access?.implicit) && (
                 <button className="btn small" disabled={locked} onClick={() => select('direct')}>
                   Use direct
                 </button>
@@ -543,8 +583,8 @@ function Remote({
             <button
               className="btn small ghost"
               disabled={locked}
-              onClick={check}
-              title={
+              onClick={compact ? refresh : check}
+              title={compact ? 'Look for available connections' :
                 via === 'claude'
                   ? 'Includes one Claude turn for this repository'
                   : 'Find connections and recheck this repository'
@@ -558,11 +598,51 @@ function Remote({
               </button>
             )}
           </div>
-          {!disconnected && <RunList c={c} />}
+          {!compact && !disconnected && <>
+            <BranchCheck key={c.access?.id} project={project} c={c}/>
+            <RunList c={c} />
+          </>}
         </div>
       )}
     </article>
   );
+}
+
+/** The same repository picker in Connected tools and Merge order. Only load the
+ * selected repository. Opening the picker must never start a model turn. */
+export function RepositoryEditor({project, address, close, changed, notify}: {
+  project: RepositoryProject;
+  address: string;
+  close: () => void;
+  changed: (via?: string) => void;
+  notify: (message: string) => void;
+}) {
+  const [status, setStatus] = useState<CiStatus>();
+  const [error, setError] = useState('');
+  const [sources, setSources] = useState<Sources>({});
+  const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => setRevision(n => n + 1), []);
+  useEffect(() => {
+    let active = true;
+    setError('');
+    setSources({});
+    api.repositoryStatus(project.id, project.baseBranch, address)
+      .then(c => { if (active) setStatus(c); }, e => { if (active) setError(e.message); });
+    for (const host of hosts) {
+      api.healthSources(project.id, project.baseBranch, host, revision > 0).catch(() => null)
+        .then(rows => { if (active) setSources(prev => ({ ...prev, [host]: rows })); });
+    }
+    const stop = subscribe(e => { if (e.type === 'tools') refresh(); });
+    return () => { active = false; stop(); };
+  }, [project.id, project.baseBranch, address, revision, refresh]);
+  return <div className="repository-editor">
+    {error ? <p role="alert">{error} <button className="btn small" onClick={refresh}>Retry</button></p>
+      : !status || repoKey(status.target) !== address ? <span role="status">Checking connections…</span>
+      : <Remote compact project={project} c={status} sources={sources} expanded
+          searching={hosts.some(host => sources[host] === undefined)} checking={false}
+          check={refresh} refresh={refresh} reload={changed} notify={notify}
+          toggle={expanded => { if (!expanded) close(); }} />}
+  </div>;
 }
 
 export function HealthSources({
@@ -751,7 +831,7 @@ export function HealthSources({
                 sync={h.sync.find((s) => s.remote === c.target.remote)}
                 expanded={open === key}
                 toggle={(show) => setOpen((current) => (show ? key : current === key ? '' : current))}
-                reload={reload}
+                reload={()=>reload()}
                 notify={notify}
               />
             );

@@ -153,6 +153,8 @@ export interface McpStatus {
 }
 
 export interface FollowView {
+  /** Prefill for a new view only. Existing views retain their verified binding. */
+  sourceDefaults?: Record<string, SourceDefault>;
   suggestions?: InboxSuggestions;
   sources: (FollowSource & { status: SourceStatus })[];
   /** Open items, newest first. */
@@ -182,6 +184,14 @@ export interface FollowView {
   servers: (McpServer & { status?: McpStatus })[];
   /** Claude Code trusts this folder, so it will run the Keychain helper for token servers. */
   trusted: boolean;
+}
+
+export interface SourceDefault {
+  kind?: SourceKind;
+  tools?: string[];
+  scope?: ConnectedScope;
+  tracker?: 'codex' | 'direct';
+  ambiguous?: boolean;
 }
 
 /** A read-only MCP tool Claude Code can call, found by asking it. */

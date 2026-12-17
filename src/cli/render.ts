@@ -63,7 +63,7 @@ function workflowRows(threads: RecordWorkflowThread[]): string[] {
 export function renderWorkflow(result: RecordWorkflow): string {
   const project = terminalField(result.project.name);
   if (result.mode === 'unconfigured')
-    return `${project} · No saved workflow.\nOpen Coordinate → Project loop to set a goal and select threads.`;
+    return `${project} · No saved workflow.\nOpen Coordinate → Project loops → Workflow preview to set a goal and select threads.`;
   const state = { preview: 'Preview', off: 'Off', retained: 'Off · retained review' }[result.mode];
   const lines = [`${project} · ${state}`];
   if (result.goal) lines.push('Goal  ' + terminalField(result.goal));

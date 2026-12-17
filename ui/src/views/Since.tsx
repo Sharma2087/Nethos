@@ -48,8 +48,8 @@ export function SinceStrip({
   if (done) parts.push({ text: `${done} ticket${done === 1 ? '' : 's'} done`, tab: 'plan' });
   if (finished) parts.push({ text: `${finished} feature${finished === 1 ? '' : 's'} finished`, tab: 'plan' });
   if (history && landed) parts.push({ text: `${landed} ${history.kind === 'gitlab' ? 'merged MR' : 'merge commit'}${landed === 1 ? '' : 's'} on ${history.ref}`, tab: 'health' });
-  if (handedBack) parts.push({ text: `${handedBack} thread${handedBack === 1 ? '' : 's'} handed back`, tab: 'coord' });
-  if (asked) parts.push({ text: `${asked} thread${asked === 1 ? '' : 's'} awaiting input`, tab: 'coord' });
+  if (handedBack) parts.push({ text: `${handedBack} thread${handedBack === 1 ? '' : 's'} handed back`, tab: 'chats' });
+  if (asked) parts.push({ text: `${asked} thread${asked === 1 ? '' : 's'} awaiting input`, tab: 'chats' });
   if (!parts.length) return null;
 
   return (

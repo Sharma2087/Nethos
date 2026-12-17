@@ -4,7 +4,7 @@
 import { productEnv } from '../core/product-env';
 import { AwayAccess, type PhoneLauncher } from './away';
 import { setupFacts } from '../core/loops/setup';
-import { ResolutionWorkspaces, resolutionRemotes } from '../core/record/resolution';
+import { ResolutionWorkspaces, resolutionSources } from '../core/record/resolution';
 import { linkedReviewThreads, verifyPair, conflictPaths, readConflictFile, explainSide, conflictInstructions, type ConflictPair } from '../core/record/conflict-review';
 import { branchReview } from './branch-review';
 import { ThreadSummaries, summaryInstructions } from '../core/thread-summaries';
@@ -68,7 +68,10 @@ import { SOURCES, sourceById } from '../core/sources';
 import type { ThreadContextView } from '../core/sources/threadContext';
 import { readCalls } from '../core/record/store';
 import { ciTargets, healthRoutes } from '../core/health/routes';
-import { saveVerifiedCiToken, CI_PROVIDERS } from '../core/health/ci';
+import { saveVerifiedCiToken, readCiToken, CI_PROVIDERS } from '../core/health/ci';
+import { repositoryStatus } from '../core/health';
+import { githubSource } from '../core/work/trackers/github';
+import { gitlabSource } from '../core/work/trackers/gitlab';
 import { DAY, HOME, run } from '../core/util';
 import { RULES, lastTidy, memoryUsage, tidy } from '../core/hygiene';
 import { usageReader } from '../core/account-usage';
@@ -500,8 +503,10 @@ export async function startServer(opts: {
 
     if (p === '/api/work' && req.method === 'GET') {
       const target = url.searchParams.get('tracker');
+      if ((target === 'gitlab' || target === 'github') && req.headers['x-nethos-token'] !== token)
+        return json(res, 401, { error: 'Open Plan in Nethos to refresh issues.' });
       if (target !== null && !/^[a-z]+$/.test(target)) return json(res, 400, { error: 'Choose an enabled tracker to refresh.' });
-      return json(res, 200, await engine.work(q('project'), target ?? (q('force') === '1')));
+      return json(res, 200, await engine.work(q('project'), target ?? (q('force') === '1'), url.searchParams.get('connectionVersion') ?? undefined));
     }
 
     if (p === '/api/tracker' && req.method === 'PUT') {
@@ -663,12 +668,27 @@ export async function startServer(opts: {
       const h = await home(engine, coord, follower);
       const metadata=new Map((await engine.current()).projects.map(project=>{
         const plan = readPlan(project);
-        const trackers = ['jira', 'linear'].filter(id => plan.trackers?.[id]?.enabled);
-        const repositories = ciTargets(project).map(t=>{
-          const source=healthRoutes.route(project,t);
-          return {provider:t.provider,host:t.host,project:t.project,via:source.implicit?'':source.via};
+        const trackers = ['jira', 'linear', 'github', 'gitlab'].filter(id => plan.trackers?.[id]?.enabled);
+        const issueTargets = trackers.flatMap(id => {
+          try {
+            const config = plan.trackers![id];
+            const target = id === 'github' ? githubSource(project, config).target :
+              id === 'gitlab' ? gitlabSource(project, config).target : undefined;
+            return target ? [target] : [];
+          } catch { return []; } // An invalid tracker address shouldn't hide unrelated connections.
         });
-        return [project.id, { trackers, repositories }] as const;
+        const trackerRoutes = Object.fromEntries(trackers.filter(id => id === 'jira' || id === 'linear').map(id => [id,
+          id === 'jira' && plan.trackers?.jira?.jiraSource === 'codex' ? 'codex' : 'direct']));
+        const repositories = ciTargets(project).map(t=>{
+          const status=repositoryStatus(project,t);
+          const source=status.access!;
+          const via=source.implicit && !status.connected && !status.tokenSource ? '' : source.via;
+          return {provider:t.provider,host:t.host,project:t.project,via,
+            primary:source.primary, sourceId:source.implicit ? undefined : source.id,
+            issues:issueTargets.some(x => x.provider === t.provider && x.host === t.host && x.project === t.project),
+            verified:status.connected, problem:!!via && !!status.error};
+        });
+        return [project.id, { baseBranch:project.baseBranch, trackers, trackerRoutes, repositories }] as const;
       }));
       const projects = h.projects.map((x) => ({ id: x.id, name: x.name, root: x.root, ...metadata.get(x.id) }));
       const slack = (await follower.view(EVERYWHERE)).slack;
@@ -897,11 +917,13 @@ export async function startServer(opts: {
         await verifyPair(project,pair);
         if (['/api/conflict/resolution','/api/conflict/prepare','/api/conflict/check-ci'].includes(p)) {
           const store=DATA_DIR===path.join(project.root,'data') ? legacyResolutionStore : resolutions;
-          const ci=p.endsWith('/check-ci') ? await store.check(project,pair,body.remote) : undefined;
+          const ci=p.endsWith('/check-ci') ? await store.check(project,pair,body.remote,body.source,body.expected) : undefined;
           const workspace=p.endsWith('/prepare') ? await store.prepare(project,pair) : await store.status(pair);
           if (ci && (workspace?.state!=='combined' || workspace.sha!==ci.sha)) throw Error('Refresh the changed checkout.');
           await verifyPair(project,pair);
-          return json(res,200,{workspace,ci,remotes:resolutionRemotes(project).map(r=>r.target.remote)});
+          const sources=resolutionSources(project);
+          if (ci && !sources.some(s=>s.key===ci.source)) throw Error('The CI source changed. Refresh and check again.');
+          return json(res,200,{workspace,ci,sources,remotes:sources.map(s=>s.remote)});
         }
         if (p.endsWith('/paths')) return json(res,200,await conflictPaths(project,pair));
         const provider = PROVIDERS.find(item=>item.id === engine.settings.agent.provider)?.label ?? 'configured provider';
@@ -975,6 +997,11 @@ export async function startServer(opts: {
       } catch (e) { return json(res, 409, { error: (e as Error).message }); }
     }
 
+    if (p === '/api/thread/availability' && req.method === 'GET') {
+      if (req.headers['x-nethos-token'] !== token) return json(res,401,{error:'Open this thread in Nethos.'});
+      return json(res,200,{version:await coord.checkAvailability(q('id'))});
+    }
+
     if (p === '/api/thread' && req.method === 'GET') {
       try {
         const thread = q('id');
@@ -983,11 +1010,13 @@ export async function startServer(opts: {
         const snap = await engine.current();
         // The drawer must bind its draft to the exact exchange the window just read.
         const current = snap.sessions.find(s=>s.id===thread);
-        if (current?.updatedAt !== detail.session.updatedAt || current?.projectId !== detail.session.projectId) throw new Error('Thread changed. Refresh its exchange.');
+        if (!current || current.updatedAt !== detail.session.updatedAt || current.projectId !== detail.session.projectId ||
+            replyIdentity(current) !== replyIdentity(detail.session)) throw new Error('Thread changed. Refresh its exchange.');
         const identity = coord.editingQuestion(snap,thread);
         if (prior !== identity) throw new Error('The question changed. Refresh its exchange.');
         const window = req.headers['x-nethos-window'];
-        if (detail.deliver?.send.ok) detail.deliver.sendTarget = replyIdentity(detail.session);
+        if (detail.deliver?.send.ok || (detail.deliver && current.tool === 'claude' && current.kind === 'main'))
+          detail.deliver.sendTarget = replyIdentity(detail.session);
         return json(res, 200, {...detail, threadLinkIdentity:threadReferenceIdentity(detail.session, snap.projects.find(p => p.id === detail.session.projectId)), replyEdit:edits.view(thread,identity,typeof window==='string' ? window : undefined)});
       } catch (e) {
         return json(res, 404, { error: (e as Error).message });
@@ -1059,6 +1088,18 @@ export async function startServer(opts: {
       }
     }
 
+    if (p === '/api/thread/claude-inbox' && req.method === 'POST') {
+      if (req.headers['x-nethos-token'] !== token) return json(res,401,{error:'Open this thread in Nethos.'});
+      const b = await readBody(req);
+      try {
+        if (![b.thread,b.target,b.inbox,b.text,b.attempt].every(x => typeof x === 'string' && x.trim()))
+          throw Error('Review the current conversation before sending.');
+        await attempts.once(b.attempt, () => deliverReply(b.thread,b.editor,b.reviewGuard,check =>
+          coord.messageClaude(b.thread,b.target,b.inbox,b.text,b.attempt,check)));
+        return json(res,200,{submitted:true});
+      } catch (error) { return json(res,409,{error:(error as Error).message}); }
+    }
+
     if (p === '/api/thread/message' && req.method === 'POST') {
       const b = await readBody(req);
       try {
@@ -1101,7 +1142,12 @@ export async function startServer(opts: {
       if (project?.commonDir) direct.push('Git');
       if (project) {
         const work = await engine.work(project.id).catch(() => undefined);
-        for (const t of work?.trackers ?? []) if (t.enabled) direct.push(t.label);
+        for (const t of work?.trackers ?? []) if (t.enabled) {
+          const via = (t.github ?? t.gitlab)?.via;
+          if (via === 'claude') throughAgent.push('Claude · ' + t.label);
+          else if (via === 'codex' || (t.id === 'jira' && t.config.jiraSource === 'codex')) throughAgent.push('Codex · ' + t.label);
+          else if (via === 'direct' || !['github','gitlab'].includes(t.id)) direct.push(t.label);
+        }
         const followed = await follower.view(project.id).catch(() => undefined);
         for (const f of followed?.sources ?? []) if (f.enabled || f.manual) (f.kind === 'slack' ? direct : throughAgent).push((f.kind === 'slack' ? 'Slack' : f.kind==='codex'?'Codex':'Claude')+' · '+f.label);
       }
@@ -1126,6 +1172,8 @@ export async function startServer(opts: {
       const action = req.method === 'POST' ? await readBody(req) : undefined;
       if (closing) return json(res,409,{error:'Nethos is closing.'});
       try {
+        if (req.method==='GET' && url.searchParams.has('project'))
+          return json(res,200,supervised.runs.summary(q('project'),q('thread')));
         return json(res,200,req.method==='GET' ? supervised.runs.view() : supervised.runs.act(action as unknown as RunAction));
       } catch (e) { return json(res,400,{error:(e as Error).message}); }
     }
@@ -1319,16 +1367,45 @@ export async function startServer(opts: {
       if(req.headers['x-nethos-token']!==token)return json(res,401,{error:'Open Health in Nethos.'});
       const b=await readBody(req);
       const project=(await engine.current()).projects.find(x=>x.id===b.projectId);
-      if(!project?.commonDir || project.baseBranch!==b.branch)return json(res,409,{error:'Reopen Health for the current branch.'});
+      if(!project?.commonDir || project.baseBranch!==b.branch)return json(res,409,{error:'The project changed. Reopen its connection.'});
+      if (b.action === 'status' || b.action === 'prefer') {
+        const target = ciTargets(project).find(t => t.host + '/' + t.project === b.address);
+        if (!target) return json(res,409,{error:'This repository is no longer in the project.'});
+        if (b.action === 'prefer') {
+          try {
+            healthRoutes.prefer(project, target, b.source);
+            engine.repositorySourceChanged(project.id);
+            broadcast({ type:'repository-source', project:project.id });
+            return json(res,200,{ ok:true });
+          } catch { return json(res,409,{error:'Check the saved connection and try again.'}); }
+        }
+        const status = { ...repositoryStatus(project, target) };
+        if (status.access?.via === 'direct') status.tokenSource = (await readCiToken(target)).source;
+        return json(res,200,status);
+      }
       const host=b.host==='claude'||b.host==='codex'?b.host:undefined;
       if(b.action==='list' && host){
         try{return json(res,200,await healthRoutes.catalog(project,host,b.refresh===true));}
         catch{return json(res,409,{error:'Could not list connections. Check the app and try again.'});}
       }
       const target=ciTargets(project).find(t=>t.provider===b.provider && t.host===b.domain && t.project===b.repo && t.remote===b.remote);
+      if (b.action === 'branch' && target && typeof b.source === 'string' &&
+          typeof b.name === 'string' && typeof b.sha === 'string') {
+        try {
+          const result = await healthRoutes.previewBranch(project,target,b.name,b.sha,b.source);
+          const current = (await engine.current()).projects.find(x => x.id === project.id);
+          if (!current || current.baseBranch !== project.baseBranch || !current.branches.some(row => row.name === b.name && row.head === b.sha && row.exists))
+            throw Error('The branch changed. Refresh Health and choose it again.');
+          return json(res,200,result);
+        } catch (e) { return json(res,409,{error:e instanceof Error ? e.message : 'Could not check this branch.'}); }
+      }
       if((b.action!=='choose' && b.action!=='preview')|| !target || typeof b.source!=='string')return json(res,400,{error:'Choose a current project remote.'});
       try{
         const preview=await healthRoutes.choose(project,target,b.source,host,b.action==='preview');
+        if (b.action === 'choose') {
+          engine.repositorySourceChanged(project.id);
+          broadcast({type:'repository-source',project:project.id});
+        }
         return json(res,200,{ok:true,preview});
       }catch(e){
         return json(res,409,{error:e instanceof Error && !('code' in e)?e.message:'Could not save the Health source.'});
@@ -1360,8 +1437,19 @@ export async function startServer(opts: {
         .find(t=>t && t.host===host && t.project===b.repo && t.provider===b.provider);
       const value=String(b.token ?? '').trim();
       if (!target || !value || /[\r\n]/.test(value)) return json(res,400,{error:'Review this project and enter a token for its host.'});
+      if (healthRoutes.route(project!,target).via !== 'direct')
+        return json(res,409,{error:'The repository connection changed. Select Direct before saving a token.'});
       try {
-        return json(res,200,{ok:await saveVerifiedCiToken(target,project!.baseBranch,value)});
+        const ok = await saveVerifiedCiToken(target,project!.baseBranch,value);
+        if (ok) {
+          for (const other of (await engine.current()).projects) {
+            if (!ciTargets(other).some(t => t.host === host && healthRoutes.route(other,t).via === 'direct')) continue;
+            healthRoutes.invalidate(other);
+            engine.repositorySourceChanged(other.id);
+            broadcast({type:'repository-source',project:other.id});
+          }
+        }
+        return json(res,200,{ok});
       } catch (error) {
         return json(res,400,{error:error instanceof Error && !('code' in error) ? error.message : 'Could not save the token in Keychain.'});
       }

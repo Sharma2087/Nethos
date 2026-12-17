@@ -91,6 +91,13 @@ export function NotificationCenter({dock,viewing,openThread,openPreview}: Props)
     const position = () => {
       const anchor = dock.getBoundingClientRect(), panel = dialog.current;
       if (!panel) return;
+      if (!anchor.width) {
+        panel.style.left = '12px';
+        panel.style.top = '52px';
+        panel.style.maxHeight = 'calc(100dvh - 64px)';
+        return;
+      }
+      panel.style.bottom = 'auto';
       panel.style.left = Math.max(12,Math.min(anchor.left - 8,window.innerWidth - 400)) + 'px';
       panel.style.top = (anchor.bottom + 8) + 'px';
       panel.style.maxHeight = Math.max(120,window.innerHeight - anchor.bottom - 20) + 'px';
