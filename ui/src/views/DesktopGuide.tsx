@@ -8,6 +8,7 @@ import { GUIDE_TOPICS, isGuideTopic, type GuideTopic } from '../../../src/core/g
 import type { GuidePrefs, GuideRoute, GuideScreen } from '../../../src/core/desktop-guide';
 import ReactMarkdown from 'react-markdown';
 import { WelcomeTour } from './WelcomeTour';
+import type { PlanMode } from './Plan';
 import type { ViewSection } from './ViewHelp';
 import { GuideHandbook } from './GuideHandbook';
 import { HANDBOOK, handbookAnswer, handbookPaths, handbookSources, guideTask, pageTopic } from '../../../src/core/guide-handbook';
@@ -25,7 +26,7 @@ interface Props {
   projects: { id: string; name: string }[];
   blocked: boolean;
   explore: () => void;
-  navigate: (topic: GuideTopic, pid?: string) => void;
+  navigate: (topic: GuideTopic, pid?: string, planMode?: PlanMode) => void;
 }
 
 const providers: Record<GuideRoute,string> = { 'claude-handoff':'Claude Code · copy brief', 'anthropic-api':'Claude · API key', 'codex-cli':'GPT · Codex' };
@@ -122,6 +123,7 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
   const [busy,setBusy] = useState(false);
   const [copied,setCopied] = useState(false);
   const [topic,setTopic] = useState<GuideTopic>();
+  const [pointerTask,setPointerTask] = useState<ReturnType<typeof guideTask>>();
   const [pick,setPick] = useState<GuideTopic>();
   const [target,setTarget] = useState<HTMLElement | null>(null);
   const [launcher,setLauncher] = useState<HTMLButtonElement | null>(null);
@@ -262,7 +264,10 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
     }
     const destination=projectTopic(id) && !choice ? 'projects' : id;
     setQuestion(''); setResponse(undefined); setError(''); setCopied(false);
-    setPick(undefined); setMode('idle');setTarget(null);setTopic(destination);navigate(destination,choice);
+    const targetTask = destination==='plan' && mode==='panel' && pane==='ask' && task?.topic==='plan' ? task : undefined;
+    setPointerTask(targetTask?.planMode ? targetTask : undefined);
+    setPick(undefined); setMode('idle');setTarget(null);setTopic(destination);
+    navigate(destination,choice,targetTask?.planMode);
   };
   const ask=async()=>{
     if (!question.trim() || active.current) return;
@@ -298,7 +303,9 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
     setPane('menu');setPick(undefined);
   };
   const openAgentGuide = () => { setError(''); setPane('agent'); };
-  const localTask = guideTask(question, askPage)?.local;
+  const task = guideTask(question, askPage);
+  const localTask = task?.local;
+  const planAction = task?.planMode==='merge' ? 'Show merge order' : task?.planMode==='trackers' ? 'Show trackers' : undefined;
   const next = topic && projects.length ? nextStop[topic] : undefined;
   const button=<button ref={setLauncher} className={'guide-launch'+(floating?' floating':'')} style={floating?{left:floating.x,top:floating.y}:undefined}
     type="button" aria-label="Nethos guide" aria-expanded={mode==='panel'} title="Nethos guide · drag to move"
@@ -336,7 +343,7 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
       </form>
       {busy && <p className="guide-message" role="status"><GuideBot working /> {route === 'claude-handoff' ? 'Preparing your Claude brief…' : `Reading the manual with ${route === 'anthropic-api' ? 'Claude' : 'Codex'}…`}</p>}
       {response?.answer && <div className="guide-answer" aria-label="Guide answer"><ReactMarkdown allowedElements={['p','ol','ul','li','strong','em','code','h3','h4','br']} unwrapDisallowed skipHtml>{response.answer}</ReactMarkdown>{localTask === 'agent' ? <button className="btn small" onClick={openAgentGuide}>Open agent guide</button> :
-          !localTask && response.destination && <button className="btn small" onClick={()=>show(response.destination!)}>{GUIDE_TOPICS[response.destination].action} <span aria-hidden="true">→</span></button>}</div>}
+          !localTask && response.destination && <button className="btn small" onClick={()=>show(response.destination!)}>{response.destination==='plan' && planAction ? planAction : GUIDE_TOPICS[response.destination].action} <span aria-hidden="true">→</span></button>}</div>}
       {response?.brief && <div className="guide-brief"><button className="btn small" onClick={async()=>{try{await navigator.clipboard.writeText(response.brief!);setCopied(true);}catch{setError('Open the brief below to copy it manually.');}}}>{copied?'Copied':'Copy brief for Claude Code'}</button><details><summary>Review brief</summary><textarea readOnly aria-label="Claude Code guide brief" value={response.brief}/></details></div>}
       {!!response?.sources?.length && <div className="guide-references"><strong>Handbook references</strong>{response.sources.map(id=><button key={id} onClick={()=>read(id)}><span>{HANDBOOK[id].name} <span aria-hidden="true">↗</span></span><small>{guideTask(question,id)?.path ?? handbookPaths[id]}</small></button>)}</div>}
       {!response && !busy && !question.trim() && <div className="guide-topics">
@@ -349,7 +356,7 @@ export function DesktopGuide({ dock, request, section, context, projects, blocke
     </section>,document.body)}
     {topic && target?.isConnected && !blocked && createPortal(<aside ref={setCard} className="guide-pointer-card" style={{top:position.top,left:position.left}} aria-label="Guide pointer">
       <i aria-hidden="true" className={'guide-tip tip-'+position.edge} style={position.edge === 'left' || position.edge === 'right' ? {top:position.offset} : {left:position.offset}} />
-      <header><strong>{GUIDE_TOPICS[topic].title}</strong></header><p>{GUIDE_TOPICS[topic].hint}</p>
+      <header><strong>{pointerTask?.title ?? GUIDE_TOPICS[topic].title}</strong></header><p>{pointerTask?.path ?? GUIDE_TOPICS[topic].hint}</p>
       <footer><button className="btn small" onClick={close}>Got it</button>
         {next && <button className="link-quiet" onClick={()=>show(next)}>{GUIDE_TOPICS[next].action} <span aria-hidden="true">→</span></button>}</footer>
     </aside>,document.body)}

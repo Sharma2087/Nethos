@@ -60,6 +60,8 @@ The circled **i** opens a worked example for the current view. Start with the re
 
 For a model-assisted guide answer, choose **GPT · Codex** or **Claude · API key**. That provider receives your question, relevant guide text and screenshot captions, the view and the current project name. You can opt in to include a selected chat’s title and reply excerpt. **Claude Code · copy brief** prepares a handoff for you to review.
 
+Try “How do I test two branches?” in the local handbook. Choose **Show merge order** and select your project if prompted. In a Git project, open **Watch or test two branches**. You can check readiness before deciding whether to run tests.
+
 Restore a hidden launcher under **Settings → Show guide**.
 
 | Try asking the guide | Where the answer takes you |

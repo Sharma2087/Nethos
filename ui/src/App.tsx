@@ -773,7 +773,7 @@ export function App() {
       project: guideProject, thread: data?.sessions.some(s => s.id === selectedChat && !s.closed) ? selectedChat : undefined }}
     projects={overview?.projects ?? []} blocked={!!(sampleOpen || editor || settingsOpen || notesOpen || chooseWorkflow || thread || drawer || feature)}
     explore={() => setSampleOpen('home')}
-    navigate={(topic, id) => {
+    navigate={(topic, id, planMode) => {
       if (['home', 'settings', 'usage', 'notifications', 'projects', 'tools'].includes(topic)) {
         setQuery('');
         sidebar.peek();
@@ -784,7 +784,11 @@ export function App() {
       if (topic === 'usage' || topic === 'notifications' || topic === 'projects') return;
       if (topic === 'tools') { setToolsOpen(true); return; }
       if (topic === 'ask') { setAskThread(undefined); setAskBranch(undefined); }
-      if (id) void selectProject(id, topic === 'coordinate' ? 'coord' : topic === 'widgets' ? 'overview' : topic);
+      if (id) {
+        void selectProject(id, topic === 'coordinate' ? 'coord' : topic === 'widgets' ? 'overview' : topic);
+        // An explicit guide destination takes precedence over the last Plan tab for this project.
+        if (topic === 'plan' && planMode) setPlanSetup(planMode);
+      }
     }} />;
   if (!overview || !entered) {
     return <LaunchIntro sources={overview?.sources} error={overview ? undefined : error}

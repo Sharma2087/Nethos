@@ -523,7 +523,8 @@ test('a negative independent challenge overrides passing tests and cannot acquir
 import { handbookAnswer } from '../src/core/guide-handbook';
 test('the local guide explains the integration actions and the separate CI step', () => {
   const result = handbookAnswer('How can I auto-integrate my two branches?', 'health');
-  assert.equal(result.destination, 'coordinate');
+  assert.equal(result.destination, 'plan');
+  assert.ok(result.answer.includes('Plan → Merge order → Watch or test two branches'));
   for (const text of ['Check readiness', 'Recommend', 'Build and test locally', 'Check combined CI'])
     assert.ok(result.answer.includes(text));
 });

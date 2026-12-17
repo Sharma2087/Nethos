@@ -416,6 +416,18 @@ test('guide paths match the Ask composer, Plan navigation and inline examples', 
   assert.equal(tutorialPath(info), 'Project → Info → How it works');
 });
 
+test('Plan shortcuts open the section named by the guide even after using a different Plan tab', async () => {
+  const {guideTask, guideTasks} = await import('../src/core/guide-handbook');
+  for (const task of guideTasks.filter(t=>t.topic==='plan' && t.path.startsWith('Project → Plan → '))) {
+    const section = task.path.split(' → ')[2];
+    assert.equal(task.planMode, section==='Merge order' ? 'merge' : section==='Trackers' ? 'trackers' : 'roadmap',task.title);
+  }
+  assert.equal(guideTask('How can I auto-integrate my two branches?')?.planMode,'merge');
+  assert.equal(guideTask('How do I follow a Linear cycle?')?.planMode,'trackers');
+  assert.equal(guideTask('Where are the sprint blockers?')?.planMode,'roadmap');
+  assert.equal(guideTask('Show me the merge history')?.planMode,undefined);
+});
+
 test('the guide distinguishes service discovery from grants, priority from merges, and history from conflicts', async () => {
   const { handbookAnswer } = await import('../src/core/guide-handbook');
   for (const [question,destination,control] of [
