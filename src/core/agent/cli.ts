@@ -2,66 +2,23 @@
 // SPDX-License-Identifier: MIT
 
 import { spawn } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync, promises as fs } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentEvent, AgentProvider, AskInput } from './types';
 import { claudeContent } from './image-content';
+import { createThreadScratch } from './thread-scratch';
 import { HOME, run } from '../util';
 import { DATA_DIR, loadSettings } from '../settings';
-
-/** Apps launched from Finder get a bare PATH, so look in the usual install spots too. */
-function findBinary(name: string, configured: string, extra: string[]): string | undefined {
-  if (configured && existsSync(configured)) return configured;
-  const dirs = [
-    ...(process.env.PATH ?? '').split(':'),
-    path.join(HOME, '.local', 'bin'),
-    '/opt/homebrew/bin',
-    '/usr/local/bin',
-    path.join(HOME, '.bun', 'bin'),
-  ];
-  for (const d of dirs) {
-    const p = path.join(d, name);
-    if (d && existsSync(p)) return p;
-  }
-  return extra.find((p) => existsSync(p));
-}
-
-/** Newest Claude Code binary bundled with the Claude desktop app. */
-function desktopClaude(): string[] {
-  const base = path.join(HOME, 'Library', 'Application Support', 'Claude', 'claude-code');
-  try {
-    const versions = readdirSync(base).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-    for (const v of versions) {
-      for (const h of readdirSync(path.join(base, v))) {
-        const p = path.join(base, v, h, 'claude.app', 'Contents', 'MacOS', 'claude');
-        if (existsSync(p)) return [p];
-      }
-    }
-  } catch {
-    /* no desktop app */
-  }
-  return [];
-}
-
-function nvmBins(name: string): string[] {
-  const base = path.join(HOME, '.nvm', 'versions', 'node');
-  try {
-    return readdirSync(base)
-      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
-      .map((v) => path.join(base, v, 'bin', name))
-      .filter((p) => existsSync(p) && statSync(p).isFile());
-  } catch {
-    return [];
-  }
-}
+import { claudeReceiptModel, claudeReport } from './usage';
+import { locateCli } from './cli-discovery';
 
 export function claudeBinary(): string | undefined {
-  return findBinary('claude', loadSettings().agent.claudePath, [path.join(HOME, '.claude', 'local', 'claude'), ...desktopClaude()]);
+  return locateCli('claude', loadSettings().agent.claudePath).binary;
 }
 
 export function codexBinary(): string | undefined {
-  return findBinary('codex', loadSettings().agent.codexPath, nvmBins('codex'));
+  return locateCli('codex', loadSettings().agent.codexPath).binary;
 }
 
 /** Quoted in full: the CLI found may be the Claude app's copy, which is on no one's PATH. */
@@ -369,22 +326,22 @@ export const claudeCliProvider: AgentProvider = {
 
   async available() {
     const bin = claudeBinary();
-    if (!bin) return { ok: false, detail: 'Claude Code CLI not found. Set its path in Settings.' };
+    if (!bin) return { ok: false, detail: 'Claude Code CLI not found. Check the path or open the install guide in Settings → Scanning.' };
     // Installed is not enough: a signed-out CLI fails every ask.
     const r = await run(bin, ['auth', 'status', '--json'], { env: childEnv(bin), timeoutMs: 10_000 });
-    let status: { loggedIn?: boolean } = {};
+    let status: { loggedIn?: boolean } | null = null;
     try {
       status = JSON.parse(r.stdout);
-    } catch {
-      /* a CLI without `auth status`: let the ask itself say */
-    }
-    return status.loggedIn === false ? { ok: false, signIn: true, detail: `Claude Code is not signed in for use outside the Claude app. Sign it in once from Terminal with ${loginCommand(bin)}.` } : { ok: true, detail: bin };
+    } catch { /* The CLI may not support this check. */ }
+    if (status?.loggedIn === false) return { ok: false, signIn: true, detail: `Claude Code is not signed in for use outside the Claude app. Sign it in once from Terminal with ${loginCommand(bin)}.` };
+    if (r.code || status?.loggedIn !== true) return { ok: false, detail: 'Claude Code CLI found. Couldn’t confirm sign-in. Check the CLI in Terminal and try again.' };
+    return { ok: true, detail: bin };
   },
 
   async ask(input, emit, signal) {
     if (signal.aborted) return;
     if (input.transcriptOnly || (input.dirs !== undefined && !input.quick)) {
-      const label = input.widgetOnly ? 'Widgets with Claude Code' : input.transcriptOnly ? 'Thread Ask with Claude Code' : undefined;
+      const label = input.widgetOnly ? (input.purpose ?? 'Widget') + ' with Claude Code' : input.transcriptOnly ? 'Thread Ask with Claude Code' : undefined;
       const error = claudeAcrossPolicyError(undefined, label);
       if (error) return emit({ type: 'error', message: error });
     }
@@ -398,8 +355,11 @@ export const claudeCliProvider: AgentProvider = {
     let streamed = false;
     // A quick answer reads nothing in the project, so it starts in an empty folder: no project
     // instructions, hooks or settings to load first (about half the wait for the first words).
-    const cwd = input.transcriptOnly ? mkdtempSync(path.join(os.tmpdir(), 'nethos-thread-ask-')) : input.quick ? quickDir() : input.cwd;
-    const res = await runLines(bin, args, claudeStdin(input), cwd, signal, (line) => {
+    const stdin = claudeStdin(input);
+    const scratch = input.transcriptOnly && !input.widgetOnly && input.scratchThreadId
+      ? createThreadScratch(input.scratchThreadId) : undefined;
+    const cwd = scratch?.cwd ?? (input.transcriptOnly ? mkdtempSync(path.join(os.tmpdir(), 'nethos-thread-ask-')) : input.quick ? quickDir() : input.cwd);
+    const res = await runLines(bin, args, stdin, cwd, signal, (line) => {
       let ev: Record<string, unknown>;
       try {
         ev = JSON.parse(line);
@@ -417,6 +377,7 @@ export const claudeCliProvider: AgentProvider = {
       } else if (ev.type === 'assistant') {
         // The CLI's own notices ("Not logged in") come as synthetic messages; the result below reports them as errors.
         if ((ev.message as { model?: string })?.model === '<synthetic>') return;
+        input.reportUsage?.((ev.message as { model?: string })?.model);
         const content = (ev.message as { content?: { type: string; text?: string; name?: string; input?: Record<string, unknown> }[] })?.content ?? [];
         for (const b of content) {
           if (b.type === 'text' && b.text) {
@@ -429,16 +390,19 @@ export const claudeCliProvider: AgentProvider = {
           }
         }
       } else if (ev.type === 'result') {
-        const u = ev.usage as { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number } | undefined;
+        input.reportUsage?.(claudeReceiptModel(ev));
         failed = ev.is_error === true;
         if (failed) emit({ type: 'error', message: claudeError(String(ev.result ?? 'Claude returned an error'), bin) });
         else if (!gotText && typeof ev.result === 'string') emit({ type: 'text', text: ev.result });
         emit({
           type: 'done',
-          usage: { inputTokens: (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0), outputTokens: u?.output_tokens, costUsd: ev.total_cost_usd as number | undefined },
+          usage: claudeReport(ev),
         });
       }
-    }).finally(() => input.transcriptOnly ? fs.rm(cwd, { recursive: true, force: true }).catch(() => {}) : undefined);
+    }).finally(() => {
+      scratch?.unregister();
+      if (input.transcriptOnly) return fs.rm(cwd, { recursive: true, force: true }).catch(() => {});
+    });
     // The result already said what went wrong; the exit code adds nothing.
     if (res.code !== 0 && !signal.aborted && !failed) emit({ type: 'error', message: res.stderr.trim().split('\n').slice(-3).join(' ') || `claude exited ${res.code}` });
   },
@@ -452,12 +416,12 @@ export const codexCliProvider: AgentProvider = {
 
   async available() {
     const bin = codexBinary();
-    if (!bin) return { ok: false, detail: 'Codex CLI not found. Set its path in Settings.' };
+    if (!bin) return { ok: false, detail: 'Codex CLI not found. Check the path or open the install guide in Settings → Scanning.' };
     // Installed is not enough: a signed-out CLI fails every ask.
     const r = await run(bin, ['login', 'status'], { env: childEnv(bin), timeoutMs: 10_000 });
-    return codexSignedOut(`${r.stdout}\n${r.stderr}`)
-      ? { ok: false, signIn: true, detail: `Codex is not signed in. Sign it in once from Terminal with "${bin}" login.` }
-      : { ok: true, detail: bin };
+    if (codexSignedOut(`${r.stdout}\n${r.stderr}`)) return { ok: false, signIn: true, detail: `Codex is not signed in. Sign it in once from Terminal with "${bin}" login.` };
+    if (r.code) return { ok: false, detail: 'Codex CLI found. Couldn’t confirm sign-in. Check the CLI in Terminal and try again.' };
+    return { ok: true, detail: bin };
   },
 
   async ask(input, emit, signal) {

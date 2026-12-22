@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import { sessionHierarchy } from '../../src/core/session-hierarchy';
-import { questionFocus } from './threadMessaging';
+import { claudeStatus, questionFocus } from './threadMessaging';
+import { promptDisplay } from './codexDisplay';
 import { comparePriority, reviewPriorities, type Priority } from '../../src/core/coord/priority';
 import { requestState, waitingStatus, type RequestTurn } from '../../src/core/coord/request-state';
 import { freshStatus, STATUS_LIMITS } from '../../src/core/status';
@@ -68,6 +69,22 @@ export function sessionActivity(sessions: Session[], coord: CoordView | undefine
   return byId;
 }
 
+function confirmedRecipient(entry: Activity, kind: string) {
+  return entry.session.kind === 'main' && kind === 'waiting' ? entry.thread : undefined;
+}
+
+/** Count recipients from the full project scan, before grouping or applying
+ * Overview filters. A parent shown only for context is not another request. */
+export function projectRequests(sessions: Session[], coord: CoordView | undefined, now: number): ThreadView[] {
+  if (!coord) return [];
+  const requests: ThreadView[] = [];
+  for (const entry of sessionActivity(sessions, coord, now).values()) {
+    const thread = confirmedRecipient(entry, activityStatus(entry, now).kind);
+    if (thread) requests.push(thread);
+  }
+  return requests;
+}
+
 export function overviewActivity(sessions: Session[], coord: CoordView | undefined, now: number, all?: Map<string, Session>) {
   const byId = sessionActivity(sessions, coord, now);
   const rows = activityRows(byId.values(), now);
@@ -77,7 +94,7 @@ export function overviewActivity(sessions: Session[], coord: CoordView | undefin
     const key = s.tool + ':' + s.title;
     names.set(key, (names.get(key) ?? 0) + 1);
   }
-  return { byId, rows, ...sessionHierarchy(candidates, byId), names, now };
+  return { byId, rows, ...sessionHierarchy(candidates, byId), names, now, coordinated: !!coord };
 }
 
 /** Only skip the queue when its sole request matches a verified, visible exchange. */
@@ -131,7 +148,7 @@ export function activityCopy({ session, thread, request }: Activity) {
   // Keep a short explanation and its consequence together when they fit.
   const pair = lines.join(' ');
   const reply = report || (lines.length === 2 && pair.length <= 120 ? pair : focus);
-  const ask = plain(thread?.lastAsk || session.lastPrompt);
+  const ask = plain(promptDisplay(session.tool, thread?.lastAsk || session.lastPrompt));
   const note = plain(session.note || thread?.feature?.title);
   const line = focusQuestion?.line || reply || (usable(note) ? note : '') || (ask && !seen.has(ask.toLowerCase()) ? ask : '') ||
     (request && title !== headline ? title : '');
@@ -142,6 +159,8 @@ export function activityCopy({ session, thread, request }: Activity) {
 /** Status is evidence about the latest turn, independent of the wording of its reply. */
 export function activityStatus(entry: Activity, now: number) {
   const { request, pending, possible, session, thread } = entry;
+  if (thread?.claudeDelivery && !session.waiting && !thread.waiting && thread.phase !== 'approval' && !request && !pending)
+    return claudeStatus(thread.claudeDelivery,now);
   const state = session.status ?? thread?.status;
   const unknown = { kind: 'unknown', label: 'Unconfirmed', detail: 'No current, consistent status for this turn.' };
   if ([session.status, thread?.status].some(s => s && (s.disagreement || !freshStatus(s, now)))) return unknown;
@@ -170,11 +189,13 @@ export function activityStatus(entry: Activity, now: number) {
 }
 
 /** Keep ambiguous questions in history. Pending delivery does not prove a request. */
-export function activityGroup({session,thread}: Activity, kind: string, now: number, days: number) {
+export function activityGroup(entry: Activity, kind: string, now: number, days: number, allowLocalWait = true) {
+  const { session, thread } = entry;
   const localOnly = !thread && !session.status;
   const recent = session.updatedAt > 0 && now - session.updatedAt < days * 86_400_000;
-  if (kind === 'waiting' || (localOnly && session.live && session.waiting)) return 'Needs you';
+  if (confirmedRecipient(entry, kind) || (allowLocalWait && localOnly && session.live && session.waiting)) return 'Needs you';
   if (kind === 'running' || (localOnly && session.busy)) return 'Working';
+  if (kind === 'finished') return session.tracking === 'kept' ? 'Kept' : 'Recent';
   if (thread?.awaitingReceipt || thread?.queued || kind === 'paused' || (recent && kind === 'stopped')) return 'Paused';
   return session.tracking === 'kept' ? 'Kept' : 'Recent';
 }

@@ -19,7 +19,7 @@ function textValue(raw: unknown, label: string, max = 160): string {
   return raw.trim();
 }
 
-function fieldPath(raw: unknown, label: string, root = false): string {
+export function fieldPath(raw: unknown, label: string, root = false): string {
   if (root && raw === '') return '';
   const path = textValue(raw, label, 220);
   const keys = path.split('.');
@@ -27,7 +27,7 @@ function fieldPath(raw: unknown, label: string, root = false): string {
   return path;
 }
 
-function field(row: unknown, path: string): unknown {
+export function field(row: unknown, path = ''): unknown {
   let value = row;
   if (path) for (const name of path.split('.')) {
     if (!isObject(value)) return undefined;
@@ -355,6 +355,8 @@ export function taskCacheSuccess(key: string, counts: TaskCounts, at: number): T
 
 export function taskCacheFailure(key: string, previous: TaskCacheEntry | undefined, error: string, at: number): TaskCacheEntry {
   const failed = { key, attemptedAt: at, error: error.slice(0, 350) };
+  if (previous?.key === key && previous.activity && previous.successAt !== undefined)
+    return { ...failed, activity: previous.activity, successAt: previous.successAt };
   if (previous?.key !== key || !previous.counts || previous.successAt === undefined) return failed;
   return { ...failed, counts: previous.counts, successAt: previous.successAt };
 }

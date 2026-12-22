@@ -32,6 +32,8 @@ export type ConnectedScope =
   | JiraScope;
 export type ReadBinding = { scope: ConnectedScope; fingerprints: Record<string, string>; account?: string };
 export interface ReadCatalog {
+  /** False while some host connections are still starting; retry before treating absence as final. */
+  complete?: boolean;
   services: string[];
   /** Generic Codex reads can be saved in Tools hub, separately from typed Inbox views. */
   hubServices?: import('../tools-discovery').DetectedService[];

@@ -11,12 +11,14 @@ import { sourceFreshness } from '../../../src/core/follow/status';
 import { currentWorking, STATUS_LIMITS } from '../../../src/core/status';
 import { useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { api, type FollowSource, type FollowView, type HomeBranch, type HomeEvent, type HomeItem, type HomeLayout, type HomeProject, type HomeSection, type HomeSource, type HomeView, type Project, type WidgetResult } from '../api';
+import { SinceStrip } from './Since';
+import { Decision, branchLabels, openWaiting, requestCopy, requestKey, waitingBranches } from './HomeRequest';
 import { AskAll } from './AskAll';
 import { WidgetCard } from './WidgetCard';
 import { useWidgets } from './useWidgets';
 import { WidgetMaker } from './WidgetMaker';
 import { BranchName, Spinner, StateBadge, toolColor, toolLabel } from '../bits';
-import { ago, isReady, since } from '../format';
+import { ago, isReady, since, tildify } from '../format';
 import { ConnectPanel } from './Connect';
 import { IssueLine, groupedRows } from './JiraFollow';
 import { SharedMessage, readMessage } from './InboxReader';
@@ -149,11 +151,6 @@ const LAYOUTS: { key: string; label: string; note: string; sections: Omit<HomeSe
 
 const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
-function openWaiting(x: HomeItem, open: Open, openThread: (id: string) => void) {
-  if (x.threadId) openThread(x.threadId);
-  else open(x.projectId, 'chats');
-}
-
 function SharedNeed({x,done}:{x:HomeItem;done:(projectId:string,itemId:string)=>void}) {
   const [reading,read]=useState(false);
   return <>
@@ -166,10 +163,7 @@ function SharedNeed({x,done}:{x:HomeItem;done:(projectId:string,itemId:string)=>
 
 export function Need({ x, open, openThread, done }: { x: HomeItem; open: Open; openThread: (id: string) => void; done: (projectId: string, itemId: string) => void }) {
   if(x.type==='message' && x.projectId===EVERYWHERE) return <SharedNeed x={x} done={done}/>;
-  const location = [toolLabel(x.where)];
-  if (x.reportedBranch && x.reportedBranch !== x.checkoutBranch) location.push('reported ' + x.reportedBranch);
-  if (x.checkoutBranch) location.push(x.checkoutBranch === x.reportedBranch ? x.checkoutBranch : 'checkout ' + x.checkoutBranch);
-  if (!x.reportedBranch && !x.checkoutBranch && x.branch) location.push('last seen on ' + x.branch);
+  const location = [toolLabel(x.where), ...waitingBranches(x).map(({label,name}) => (label.toLowerCase()+' '+name).trim())];
   return (
     <NeedRow
       title={x.title}
@@ -194,8 +188,8 @@ type HomeActions = {
   done: (project:string,id:string) => void;
 };
 
-function HomeRow({ x, source, open, openThread, done, pinned }: HomeActions & {
-  x: HomeItem; source?: HomeSource; pinned?: boolean;
+function HomeRow({ x, source, open, openThread, done, pinned, waiting }: HomeActions & {
+  x: HomeItem; source?: HomeSource; pinned?: boolean; waiting?:boolean;
 }) {
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -203,20 +197,28 @@ function HomeRow({ x, source, open, openThread, done, pinned }: HomeActions & {
   const service = agent ? x.where : sourceMark(source);
   const slack = service === 'slack';
   const sender = x.from?.replace(/\s*<[^>]*>$/,'').trim().replace(/^"|"$/g,'') || x.from;
-  const title = agent ? x.snippet || x.title : slack ? sender || x.where : x.title;
-  const preview = agent ? x.title : slack && source?.kind==='codex'
+  const request = agent ? requestCopy(x) : undefined;
+  const branches = agent ? waitingBranches(x) : [];
+  const scope = branchLabels(branches);
+  const title = request ? request.subject : slack ? sender || x.where : x.title;
+  const preview = request ? request.preview : slack && source?.kind==='codex'
     ? [x.title,x.snippet].filter(Boolean).join(' ') : slack ? x.snippet || x.title : x.snippet;
-  const context = agent ? [toolLabel(x.where),x.project] : [!pinned && x.project, slack ? undefined : sender || x.where];
+  const context = [!pinned && x.project, slack ? undefined : sender || x.where];
+  const action = x.threadId ? 'Open thread' : 'Opens project Threads';
   const go = () => {
     if (agent) openWaiting(x,open,openThread);
     else if (x.projectId === EVERYWHERE) setReading(true);
     else readMessage(x.projectId,x.url,()=>open(x.projectId,'inbox',undefined,x.id,x.sourceId));
   };
-  const time = <time title={new Date(x.at).toLocaleString()}>{ago(x.at)}</time>;
+  const age = ago(x.at);
+  const time = <time title={new Date(x.at).toLocaleString()}>{age}</time>;
   const hint = !agent && !pinned && (source?.status.error || source?.status.refreshNeeded) ? 'Last saved' : x.newerReply ? 'New reply · Original post' : x.blocking ? x.why : !agent && x.ask ? 'Needs reply' : undefined;
-  return <div className={'home-row'+(slack?' is-slack':'')+(pinned?' is-pinned':'')}>
+  const label = request && [action,title,request.origin,x.project,...branches.map(b=>(b.label+' '+b.name).trim()),
+    hint,preview!==title && preview,age].filter(Boolean).join(' · ');
+  return <div className={'home-row'+(agent?' is-agent':'')+(slack?' is-slack':'')+(pinned?' is-pinned':'')}>
     {reading && <SharedMessage project={x.projectId} message={x.id} close={()=>setReading(false)}/>}
-    <button type="button" className="home-read" onClick={go} title={title}>
+    <button type="button" className="home-read" onClick={go} title={agent ? undefined : title} aria-label={label}
+      data-home-request={waiting ? requestKey(x) : undefined}>
       {pinned && slack ? <span className="home-initial">{(sender || '#').slice(0,1).toUpperCase()}</span>
         : !pinned && <BrandMark name={service} fallback="message"/>}
       <span className="home-lines">
@@ -224,13 +226,23 @@ function HomeRow({ x, source, open, openThread, done, pinned }: HomeActions & {
         <span className="home-row-top">
           <span className="home-subject">{title}</span>
           {slack && <span className="home-channel">{x.where!==title && x.where}</span>}
-          {(!pinned || slack) && time}
+          {agent && x.threadId ? <span className="home-request-action">{time}<span>{action}</span></span> : (!pinned || slack) && time}
         </span>
-        <span className="home-row-sub">
+        {request ? <>
+          <span className="home-request">
+            <span>{request.origin}</span>
+            {x.project && <span>{x.project}</span>}
+            {branches.length===1 && scope}
+            {preview && preview!==title && <span className="home-task">{preview}</span>}
+          </span>
+          {branches.length>1 && <span className="home-request">{scope}</span>}
+          {hint && <span className="home-hint">{hint}</span>}
+          {!x.threadId && <span className="home-fallback">{action}</span>}
+        </> : <span className="home-row-sub">
           {!pinned && <span className="home-origin">{context.filter(Boolean).join(' · ')}</span>}
           {hint && <span className="home-hint">{hint}</span>}
           {preview && preview!==title && <span className="home-preview">{preview}</span>}
-        </span>
+        </span>}
       </span>
       {agent && <Icon name="chevronRight" size={14}/>}
     </button>
@@ -242,9 +254,9 @@ function HomeRow({ x, source, open, openThread, done, pinned }: HomeActions & {
   </div>;
 }
 
-function Activity({ home, only, select, link, requestsOnly, fixed, ...actions }: HomeActions & {
+export function Activity({ home, only, select, link, requestsOnly, fixed, incomplete, ...actions }: HomeActions & {
   home: HomeView; only?: Filter; select: (filter:Filter) => void;
-  link?: (filter:Filter)=>void; requestsOnly?: boolean; fixed:boolean;
+  link?: (filter:Filter)=>void; requestsOnly?: boolean; fixed:boolean; incomplete?:boolean;
 }) {
   const [all,setAll] = useState(false);
   const waiting = home.needs.filter(x=>x.ask);
@@ -271,12 +283,12 @@ function Activity({ home, only, select, link, requestsOnly, fixed, ...actions }:
   });
   const size = current==='recent' ? recent.length : rows.length+targets.length;
   const limit = all || fixed ? size : 4;
-  if (!available.length) return home.threadCoverage ? null : <div className="home-quiet">
+  if (!available.length) return home.threadCoverage || incomplete ? null : <h2 className="home-quiet" tabIndex={-1}>
     {requestsOnly ? 'No pending requests.' : 'No recent activity.'}
-  </div>;
+  </h2>;
   return <>
     <div className="home-filters" role="group" aria-label="Project activity">
-      {available.length === 1 && current ? <strong>{available[0][1]}{current !== 'recent' && ' ('+available[0][2]+')'}</strong> :
+      {available.length === 1 && current ? <h2 tabIndex={-1}>{available[0][1]}{current !== 'recent' && ' ('+available[0][2]+')'}</h2> :
         available.filter(item=>!extra.includes(item)).map(([key,label,value])=><button key={key} aria-pressed={current===key}
         onClick={e=>{
           setAll(false);
@@ -293,7 +305,7 @@ function Activity({ home, only, select, link, requestsOnly, fixed, ...actions }:
     {current==='recent' && recent.slice(0,limit).map(s=>
       <RecentConversation key={s.id} session={s} request={pending.get(s.id)} openThread={actions.openThread}/>
     )}
-    {rows.slice(0,limit).map(x=><HomeRow key={x.projectId+':'+x.id} x={x} {...actions}
+    {rows.slice(0,limit).map(x=><HomeRow key={requestKey(x)} x={x} waiting={current==='waiting'} {...actions}
       source={home.sources.find(s=>s.id===x.sourceId && s.projectId===x.projectId)}/>)}
     {current && targets.slice(0,limit).map(({p,thread})=>thread ?
       <button key={thread.id} className="home-project-link" onClick={()=>actions.openThread(thread.id)}>
@@ -315,7 +327,21 @@ function Activity({ home, only, select, link, requestsOnly, fixed, ...actions }:
 function Projects({home,open,openThread,compact}: Pick<HomeActions,'open'|'openThread'> & {home:HomeView;compact:boolean}) {
   const [expanded,setExpanded] = useState<string>();
   const [showAll, setShowAll] = useState(false);
-  if (!home.projects.length) return <div className="home-quiet">No project activity yet.</div>;
+  if (!home.projects.length) {
+    const found = home.discoveredProjects ?? [];
+    if (!found.length) return <div className="home-quiet">No project activity yet.</div>;
+    const names = new Map<string, number>();
+    for (const p of found) names.set(p.name, (names.get(p.name) ?? 0) + 1);
+    return <div className="home-projects">
+      {(showAll ? found : found.slice(0, 3)).map(p =>
+        <button type="button" className="home-project-link" key={p.id} title={p.root} onClick={() => open(p.id)}>
+          <strong>{names.get(p.name)! > 1 ? tildify(p.root) : p.name}</strong> <Icon name="chevronRight" size={14}/>
+        </button>)}
+      {found.length > 3 && <button type="button" className="home-show" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
+        {showAll ? 'Show fewer' : `Show all ${found.length} projects`}
+      </button>}
+    </div>;
+  }
   const pendingProjects = new Set(home.needs.filter(item=>item.ask).map(item=>item.projectId));
   const now = Date.now();
   const priority = compact ? home.projects.filter(p=>p.health==='failing' || p.followErrors || p.counts.ready ||
@@ -339,9 +365,11 @@ function Projects({home,open,openThread,compact}: Pick<HomeActions,'open'|'openT
         </button>}
         {!pending.length && <button aria-label={'Open '+p.name} onClick={()=>open(p.id)}><Icon name="chevronRight" size={14}/></button>}
       </div>
-      {active && pending.map(x=><button className="home-project-question" key={x.id}
-        onClick={()=>x.type==='agent'?openWaiting(x,open,openThread):readMessage(p.id,x.url,()=>open(p.id,'inbox',undefined,x.id))}>
-        {x.type==='agent' ? x.snippet || x.title : x.title}
+      {active && pending.map(x=>x.type==='agent'
+        ? <Decision key={x.id} items={[x]} open={open} openThread={openThread}/>
+        : <button className="home-project-question" key={x.id} data-home-request={requestKey(x)}
+        onClick={()=>readMessage(p.id,x.url,()=>open(p.id,'inbox',undefined,x.id))}>
+        {x.title}
       </button>)}
     </div>;
   })}
@@ -428,17 +456,18 @@ function Branches({ home, only, open, fixed }: { home: HomeView; only: BranchOnl
 
 const EVENT: Record<HomeEvent['kind'], { label: string; tone: string }> = {
   asked: { label: 'asked you', tone: 'accent' },
-  approval: { label: 'wants approval', tone: 'accent' },
-  answered: { label: 'answered', tone: 'ok' },
+  possible: { label: 'possible question', tone: '' },
+  approval: { label: 'approval requested', tone: 'accent' },
+  answered: { label: 'reply recorded', tone: '' },
   sent: { label: 'reply sent', tone: 'ok' },
-  'approval-handled': { label: 'approval handled', tone: '' },
+  'approval-handled': { label: 'prompt closed', tone: '' },
   queued: { label: 'message queued', tone: '' },
   delivered: { label: 'message delivered', tone: 'ok' },
   resumed: { label: 'working again', tone: 'ok' },
   unblocked: { label: 'unblocked', tone: 'ok' },
   merged: { label: 'merged', tone: 'ok' },
   'feature-done': { label: 'feature done', tone: 'ok' },
-  finished: { label: 'finished', tone: '' },
+  finished: { label: 'turn finished', tone: '' },
   stopped: { label: 'stopped', tone: 'warn' },
   message: { label: 'message', tone: '' },
 };
@@ -513,7 +542,7 @@ function Timeline({ home, only, open, openThread, fixed }: Pick<HomeActions,'ope
                     {e.tool && <span className="dot" title={toolLabel(e.tool)} style={{ background: toolColor(e.tool) }} />}
                     {e.where && <span>{e.where}</span>}
                     {e.from && <span>{e.from}</span>}
-                    {e.branch && <BranchName name={e.branch} short />}
+                    {e.branch && <BranchName name={e.branch} />}
                     {many && e.project && <span className="tag">{e.project}</span>}
                   </span>
                 </button>
@@ -848,6 +877,8 @@ function sectionTitle(s: HomeSection, src?: HomeSource): string {
 
 export function HomeView({
   home,
+  folderAccess,
+  since,
   error,
   retry,
   open,
@@ -859,6 +890,8 @@ export function HomeView({
   openThread,
 }: {
   home?: HomeView;
+  folderAccess?: ReactNode;
+  since?: number;
   error?: string;
   retry: () => void;
   open: Open;
@@ -1044,7 +1077,7 @@ export function HomeView({
 
   const header = (actions?: ReactNode) => (
     <div className="header drag home-toolbar">
-      <h1>Home</h1>
+      <h1 tabIndex={-1}>Home</h1>
       <span className="home-today">{new Date().toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'})}</span>
       <span className="spacer" />
       <div className="home-hero-acts no-drag">
@@ -1056,7 +1089,7 @@ export function HomeView({
   );
 
   if (!home || !layout) {
-    return <>{header()}<div className="content home-content">{error ? (
+    return <>{header()}{folderAccess}<div className="content home-content">{error ? (
       <div className="empty">
         Couldn’t gather your projects: {error}{' '}
         <button className="btn small" onClick={retry}>
@@ -1071,6 +1104,9 @@ export function HomeView({
   }
 
   const full = home;
+  const incomplete = !!(error || full.threadCoverage || full.trouble?.length);
+  const inboxGap = full.projects.some(p=>p.followErrors) ||
+    full.sources.some(s=>s.status.error || s.status.refreshNeeded || sourceFreshness(s).state==='stale');
   // A thread two sources found shows once in the merged list; a source's own section still lists it.
   home = { ...full, needs: full.needs.filter((x) => !x.also) };
   const sections = layout.sections;
@@ -1110,8 +1146,8 @@ export function HomeView({
     let head: ReactNode = null;
     let body: ReactNode;
     const actions = {home,open,openThread,done,fixed};
-    if (s.type === 'numbers') body = <Activity {...actions} only={activity} select={setActivity} link={hasNeeds ? show : undefined}/>;
-    else if (s.type === 'needs') body = <Activity {...actions} only={only} select={setOnly} requestsOnly/>;
+    if (s.type === 'numbers') body = <Activity {...actions} incomplete={incomplete || inboxGap} only={activity} select={setActivity} link={hasNeeds ? show : undefined}/>;
+    else if (s.type === 'needs') body = <Activity {...actions} incomplete={incomplete || inboxGap} only={only} select={setOnly} requestsOnly/>;
     else if (s.type === 'projects') body = <Projects home={home} open={open} openThread={openThread} compact={hasActivity && i>0 && !editing}/>;
     else if (s.type === 'branches') {
       head = home.branches.length > 0 && <BranchesFilter home={home} only={branchOnly} setOnly={setBranchOnly} />;
@@ -1222,7 +1258,7 @@ export function HomeView({
             {canFold ? <button className="link-quiet home-history" aria-expanded={historyOpen} onClick={() => showHistory(!historyOpen)}>
               <Icon name={historyOpen ? 'chevronDown' : 'chevronRight'} size={14}/>{title}
               <span className="muted">{home.timeline.length} {home.timeline.length === 1 ? 'event' : 'events'}</span>
-            </button> : <span className="home-sec-title">{!editing && <>{source && <BrandMark name={sourceMark(source)}/>}{title}</>}</span>}
+            </button> : <span className="home-sec-title" tabIndex={s.type==='projects' ? -1 : undefined}>{!editing && <>{source && <BrandMark name={sourceMark(source)}/>}{title}</>}</span>}
             {!folded && head}
           </div>
         )}
@@ -1258,6 +1294,7 @@ export function HomeView({
         <Icon name={editing ? 'check' : 'sliders'} size={15} /> {editing ? 'Done' : 'Customize'}
       </button>
     </>)}
+    {folderAccess}
     <div className="content home-content">
       <div className={`home${editing ? ' customizing' : ''}`}>
         <div className="home-intro">
@@ -1269,6 +1306,10 @@ export function HomeView({
             <span>{home.trouble?.join(' ') || (home.threadCoverage==='off' ? 'Agent scanning is off.' : 'Agent activity is unavailable.')}</span>
             <button onClick={openSettings}>Review sources</button>
           </div>}
+          {!editing && !!home.projects.length && <SinceStrip home projects={home.projects.map(p=>p.id)} since={since}
+            requests={error || home.threadCoverage ? undefined : home}
+            incomplete={incomplete} inboxGap={inboxGap} retry={retry}
+            stamp={String(home.generatedAt)} openThread={openThread} open={open} />}
           {!editing && !hasNeeds && !hasActivity && waiting>0 && <>
             <button className="home-show" aria-expanded={peek} onClick={()=>setPeek(!peek)}>
               {waiting} waiting on you <Icon name={peek?'chevronDown':'chevronRight'} size={14}/>

@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { homeActivity } from '../ui/src/homeActivity';
+import { homeActivity, returningRequest } from '../ui/src/homeActivity';
 import { decisionSnippet, home } from '../src/core/home';
 import type { Coordinator } from '../src/core/coord';
 import type { Engine } from '../src/core/engine';
@@ -45,6 +45,17 @@ test('Home starts with a decision, respects a selected filter and falls back whe
   assert.equal(homeActivity(counts, 'health', 'combined').current, 'health');
   assert.equal(homeActivity({...counts,waiting:0}, 'waiting', 'combined').current, 'recent');
   assert.equal(homeActivity({...counts,waiting:0}, undefined, 'requests').current, undefined);
+});
+
+test('returning to Home follows the open request or the next surviving request in reading order', () => {
+  const order = ['plan', 'errors', 'mobile', 'checks'];
+  assert.equal(returningRequest(order, 'errors', ['mobile', 'errors']), 'errors');
+  assert.equal(returningRequest(order, 'errors', ['new', 'checks', 'mobile']), 'mobile');
+  assert.equal(returningRequest(order, 'errors', ['plan', 'checks']), 'checks');
+  assert.equal(returningRequest(order, 'checks', ['plan', 'errors', 'mobile', 'forms']), 'forms');
+  assert.equal(returningRequest(order, 'checks', ['mobile', 'plan']), 'mobile');
+  assert.equal(returningRequest(order, 'plan', ['new']), 'new');
+  assert.equal(returningRequest(order, 'plan', []), undefined);
 });
 
 test('A separate Needs you section keeps its own rows and a reachable shortcut when it is the only activity', () => {

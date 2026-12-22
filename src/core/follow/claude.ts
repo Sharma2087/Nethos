@@ -5,8 +5,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { childEnv, claudeBinary, claudeError } from '../agent/cli';
+import { recordClaudeRun } from '../agent/usage';
 import { run } from '../util';
 import { loadSettings } from '../settings';
+import { claudeConnectorEnv } from '../tools';
 import type { FollowItem, FollowSource, FoundTool } from './types';
 
 /**
@@ -61,12 +63,7 @@ export function gateScript(tools: string[]): string {
 
 /** Nethos's own secrets stay out of the run (hooks and local MCP servers inherit the environment). */
 export function quietEnv(bin: string): NodeJS.ProcessEnv {
-  const env = childEnv(bin);
-  for (const k of Object.keys(env)) {
-    if (/^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN)$/.test(k)) continue;
-    if (/TOKEN|SECRET|PASSWORD|API_KEY|^NETHOS_|^CROSSOVER_/i.test(k)) delete env[k];
-  }
-  return env;
+  return claudeConnectorEnv(childEnv(bin));
 }
 
 const ITEMS_SCHEMA = {
@@ -133,18 +130,24 @@ async function claude(cwd: string, prompt: string, schema: object, tools: string
   writeFileSync(gate, gateScript(allowed), { mode: 0o700 });
   const args = claudeArgs(prompt, schema, allowed, deny.filter((t) => TOOL.test(t) && !allowed.includes(t)), gate, model);
   const res = await run(bin, args, { cwd, env: quietEnv(bin), timeoutMs, signal }).finally(() => rmSync(dir, { recursive: true, force: true }));
-  let out: { is_error?: boolean; result?: string; structured_output?: unknown };
+  let failed = true;
   try {
-    out = JSON.parse(res.stdout.trim().split('\n').pop() ?? '');
-  } catch {
-    throw new Error(claudeError((res.stderr || res.stdout).trim().slice(0, 300) || `Claude Code exited with ${res.code}`, bin));
-  }
-  if (out.is_error) throw new Error(claudeError(String(out.result ?? 'Claude Code failed'), bin));
-  if (out.structured_output) return out.structured_output;
-  try {
-    return JSON.parse(String(out.result ?? ''));
-  } catch {
-    throw new Error('Claude Code did not return a structured list. Check the selected read tools and try again.');
+    let out: { is_error?: boolean; result?: string; structured_output?: unknown };
+    try {
+      out = JSON.parse(res.stdout.trim().split('\n').pop() ?? '');
+    } catch {
+      throw new Error(claudeError((res.stderr || res.stdout).trim().slice(0, 300) || `Claude Code exited with ${res.code}`, bin));
+    }
+    if (out.is_error) throw new Error(claudeError(String(out.result ?? 'Claude Code failed'), bin));
+    try {
+      const result = out.structured_output || JSON.parse(String(out.result ?? ''));
+      failed = false;
+      return result;
+    } catch {
+      throw new Error('Claude Code did not return a structured list. Check the selected read tools and try again.');
+    }
+  } finally {
+    recordClaudeRun(res.stdout,schema === TOOLS_SCHEMA ? 'Tool check' : 'Inbox',model,failed);
   }
 }
 

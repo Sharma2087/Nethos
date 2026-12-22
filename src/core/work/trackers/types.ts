@@ -168,7 +168,7 @@ export interface Tracker {
 export interface TrackerStatus {
   /** Used only to reject actions from an outdated repository picker. */
   connectionVersion?: number;
-  gitlab?: Pick<import('./gitlab').GitLabSource, 'via' | 'repo' | 'choices'>;
+  gitlab?: Pick<import('./gitlab').GitLabSource, 'via' | 'repo' | 'implicit' | 'choices'>;
   github?: Pick<import('./github').GitHubSource, 'via' | 'repo' | 'choices' | 'shared'>;
   id: string;
   label: string;

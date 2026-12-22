@@ -75,6 +75,8 @@ test('health follows the selected local branch and commit and reflects main-chec
 test('a slow health check never overwrites a newer forced result', async (t) => {
   const { baseHealth, knownHealth } = await import('../src/core/health');
   const { CI_PROVIDERS } = await import('../src/core/health/ci');
+  const { healthRoutes } = await import('../src/core/health/routes');
+  t.mock.method(healthRoutes,'route',()=>({via:'direct',id:'direct'} as const));
   const { root, git } = gitFixture();
   const main = project(root, 'main');
   main.branches[0].head = git('rev-parse', 'HEAD');
@@ -91,7 +93,8 @@ test('a slow health check never overwrites a newer forced result', async (t) => 
     return [{ id: String(order), status: 'success', at: 1, sha: 'abc' }];
   });
   const first = baseHealth(main);
-  await entered;
+  await Promise.race([entered,first]);
+  assert.equal(count,1);
   const joined = baseHealth(main);
   const newer = await baseHealth(main, true);
   release();

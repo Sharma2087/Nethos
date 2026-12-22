@@ -6,12 +6,54 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { ProjectThreadLinks } from '../src/core/project-links';
 import { threadEvidence } from '../src/core/coord/thread-evidence';
 import type { Project, Session, Snapshot } from '../src/core/types';
 import type { ThreadDetail, ThreadView, Decision } from '../src/core/coord/types';
 import type { WorkView } from '../src/core/work';
 import { projectChat, threadChat } from '../ui/src/projectChat';
+
+test('the open link picker browses recent eligible threads, including older pages, before typing', async t => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'project-links-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = new ProjectThreadLinks(dir);
+  const session = (n: number, extra: Partial<Session> = {}): Session => ({
+    id: 'codex:' + n, nativeId: String(n), kind: 'main', tool: 'codex', cwd: '/fixture',
+    title: 'Review ' + n, updatedAt: n, ...extra,
+  });
+  const eligible = Array.from({ length: 36 }, (_, i) => session(i));
+  eligible.push(session(37, { projectId: 'beta', branch: 'api' }));
+  const snap = { projects: [{ id: 'alpha', name: 'Alpha' }, { id: 'beta', name: 'Beta' }],
+    sessions: [...eligible, session(38, { closed: true }), session(39, { projectId: 'alpha' }), session(40, { projectId: 'absent' }),
+      session(41, { kind: 'subagent' }), session(42), session(42), session(43, { tracking: 'stopped' })] } as Snapshot;
+  assert.deepEqual(store.view(snap, 'alpha').choices, []);
+  const first = store.view(snap, 'alpha', '');
+  assert.equal(first.choices[0].origin, 'Beta');
+  assert.equal(first.choices[1].id, 'codex:35');
+  assert.equal(first.moreChoices, true);
+  const ids = first.choices.map(row => row.id);
+  let page = first;
+  for (let i = 1; page.moreChoices && i <= eligible.length; i++) {
+    page = store.view(snap, 'alpha', '', undefined, i);
+    ids.push(...page.choices.map(row => row.id));
+  }
+  assert.deepEqual(ids, eligible.map(row => row.id).reverse());
+  assert.deepEqual(store.view(snap, 'alpha', 'BETA api codex /fixture').choices, [first.choices[0]]);
+  assert.deepEqual(store.view(snap, 'alpha', '', undefined, 999).choices, page.choices);
+  const last = page.choices.at(-1)!;
+  assert.deepEqual(store.view(snap, 'alpha', undefined, last.id).choices, [last]);
+  assert.deepEqual(store.view(snap, 'alpha', undefined, 'codex:42').choices, []);
+
+  Object.defineProperty(globalThis, 'location', { value: new URL('http://localhost'), configurable: true });
+  t.after(() => Reflect.deleteProperty(globalThis, 'location'));
+  const { ThreadLinkChoices } = await import('../ui/src/views/ProjectThreadLinks');
+  const html = renderToStaticMarkup(createElement(ThreadLinkChoices, { view: first, term: '', busy: false, go() {}, link() {} }));
+  assert.match(html, /Review 37/);
+  assert.match(html, /Beta/);
+  assert.doesNotMatch(html, /Review (0|42)\b/);
+});
 
 test('a shared folder contributes exactly one reference across restart and a changed owner invalidates it', t => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'project-links-'));
@@ -29,6 +71,11 @@ test('a shared folder contributes exactly one reference across restart and a cha
   assert.deepEqual(snap.sessions, threads);
   assert.throws(() => store.change(snap, change), /changed/);
   const reopened = new ProjectThreadLinks(dir);
+  assert.equal(reopened.view(snap, 'alpha').links[0].available, true);
+  assert.deepEqual(reopened.view(snap, 'alpha', '').choices, [view.choices[1]]);
+  snap.sessions[0].projectId = 'alpha';
+  assert.equal(reopened.view(snap, 'alpha').links.length, 0, 'a project member must not appear twice');
+  snap.sessions[0].projectId = undefined;
   assert.equal(reopened.view(snap, 'alpha').links[0].available, true);
   assert.deepEqual([...reopened.retained(new Set([view.key]))],[first.id]);
   assert.equal(reopened.retained(new Set(['mapping:other'])).size,0);

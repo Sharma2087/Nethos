@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: MIT
 
 import type { CiTarget } from '../health/ci';
-import { claudeCheck } from '../health/connector';
-import { ciTargets, claudeOptions, codexOptions, healthRoutes, type Access } from '../health/routes';
+import { claudeGitLabCheck } from '../health/connector';
+import { ciTargets, claudeOptions, codexGitLabArgs, codexGitLabTool, codexOptions, healthRoutes, type Access } from '../health/routes';
 import { productEnv } from '../product-env';
 import { hiddenTools, listClaudeServers } from '../tools';
 import type { Project } from '../types';
 import { object } from '../widget-sources/provider-schema';
 import { CheckReadError, withCodexChecks, type CheckTool } from '../widget-sources/providers';
 import { gitLabToolReader, type ReadTool } from './mcp';
-import { GitLabReadError, gitlabReader, type Get } from './requests';
+import { discoverRequests, GitLabReadError, gitlabReader, type Discovery, type Get } from './requests';
+import { localHeads } from './git';
 
 export const changedSource = 'The GitLab connection changed. Review the source in Edit plan and save again.';
 
@@ -24,23 +25,36 @@ export function codexGitLabRead(
   call: (tool: CheckTool, args: Record<string, unknown>) => Promise<unknown>,
 ): ReadTool {
   const selected = codexOptions(target, project.baseBranch, tools).find(
-    ({ option }) => option.id === route.id && option.state === 'available',
-  )?.tool;
+    ({ option }) => route.via === 'codex' && option.id === route.id && option.state === 'available',
+  );
   if (!selected) throw new GitLabReadError('Reconnect the selected GitLab source in Codex, then refresh Connected tools.');
-  return (name, args) => {
-    const choices = tools.filter(t => t.server === selected.server && t.origin === selected.origin &&
-      (t.tool === 'gitlab.' + name || t.tool === 'gitlab_' + name || t.server !== 'codex_apps' && t.tool === name));
-    if (choices.length !== 1) throw new GitLabReadError('This Codex connection cannot read ' +
+  return (name, args, history) => {
+    const tool = codexGitLabTool(tools, selected.tool, name);
+    let values = tool && codexGitLabArgs(tool, args);
+    // Optional self lookup must use this same read-only server, with no inputs.
+    if (name === 'get_current_user' && (!tool || !values || Object.keys(args).length || !selected.option.mergeRequests))
+      return Promise.resolve(undefined);
+    if (!tool || !values || (name === 'list_merge_requests' && !selected.option.mergeRequests))
+      throw new GitLabReadError('This Codex connection cannot read ' +
       name.replace(/^(get|list)_/, '').replaceAll('_', ' ') + '. Check GitLab in Connected tools.');
-    const tool = choices[0];
-    const props = tool.schema.properties;
-    if (!object(props)) throw new GitLabReadError('Check the GitLab tool inputs in Codex.');
-    const values = { ...args };
-    for (const [key, alternate] of [['project_id', 'id'], ['id', 'project_id'], ['first', 'per_page'], ['merge_request_iid', 'iid']]) {
-      if (Object.hasOwn(values, key) && !Object.hasOwn(props, key) && Object.hasOwn(props, alternate)) {
-        values[alternate] = values[key];
-        delete values[key];
-      }
+    // Bind only filters supported by this saved server's current input schema.
+    // The widget rechecks the actual timestamps and author regardless.
+    if (history && name === 'list_merge_requests' && object(tool.schema.properties)) {
+      const fields = tool.schema.properties;
+      const bind = (keys: string[], value?: string | number) => {
+        if (value === undefined) return false;
+        for (const key of keys) {
+          if (!Object.hasOwn(fields, key)) continue;
+          const bounded = codexGitLabArgs(tool, { ...values, [key]: value });
+          if (bounded) { values = bounded; return true; }
+        }
+        return false;
+      };
+      const dates = history.event === 'created' ? ['created_after', 'createdAfter']
+        : ['merged_after', 'mergedAfter', 'updated_after', 'updatedAfter'];
+      bind(dates, history.since);
+      if (!bind(['author_id', 'authorId'], history.authorId))
+        bind(['author_username', 'authorUsername'], history.author);
     }
     return call(tool, values);
   };
@@ -50,10 +64,46 @@ export function codexGitLabRead(
 export async function withGitLabSource<T>(
   project: Project, target: CiTarget, route: Access, visit: (get: Get) => Promise<T>,
 ) {
+  if (route.implicit) throw new GitLabReadError('Choose a GitLab source for this repository first.');
+  const version = healthRoutes.version(project);
   const check = () => {
-    if (!sameSource(route, healthRoutes.route(project, target)))
+    if (version !== healthRoutes.version(project) || !sameSource(route, healthRoutes.route(project, target)))
       throw new GitLabReadError('The GitLab connection changed. Refresh the project and try again.');
   };
+  return readGitLab(project, target, route, check, visit);
+}
+
+export async function readOpenRequests(project: Project, target: CiTarget, candidate: Access, check: () => void) {
+  const heads = await localHeads(project);
+  return readGitLab(project, target, candidate, check, get =>
+    discoverRequests(target, project.baseBranch, heads, get));
+}
+
+/** A deliberate source choice in Merge order verifies MR access without a CI probe.
+ * Reuse this read for the picker, including an empty or partial result. */
+export async function connectGitLabReader(project: Project, target: CiTarget, source: string,
+  purpose: 'requests' | 'issues' | 'project',
+  host: 'claude' | 'codex' | undefined, stillCurrent: () => Promise<boolean>) {
+  let discovery: Discovery | undefined;
+  await healthRoutes.choose(project, target, source, host, false, {
+    purpose,
+    async read(candidate, check) {
+      if (purpose === 'requests') {
+        discovery = await readOpenRequests(project, target, candidate, check);
+      } else {
+        // Tracker setup checks identity only. Preview scope reads the issues separately.
+        const row = await readGitLab(project, target, candidate, check, get => get<{id:number}>(''));
+        if (!Number.isSafeInteger(row?.id) || row.id <= 0) throw new GitLabReadError('GitLab project identity unavailable.');
+      }
+      if (!await stillCurrent()) throw new GitLabReadError('This project changed. Refresh and choose the source again.');
+    }
+  });
+  if (discovery) healthRoutes.recordRequests(project,target,healthRoutes.route(project,target),discovery);
+  return { discovery, sourceVersion: healthRoutes.version(project), sourceId: source };
+}
+
+async function readGitLab<T>(project: Project, target: CiTarget, route: Access, check: () => void,
+  visit: (get: Get) => Promise<T>) {
   if (route.via === 'local') throw new GitLabReadError('This repository uses local branches. Connect GitLab in Connected tools.');
   if (target.provider !== 'gitlab' || !ciTargets(project).some(t =>
     t.provider === target.provider && t.host === target.host && t.project === target.project))
@@ -62,21 +112,23 @@ export async function withGitLabSource<T>(
   check();
   if (route.via === 'direct') {
     const get = await gitlabReader(target);
-    const value = await visit(<R>(endpoint: string) => {
+    const value = await visit(async <R>(endpoint: string) => {
       check();
-      return get<R>(endpoint);
+      try { return await get<R>(endpoint); }
+      finally { check(); }
     });
     check();
     return value;
   }
   const host = route.via === 'claude' ? 'Claude' : 'Codex';
   const run = async (read: ReadTool) => {
-    const value = await visit(gitLabToolReader(target, async (name, args) => {
+    const value = await visit(gitLabToolReader(target, async (name, args, history) => {
       check();
       try {
-        return await read(name, args);
+        return await read(name, args, history);
       } catch (error) {
         if (error instanceof GitLabReadError) throw error;
+        if (name === 'get_current_user') return;
         const status = error instanceof CheckReadError ? ' (' + error.status + ')' : '';
         const item = name.replace(/^(get|list)_/, '').replaceAll('_', ' ');
         throw new GitLabReadError(host + ' couldn’t read GitLab ' + item + status + '. Check access in Connected tools.');
@@ -95,8 +147,7 @@ export async function withGitLabSource<T>(
       .find(o => o.id === route.id && o.state === 'available');
     const server = selected && servers.find(s => s.name === selected.name);
     if (!server) throw new GitLabReadError('Reconnect the selected GitLab source in Claude, then refresh Connected tools.');
-    return await run((name, args) => claudeCheck(project.root, 'mcp__' + server.key + '__' + name, args,
-      undefined, server.name.startsWith('claude.ai ')));
+    return await run(claudeGitLabCheck(project.root, server.key, server.name.startsWith('claude.ai ')));
   } catch (error) {
     if (error instanceof GitLabReadError) throw error;
     throw new GitLabReadError('Check the GitLab connection through ' + host + ' in Connected tools.');

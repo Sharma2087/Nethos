@@ -3,10 +3,23 @@
 
 .rlt, .rlt-decision { --time-width: 6.4em; }
 .rlt > p { margin-top: 8px; }
+.rlt-toolbar { justify-content: flex-start; gap: 8px 14px; }
+.rlt-toolbar .rl-option { margin-inline-start: auto; font-size: 13px; }
+.rl-window .rlt-toolbar .rlt-scope {
+  width: auto;
+  max-width: min(100%, 19rem);
+  min-height: 30px;
+  padding-block: 3px;
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+.rlt-caption { display: flex; gap: 3px 12px; justify-content: space-between; margin-top: 6px; font-size: 12px; color: var(--ink-2); }
+.rlt-caption span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rlt-caption span + span { flex: none; }
 .rlt ol, .rlt-steps { list-style: none; }
 .rlt-events > li, .rlt-decision { --mark: var(--ink-2); }
 :is(.rlt-events > li, .rlt-decision)[data-state="owner"] { --mark: var(--warn); }
-:is(.rlt-events > li, .rlt-decision)[data-state="confirmed"] { --mark: var(--live); }
+:is(.rlt-events > li, .rlt-decision):is([data-state="confirmed"],[data-state="example-reply"]) { --mark: var(--live); }
 :is(.rlt-events > li, .rlt-decision)[data-state="error"] { --mark: var(--risk); }
 .rl-window .rlt-day { margin: 16px 0 4px; font-weight: 550; color: var(--ink-2); }
 .rlt-open {
@@ -56,8 +69,17 @@
   white-space: pre-wrap;
 }
 .rlt-open:hover .rlt-title { text-decoration: underline var(--line-strong); text-underline-offset: 3px; }
+.rlt-answer-preview {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  margin-top: 2px;
+  color: var(--ink-2);
+}
 .rlt-open > svg { align-self: start; margin-top: 3px; color: var(--ink-3); }
-.rlt-meta, .rlt-byline { display: flex; font-size: 12px; color: var(--ink-3); }
+.rlt-meta, .rlt-byline { display: flex; font-size: 12px; color: var(--ink-2); }
 .rlt-meta { margin-top: 3px; }
 .rlt-status { color: var(--mark); }
 .rlt-meta .rlt-status { flex: none; max-width: 65%; }
@@ -66,7 +88,7 @@
 .rlt-meta span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* A detail replaces the run body. Leave the native dialog and any error in place. */
-.rl-window:has(.rlt > .rlt-decision) > footer,
+.rl-window:has(.rl-main:not([hidden]) > .rlt > .rlt-decision) > footer,
 .rl-main:has(.rlt > .rlt-decision) > :not(.rlt) { display: none; }
 .rl-main > .rlt:has(> .rlt-decision) { margin: 0; }
 .rlt-decision, .rlt-rule { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; }
@@ -100,4 +122,5 @@
   .rlt-open > time { grid-column: 1 / -1; }
   .rlt-steps > li { grid-template-columns: 1fr; gap: 2px; }
   .rlt-meta { flex-wrap: wrap; }
+  .rlt-caption,.rlt-byline { flex-wrap: wrap; }
 }

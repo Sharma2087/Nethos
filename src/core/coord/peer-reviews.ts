@@ -21,9 +21,11 @@ function publish(file: string, value: unknown) {
   finally { unlinkSync(tmp); }
 }
 
+export const reviewFolder = (root: string, thread: string) => path.join(root, createHash('sha256').update(thread).digest('hex'));
+
 export class PeerReviews {
   constructor(private root: string) {}
-  private dir(thread: string) { return path.join(this.root, createHash('sha256').update(thread).digest('hex')); }
+  private dir(thread: string) { return reviewFolder(this.root, thread); }
   list(thread: string): PeerReview[] {
     const dir = this.dir(thread);
     let files: string[];

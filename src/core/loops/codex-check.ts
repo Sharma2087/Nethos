@@ -10,6 +10,8 @@ import { createInterface } from 'node:readline';
 import { inspectLoopProvider } from './providers';
 import { run } from '../util';
 import { codexBinary } from '../agent/cli';
+import { modelUsage } from '../agent/usage';
+import type { ModelReport } from '../agent/types';
 import { newCheckView, transitionCheck, type CheckView, type CheckRecording } from './check-receipts';
 export type { CheckView } from './check-receipts';
 
@@ -253,11 +255,14 @@ export async function startCodexCheck(changed: () => void, recording: CheckRecor
   let timeout: NodeJS.Timeout;
   let stderr = '';
   let pendingUpdate: NodeJS.Timeout | undefined;
+  let requested: {thread:string; model:string} | undefined;
+  let usage: ModelReport | undefined;
   const check = new CodexCheck(
     cwd,
     (frame) => {
       if (!child?.stdin.writable) throw new Error('The scratch connection is closed.');
       child.stdin.write(JSON.stringify(frame) + '\n');
+      if (frame.method === 'turn/start') requested = {thread:frame.params.threadId,model:frame.params.collaborationMode.settings.model};
     },
     (v) => {
       queueMicrotask(changed);
@@ -291,6 +296,7 @@ export async function startCodexCheck(changed: () => void, recording: CheckRecor
     check.close(
       stderr.includes('sqlite state runtime') ? 'Codex could not initialize its local state database.' : 'The scratch provider connection closed.',
     );
+    if (requested) modelUsage.record({provider:'codex-cli',model:requested.model,purpose:'Provider check',usage,failed:check.view.phase !== 'finished'});
     rmSync(cwd, { recursive: true, force: true });
   });
   child.stderr.on('data', (d) => {
@@ -298,7 +304,12 @@ export async function startCodexCheck(changed: () => void, recording: CheckRecor
   });
   createInterface({ input: child.stdout }).on('line', (line) => {
     try {
-      check.receive(JSON.parse(line));
+      const frame = JSON.parse(line);
+      if (requested && frame?.method === 'thread/tokenUsage/updated' && frame.params?.threadId === requested.thread) {
+        const total = frame.params.tokenUsage?.total;
+        if (total) usage = { inputTokens:total.inputTokens, outputTokens:total.outputTokens };
+      }
+      check.receive(frame);
     } catch {
       check.close('The scratch provider response or receipt could not be read.');
     }

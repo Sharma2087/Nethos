@@ -1,7 +1,11 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import { useState } from 'react';
+import { Fragment, useId, useMemo, useState } from 'react';
+import type { RecordOverlap } from '../api';
+import { currentProjectConflicts } from '../projectSessions';
+import { BranchRiskList, ConflictSummary } from './BranchComparison';
+import { Icon } from '../icons';
 import type { ViewModel, BranchRow } from '../model';
 import { rowTime } from '../model';
 import { commitStatus } from '../../../src/core/commit-status';
@@ -24,12 +28,20 @@ const SORTS: Record<SortKey, (a: BranchRow, b: BranchRow) => number> = {
 export function BranchesView({ v, open, track }: { v: ViewModel; open: (b: string) => void; track: Track }) {
   const [sort, setSort] = useState<SortKey>('activity');
   const rows = [...v.rows].sort((a, b) => Number(b.b.isBase) - Number(a.b.isBase) || SORTS[sort](a, b));
-  const conflicts = new Map<string, number>();
-  for (const { overlap } of v.project.signals) {
-    if (overlap?.merge !== 'conflict') continue;
-    for (const {branch} of [overlap.a, overlap.b])
-      conflicts.set(branch, (conflicts.get(branch) ?? 0) + 1);
-  }
+  const detailId = useId();
+  const [expanded,setExpanded] = useState<string>();
+  const conflicts = useMemo(()=>{
+    const byBranch = new Map<string,RecordOverlap[]>();
+    for (const {overlap} of currentProjectConflicts(v.project)) {
+      if (!overlap) continue;
+      for (const {branch} of [overlap.a,overlap.b]) {
+        const list = byBranch.get(branch) ?? [];
+        list.push(overlap);
+        byBranch.set(branch,list);
+      }
+    }
+    return byBranch;
+  },[v.project]);
   const [reverse, flip] = useState(false);
   if (reverse) rows.reverse();
   const th = (k: SortKey, label: string, cls = '') => (
@@ -54,17 +66,23 @@ export function BranchesView({ v, open, track }: { v: ViewModel; open: (b: strin
       <tbody>
         {rows.map(({ b, sessions, dirty }) => {
           const commits = commitStatus(v.project,b);
-          const count = !commits.included && b.exists && conflicts.get(b.name);
+          const pairs = !commits.included && b.exists ? conflicts.get(b.name) : undefined;
+          const showing = !!pairs && expanded===b.name;
           const tools = [...new Set(sessions.map(s=>s.tool))];
           const time = Math.max(b.lastCommitAt ?? 0, sessions[0]?.updatedAt ?? 0);
-          return <tr key={b.name} onClick={() => open(b.name)}>
+          return <Fragment key={b.name}><tr onClick={() => open(b.name)}>
             <td>
               <button className="inventory-name" title={b.name} onClick={e=>{e.stopPropagation();open(b.name);}}>
                 <BranchName name={b.name} block/>
               </button>
               {commits.kind !== 'ahead' ? <small title={commits.detail}><CommitLabel status={commits}/></small>
-                : !count && <small>{b.near ? 'Near ' + b.near : sessions[0]?.title}</small>}
-              {!!count && <small className="branch-issues">Conflicts with {count} {count===1?'branch':'branches'}</small>}
+                : !pairs && <small>{b.near ? 'Near ' + b.near : sessions[0]?.title}</small>}
+              {pairs && <button className="branch-issues inventory-conflicts" type="button"
+                aria-expanded={showing} aria-controls={showing ? detailId : undefined}
+                onClick={event=>{event.stopPropagation();setExpanded(showing ? undefined : b.name);}}>
+                Conflicts with {pairs.length} {pairs.length===1?'branch':'branches'}
+                <Icon name={showing?'chevronDown':'chevronRight'} size={13}/>
+              </button>}
             </td>
             <td>
               {b.state==='unavailable' ? null :
@@ -88,7 +106,12 @@ export function BranchesView({ v, open, track }: { v: ViewModel; open: (b: strin
                 {b.state === 'closed' ? 'Restore' : 'Hide'}
               </button>}
             </td>
-          </tr>;
+          </tr>
+          {showing && <tr className="inventory-peers"><td colSpan={6} id={detailId}>
+            <ConflictSummary project={v.project.id} pairs={pairs}/>
+            <BranchRiskList repo={v.project} current={b.name} items={pairs} label={'Active conflicts with '+b.name}/>
+          </td></tr>}
+          </Fragment>;
         })}
       </tbody>
     </table>

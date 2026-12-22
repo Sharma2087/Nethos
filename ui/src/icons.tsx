@@ -3,6 +3,7 @@
 
 /** Line icons on a 24-unit grid, drawn in the current text color. */
 const PATHS: Record<string, string[]> = {
+  storage: ['M3 13 6 5h12l3 8', 'M5 13h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2Z', 'M7 16.5h.1 M11 16.5h.1'],
   compose: ['m4 16 12-12a2.5 2.5 0 0 1 3.5 3.5l-12 12L3 21z', 'm14 6 3.5 3.5'],
   more: ['M5 12h.1M12 12h.1M19 12h.1'],
   play: ['M7 4.5 19 12 7 19.5z'],

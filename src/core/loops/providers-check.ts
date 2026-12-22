@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { claudeBinary } from '../agent/cli';
+import { claudeReport, modelUsage } from '../agent/usage';
+import type { ModelReport } from '../agent/types';
 import { run } from '../util';
 import { CHECK_OPTIONS, CHECK_QUESTION, type CheckView } from './codex-check';
 import { newCheckView, transitionCheck, type CheckRecording } from './check-receipts';
@@ -364,6 +366,9 @@ export async function startProviderScratchCheck(
   let child: ChildProcessWithoutNullStreams;
   let deadline: NodeJS.Timeout;
   let timer: NodeJS.Timeout | undefined;
+  let requested = false;
+  let model: string | undefined;
+  let usage: ModelReport | undefined;
   const check = new ScratchProviderSession(
     provider,
     cwd,
@@ -371,6 +376,7 @@ export async function startProviderScratchCheck(
     (frame) => {
       if (!child.stdin.writable) throw new Error('Provider connection is closed.');
       child.stdin.write(JSON.stringify(frame) + '\n');
+      if (frame.type === 'user' || frame.method === 'session/prompt') requested = true;
     },
     (view) => {
       queueMicrotask(changed);
@@ -400,13 +406,19 @@ export async function startProviderScratchCheck(
   child.on('error', () => check.close('The scratch provider could not be started.'));
   child.on('close', () => {
     check.close('The scratch provider connection closed.');
+    if (requested) modelUsage.record({provider:provider+'-cli', model, purpose:'Provider check', usage, failed:check.view.phase !== 'finished'});
     rmSync(root, { recursive: true, force: true });
   });
   deadline = setTimeout(() => check.close('The scratch check reached its two-minute limit.'), 120_000);
   deadline.unref();
   createInterface({ input: child.stdout }).on('line', (line) => {
     try {
-      check.receive(JSON.parse(line));
+      const frame = JSON.parse(line);
+      if (provider === 'claude' && frame?.session_id === session) {
+        if (frame.type === 'assistant' && typeof frame.message?.model === 'string') model = frame.message.model;
+        if (frame.type === 'result') usage = claudeReport(frame);
+      }
+      check.receive(frame);
     } catch {
       check.close('Could not read the provider response or save its receipt.');
     }

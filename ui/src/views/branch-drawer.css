@@ -105,3 +105,27 @@ dialog.branch-review::backdrop { background: rgb(10 12 16 / .36); }
   .br-body { padding-inline: 14px; }
   .br-footer { padding-inline: 14px; }
 }
+
+.br-pipeline-heading, .br-pipeline-actions, .br-pipeline-source {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.br-pipeline-heading { margin-top: -4px; }
+.br-pipeline-actions { margin-left: auto; }
+.br-pipeline-heading .btn { padding: 4px 6px; }
+.br-pipeline-heading svg { vertical-align: -2px; }
+.br-pipeline-source p { flex: 1 1 200px; }
+.br-pipeline-source a { color: var(--ink); white-space: nowrap; }
+.br-pipeline-status { font-size: 12px; color: var(--ink-2); }
+.br-pipeline-status:empty { display: none; }
+.br-pipeline-help, .br-pipeline .repository-editor { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.br-pipeline-help p + p { margin-top: 6px; }
+@media (max-width: 510px) {
+  .br-pipeline { display: flex; flex-wrap: wrap; align-items: baseline; margin-top: -4px; }
+  .br-pipeline-heading { display: contents; }
+  .br-pipeline > :is(p,div:not(.br-pipeline-heading),span) { flex-basis: 100%; min-width: 0; }
+  .br-pipeline-actions { order: 1; margin: 4px 0 0 -6px; }
+  .br-pipeline > :is(.br-pipeline-status,.br-pipeline-help,.repository-editor) { order: 2; }
+}

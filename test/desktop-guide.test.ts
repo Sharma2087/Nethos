@@ -234,7 +234,8 @@ test('directions use the requested destination, real control labels and linked a
     ['How do I play a tutorial?', 'home', 'Guide → Tutorials'],
     ['How do I replay the walkthrough?', 'settings', 'Take a walkthrough'],
     ['How do I set up a project loop?', 'coordinate', 'New loop'],
-    ['What is the difference between a loop goal and a rule?', 'coordinate', 'How replies work'],
+    ['What does Always ask me do in a loop?', 'coordinate', 'Changes to log retention periods'],
+    ['What is the difference between a loop goal and a rule?', 'coordinate', 'How loops work'],
     ['Can I collect answers without sending?', 'coordinate', 'Only you can send'],
     ['How do I auto-answer a question?', 'coordinate', 'Start automatic replies'],
     ['Does Auto-answer match paraphrases?', 'coordinate', '90% (default)'],
@@ -363,7 +364,7 @@ test('the project guide routes decisions, cleanup and branch inspection to their
   assert.equal(tutorialsFor('review')[0].path,'Inspect threads');
   assert.equal(tutorialsFor('merge')[1].path,'Merge order → Watch or test two branches');
   const loopLessons = tutorialsFor('loop').flatMap(item=>item.steps.map(step=>step[1]));
-  for (const step of ['Example question','Needs you','Use rule','Allow replies based on the goal','How replies work'])
+  for (const step of ['Example question','Needs you','Use rule','Allow replies based on the goal','How loops work'])
     assert.ok(loopLessons.includes(step),step);
 });
 

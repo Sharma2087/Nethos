@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Project } from '../types';
+import type { Discovery } from '../landing/requests';
 import { DATA_DIR } from '../settings';
 import { productEnv } from '../product-env';
 import { hiddenTools, listClaudeServers } from '../tools';
@@ -15,15 +16,27 @@ import { CI_PROVIDERS, judgeCommit, type CiRun, type CiTarget } from './ci';
 import { checkArguments, checkRuns, claudeCheck } from './connector';
 
 type Host = 'claude' | 'codex';
-export type Access = { via: Host | 'direct' | 'local'; id: string; implicit?: boolean; primary?: boolean; pushOnly?: boolean };
+export type Access = {
+  via: Host | 'direct' | 'local';
+  id: string;
+  implicit?: boolean;
+  primary?: boolean;
+  pushOnly?: boolean;
+  noPipelines?: boolean;
+  /** Authorization to spend Claude turns on this repository on project entry. */
+  onOpen?: boolean;
+};
 export interface Option extends Access {
   name: string;
   state: 'available' | 'sign-in' | 'unavailable' | 'metadata';
+  mergeRequests?: boolean;
+  issues?: boolean;
 }
 export type Directory = { target: CiTarget; options: Option[] }[];
 export type HealthPreview = { sha: string; verdict: ReturnType<typeof judgeCommit>['verdict'] };
 type Listed = Awaited<ReturnType<typeof listClaudeServers>>;
-type Snapshot = { at: number; branch: string; sha: string; id: string; runs?: CiRun[]; error?: string };
+type Snapshot = { at: number; branch: string; sha: string; id: string; runs?: CiRun[]; error?: string; requestsError?:boolean };
+export const verificationLifetime = 15 * 60_000;
 const hash = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const key = (p: Project, t: CiTarget) => hash(p.id, p.root, t.provider, t.host, t.project);
 const direct: Access = { via: 'direct', id: 'direct', implicit: true };
@@ -75,9 +88,42 @@ export function claudeOptions(t: CiTarget, servers: Listed, hidden: string[] = [
     );
 }
 
+const sameConnector = (a: CheckTool, b: CheckTool) => a.server === b.server && a.origin === b.origin;
+const gitLabOperation = (tool: CheckTool) => tool.tool.replace(/^gitlab[._]/, '');
+
+/** Resolve secondary reads only on the exact connector that supplied the saved tool. */
+export function codexGitLabTool(tools: CheckTool[], selected: CheckTool, name: string) {
+  if (name === 'list_pipelines')
+    return ['list_pipelines', 'list_project_pipelines'].includes(gitLabOperation(selected)) ? selected : undefined;
+  const matches = tools.filter(tool => sameConnector(tool, selected) &&
+    (tool.tool === 'gitlab.' + name || tool.tool === 'gitlab_' + name || tool.server !== 'codex_apps' && tool.tool === name));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** Discovery must validate the same argument shapes the reader will actually send. */
+export function codexGitLabArgs(tool: CheckTool, args: Record<string, unknown>) {
+  const props = tool.schema.properties;
+  if (!object(props)) return;
+  const values = { ...args };
+  for (const [key, alternate] of [['project_id', 'id'], ['id', 'project_id'], ['first', 'per_page'], ['merge_request_iid', 'iid']]) {
+    if (Object.hasOwn(values, key) && !Object.hasOwn(props, key) && Object.hasOwn(props, alternate)) {
+      values[alternate] = values[key];
+      delete values[key];
+    }
+  }
+  if (['list_pipelines', 'list_project_pipelines'].includes(gitLabOperation(tool)) && !Object.hasOwn(props, 'per_page'))
+    delete values.per_page;
+  try {
+    validateWidgetArguments(values, tool.schema);
+    return values;
+  } catch {
+    return;
+  }
+}
+
 export function codexOptions(t: CiTarget, branch: string, tools: CheckTool[], sha?: string) {
+  const lab = t.provider === 'gitlab';
   const candidates = tools.flatMap((tool) => {
-    const lab = t.provider === 'gitlab';
     const op = tool.tool.replace(new RegExp('^' + t.provider + '[._]'), '');
     const metadata = op === (lab ? 'get_project' : 'get_repo');
     const pushOnly = !lab && op === 'fetch_commit_workflow_runs';
@@ -110,18 +156,24 @@ export function codexOptions(t: CiTarget, branch: string, tools: CheckTool[], sh
     if (pushOnly && (!sha || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha))) return [];
     // Codex's GitHub connector defaults to pull_request. A base-branch check
     // must request pushes to the actual local commit, never a pull request tip.
-    const args: Record<string, unknown> = pushOnly
+    let args: Record<string, unknown> = pushOnly
       ? { repo_full_name: t.project, commit_sha: sha, event: 'push' }
       : metadata
         ? lab
-          ? { [field]: t.project }
+          ? { project_id: t.project }
           : { repository_full_name: t.project }
         : checkArguments(t, branch, op, field);
-    if (!Object.hasOwn(props, 'per_page')) delete args.per_page;
-    try {
-      validateWidgetArguments(args, tool.schema);
-    } catch {
-      return [];
+    if (lab) {
+      const values = codexGitLabArgs(tool, args);
+      if (!values) return [];
+      args = values;
+    } else {
+      if (!Object.hasOwn(props, 'per_page')) delete args.per_page;
+      try {
+        validateWidgetArguments(args, tool.schema);
+      } catch {
+        return [];
+      }
     }
     const option: Option = {
       via: 'codex',
@@ -132,11 +184,35 @@ export function codexOptions(t: CiTarget, branch: string, tools: CheckTool[], sh
     };
     return [{ option, tool, args }];
   });
-  return candidates.filter(
-    ({ option }) =>
-      option.state !== 'metadata' ||
+  if (!lab) return candidates.filter(
+    ({ option }) => option.state !== 'metadata' ||
       !candidates.some(({ option: other }) => other.name === option.name && other.state === 'available'),
   );
+  // Keep a single choice per GitLab server. A CI reader retains its ID when MR tools appear.
+  const readers = new Map<string, typeof candidates[number]>();
+  const priority = (tool: CheckTool) =>
+    ['list_pipelines', 'list_project_pipelines', 'get_project'].indexOf(gitLabOperation(tool));
+  for (const reader of candidates) {
+    const key = JSON.stringify([reader.tool.server, reader.tool.origin]);
+    const current = readers.get(key);
+    if (!current || priority(reader.tool) < priority(current.tool)) readers.set(key, reader);
+  }
+  return [...readers.values()].map(reader => {
+    const { option, tool } = reader;
+    const project = codexGitLabTool(tools, tool, 'get_project');
+    const list = codexGitLabTool(tools, tool, 'list_merge_requests');
+    const issues = codexGitLabTool(tools, tool, 'list_work_items');
+    const args = { project_id: t.project };
+    const lookup = project && codexGitLabArgs(project, args);
+    option.mergeRequests = !!(lookup && list && codexGitLabArgs(list, { ...args, state: 'opened', first: 100 }));
+    option.issues = !!(lookup && issues && codexGitLabArgs(issues, { ...args, types: ['ISSUE'], state: 'all', first: 100 }));
+    if (option.state === 'metadata' && project && (option.mergeRequests || option.issues)) {
+      option.state = 'available';
+      option.noPipelines = true;
+      option.id = hash('codex', project.fingerprint, option.mergeRequests ? list!.fingerprint : issues!.fingerprint);
+    }
+    return reader;
+  });
 }
 
 async function discover(p: Project, host: Host, fresh: boolean): Promise<Directory> {
@@ -157,12 +233,12 @@ async function discover(p: Project, host: Host, fresh: boolean): Promise<Directo
 
 class SourceChanged extends Error {}
 
-async function read(p: Project, t: CiTarget, route: Access, sha: string): Promise<CiRun[]> {
+async function read(p: Project, t: CiTarget, route: Access, sha: string, reuseListing = false): Promise<CiRun[]> {
   if (productEnv('NO_SECRETS') === '1') throw new Error('Offline');
   if (route.via === 'codex')
     return withCodexChecks(p.root, async (tools, call) => {
       const current = codexOptions(t, p.baseBranch, tools, sha).find(
-        (x) => x.option.id === route.id && x.option.state === 'available',
+        (x) => x.option.id === route.id && x.option.state === 'available' && !x.option.noPipelines,
       );
       if (!current) throw new SourceChanged();
       return checkRuns(
@@ -172,7 +248,7 @@ async function read(p: Project, t: CiTarget, route: Access, sha: string): Promis
         current.option.pushOnly ? sha : undefined,
       );
     });
-  const servers = await listClaudeServers(p.root, true);
+  const servers = await listClaudeServers(p.root, !reuseListing);
   const selected = claudeOptions(t, servers, hiddenTools()[p.id]).find(
     (o) => o.id === route.id && o.state === 'available',
   );
@@ -206,7 +282,7 @@ function checkFailure(t: CiTarget, access: Access, error: unknown) {
   return `${label} could not verify runs for this branch. Check that the MCP server or plugin can read ${runs} for this repository, then retry.`;
 }
 
-/** Only source IDs persist. Runs are short lived and never trigger a model in a passive refresh. */
+/** Only preferences persist. Runs and request lists stay in memory. */
 export class HealthRoutes {
   private cache = new Map<string, Snapshot>();
   private pending = new Set<string>();
@@ -216,6 +292,7 @@ export class HealthRoutes {
     private file = path.join(DATA_DIR, 'health-sources.json'),
     private reader = read,
     private listing = discover,
+    private head = tip,
   ) {}
   private load(): Record<string, Access> {
     try {
@@ -233,7 +310,10 @@ export class HealthRoutes {
       const preference = x?.primary === true ? { primary: true } : {};
       if (x?.via === 'direct' && x.id === 'direct') return { via: 'direct', id: 'direct', ...preference };
       if (x && (x.via === 'claude' || x.via === 'codex') && /^[a-f0-9]{64}$/.test(x.id))
-        return { via: x.via, id: x.id, ...preference, ...(x.via === 'codex' && x.pushOnly === true ? { pushOnly: true } : {}) };
+        return { via: x.via, id: x.id, ...preference,
+          ...(x.via === 'claude' && x.onOpen === true ? { onOpen: true } : {}),
+          ...(x.via === 'codex' && x.pushOnly === true ? { pushOnly: true } : {}),
+          ...(x.via === 'codex' && x.noPipelines === true ? { noPipelines: true } : {}) };
     } catch {
       /* Never fall back to API access when preferences are unreadable. */
     }
@@ -257,14 +337,25 @@ export class HealthRoutes {
     }
     prefs[key(p,target)] = { ...source, primary: true };
     this.save(prefs);
-    this.invalidate(p);
+    this.invalidate(p,true);
   }
   version(p: Project) {
     return this.revisions.get(p.id) ?? 0;
   }
+  setOnOpen(p: Project, t: CiTarget, source: string, enabled: boolean) {
+    const k = key(p,t);
+    const current = this.route(p,t);
+    if (current.via !== 'claude' || current.id !== source || this.pending.has(k))
+      throw Error('The connection changed or is busy. Try again.');
+    const prefs = this.load();
+    prefs[k] = { ...current, onOpen: enabled || undefined };
+    this.save(prefs);
+    this.invalidate(p,true);
+  }
   /** Explicit, single-branch reads only. A source switch invalidates a pending result. */
   async checkBranch(p: Project, target: CiTarget, branch: string, sha: string, expectedSource: string, includeOtherCommits = false) {
     const access = this.route(p, target);
+    if (access.noPipelines) throw Error('Choose a source that can read pipelines.');
     const version = this.version(p);
     if ((access.via !== 'claude' && access.via !== 'codex') || access.id !== expectedSource ||
         !ciTargets(p).some(t => key(p, t) === key(p, target)) ||
@@ -279,19 +370,51 @@ export class HealthRoutes {
     if (this.version(p) !== version || this.route(p, target).id !== expectedSource) throw new Error('Connection changed. Check again.');
     return includeOtherCommits ? runs : runs.filter(run => run.sha === sha);
   }
+  // Share only the outcome of an explicit branch check, never the tool response.
+  private branchChecks = new Map<string, { at: number; url?: string; verdict?: HealthPreview['verdict'] }>();
+  private branchKey(p: Project, t: CiTarget, branch: string, sha: string, source: string) {
+    return hash(key(p, t), t.remote, this.version(p), source, p.baseBranch, branch, sha);
+  }
+  branchSnapshot(p: Project, t: CiTarget, branch: string, sha: string, source: string) {
+    const hit = this.branchChecks.get(this.branchKey(p, t, branch, sha, source));
+    if (!hit?.verdict) return;
+    const ttl = hit.verdict === 'passing' || hit.verdict === 'failing' ? 15 * 60_000 : 60_000;
+    if (Date.now() - hit.at < ttl) return { ...hit, verdict: hit.verdict };
+  }
   async previewBranch(p: Project, t: CiTarget, branch: string, sha: string, source: string): Promise<HealthPreview> {
     const tip = p.branches.find(b => b.exists && !b.detached && b.name === branch);
     if (!tip || tip.head !== sha) throw Error('The branch changed. Refresh Health and choose it again.');
+    const k = this.branchKey(p, t, branch, sha, source);
+    // Retrying withdraws any old pass, including if this read fails.
+    if (this.branchChecks.size >= 256) this.branchChecks.clear();
+    const pending = { at: Date.now() };
+    this.branchChecks.set(k, pending);
     const runs = await this.checkBranch(p, t, branch, sha, source);
-    return { sha, verdict: judgeCommit(t.provider, runs).verdict };
+    const { verdict, decisive } = judgeCommit(t.provider, runs);
+    if (this.branchChecks.get(k) !== pending) throw Error('A newer branch check replaced this result.');
+    this.branchChecks.set(k, { at: Date.now(), verdict, url: decisive[0]?.url });
+    return { sha, verdict };
   }
-  invalidate(p: Project) {
+  invalidate(p: Project, preserveEvidence = false) {
+    if (!preserveEvidence) for (const target of ciTargets(p)) {
+      this.clearRequests(p,target);
+      this.cache.delete(key(p,target));
+    }
     this.revisions.set(p.id, this.version(p) + 1);
   }
   snapshot(p: Project, t: CiTarget, route: Access, sha: string) {
     const hit = this.cache.get(key(p, t));
-    if (hit?.id === route.id && hit.sha === sha && hit.branch === p.baseBranch && Date.now() - hit.at < 15 * 60_000)
+    if (hit?.id === route.id && hit.sha === sha && hit.branch === p.baseBranch && Date.now() - hit.at < verificationLifetime)
       return hit;
+  }
+  revoke(p:Project,t:CiTarget,source:string) {
+    const k = key(p,t);
+    if (this.route(p,t).id !== source) return;
+    if (this.verifiedRequests.has(k) || this.cache.has(k) || this.pending.has(k)) {
+      this.clearRequests(p,t);
+      this.cache.delete(k);
+      this.invalidate(p,true);
+    }
   }
   private catalogKey(p: Project, host: Host) {
     return hash(p.id, p.root, p.baseBranch, ciTargets(p), host, hiddenTools()[p.id]);
@@ -304,17 +427,16 @@ export class HealthRoutes {
     const data: Promise<Directory> = this.listing(p, host, refresh).then((rows) => {
       // A refreshed directory can revoke a cached check, never grant access.
       // Ignore an older listing that finished after a newer sign-in or read.
-      if (refresh && this.catalogs.get(k)?.data === data && this.version(p) === revision) {
-        for (const { target, options } of rows) {
+      if (this.catalogs.get(k)?.data === data && this.version(p) === revision) {
+        for (const target of ciTargets(p)) {
           const id = key(p, target);
-          const snap = this.cache.get(id);
-          if (!snap || snap.branch !== p.baseBranch || this.pending.has(id)) continue;
+          const options = rows.find(row=>key(p,row.target)===id)?.options ?? [];
+          if (this.pending.has(id)) continue;
           const saved = this.route(p, target);
-          if (saved.via !== host || saved.id !== snap.id) continue;
-          if (!options.some((o) => o.via === host && o.id === saved.id && o.state === 'available')) {
-            this.cache.delete(id);
-            this.invalidate(p);
-          }
+          if (saved.via !== host) continue;
+          const selected = options.find(o => o.via === host && o.id === saved.id && o.state === 'available');
+          if (!selected) this.revoke(p,target,saved.id);
+          else if (selected.mergeRequests === false) this.clearRequests(p,target);
         }
       }
       return rows;
@@ -326,18 +448,50 @@ export class HealthRoutes {
     });
     return data;
   }
-  async choose(p: Project, t: CiTarget, source: string, host?: Host, preview = false) {
+  private readonly verifiedRequests = new Map<string, { id: string; at: number; branch: string; discovery?: Discovery }>();
+  clearRequests(p: Project, t: CiTarget) {
+    this.verifiedRequests.delete(key(p, t));
+  }
+  recordRequests(p: Project, t: CiTarget, route: Access, discovery?: Discovery) {
+    if (this.verifiedRequests.size >= 256) this.verifiedRequests.clear();
+    this.verifiedRequests.set(key(p, t), { id: route.id, at: Date.now(), branch: p.baseBranch, discovery });
+  }
+  requestsVerified(p: Project, t: CiTarget, route: Access) {
+    const hit = this.verifiedRequests.get(key(p, t));
+    return !!hit && hit.id === route.id && hit.branch === p.baseBranch && Date.now() - hit.at < verificationLifetime;
+  }
+  requestsExpire(p:Project,t:CiTarget) {
+    const hit = this.verifiedRequests.get(key(p,t));
+    return hit && hit.at + verificationLifetime;
+  }
+  requestSnapshot(p: Project, t: CiTarget, route: Access) {
+    if (!this.requestsVerified(p,t,route)) return;
+    return this.verifiedRequests.get(key(p,t))?.discovery;
+  }
+  async choose(p: Project, t: CiTarget, source: string, host?: Host, preview = false,
+    verification?: { purpose: 'requests' | 'issues' | 'project'; read: (candidate: Access, check: () => void) => Promise<void> } |
+      { purpose: 'overview'; onOpen: boolean; sha: string; current: () => Promise<boolean>;
+        requests?: (candidate: Access, check: () => void) => Promise<Discovery> }) {
     const k = key(p, t);
+    const version = this.version(p);
+    const previous = this.route(p, t);
+    const check = () => {
+      if (version !== this.version(p) || previous.id !== this.route(p, t).id ||
+          previous.onOpen !== this.route(p,t).onOpen)
+        throw Error('The repository connection changed. Choose the source again.');
+    };
+    if (verification && (preview || (t.provider !== 'gitlab' && verification.purpose !== 'overview') || source === 'local' ||
+        !ciTargets(p).some(row => key(p, row) === k))) throw Error('Choose a current GitLab repository.');
     if (this.pending.has(k)) throw new Error('A check is already running.');
     this.pending.add(k);
     try {
       let next: Access;
       let snapshot: Snapshot | undefined;
+      let discovery: Discovery | undefined;
       if (preview && (host !== 'codex' || source === 'direct' || source === 'local' || !this.route(p, t).implicit))
         throw new Error('Refresh the selected connection instead.');
       if (source === 'direct' || source === 'local') next = { id: source, via: source };
       else {
-        const previous = this.route(p, t);
         if (previous.id === source) next = previous;
         else {
           // Discovery in another project cannot grant access, even for the same server.
@@ -346,9 +500,58 @@ export class HealthRoutes {
           const entry = (await this.catalog(p, host)).find((row) => key(p, row.target) === k);
           const selected = entry && entry.options.find((o) => o.via === host && o.id === source && o.state === 'available');
           if (!selected) throw new Error('Refresh connections and choose an available source.');
-          next = { id: selected.id, via: selected.via, ...(selected.pushOnly ? { pushOnly: true } : {}) };
+          if (verification?.purpose === 'requests' && selected.mergeRequests === false)
+            throw Error('This connection can’t list merge requests. Choose another GitLab source.');
+          if (verification?.purpose === 'issues' && selected.issues === false)
+            throw Error('This connection can’t list issues. Choose another GitLab source.');
+          next = { id: selected.id, via: selected.via, ...(selected.pushOnly ? { pushOnly: true } : {}),
+            ...(selected.noPipelines ? { noPipelines: true } : {}) };
         }
-        const sha = await tip(p);
+      }
+      if (verification?.purpose === 'overview') {
+        if (next.via !== 'claude' && next.via !== 'codex') throw Error('Check the repository connection.');
+        check();
+        const sha = verification.sha;
+        const guard = async () => {
+          if (!await verification.current() || (await this.head(p)) !== sha)
+            throw Error('The project changed during verification.');
+          check();
+        };
+        await guard();
+        if (verification.requests) {
+          this.clearRequests(p,t);
+          // Permission to list MRs and permission to read pipelines are independent.
+          try { discovery = await verification.requests(next, check); } catch { /* try CI */ }
+          await guard();
+        }
+        if (!next.noPipelines && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) {
+          if (previous.id === next.id) this.cache.delete(k);
+          try {
+            const runs = await this.reader(p,t,next,sha,!!verification.requests);
+            snapshot = { id: next.id, branch:p.baseBranch, sha, runs, at:Date.now(),
+              requestsError: !!verification.requests && !discovery };
+          } catch (error) {
+            snapshot = { id:next.id, branch:p.baseBranch, sha, error:checkFailure(t,next,error), at:Date.now() };
+          }
+          await guard();
+        }
+        if (!discovery && !snapshot?.runs) {
+          if (previous.id === next.id) {
+            if (snapshot) this.cache.set(k,snapshot);
+            this.invalidate(p,true);
+          }
+          throw Error('Could not verify repository access.');
+        }
+        next = { ...next, onOpen: next.via === 'claude' && verification.onOpen || undefined };
+      } else if (verification) {
+        // The project and the requested operation must succeed before changing a preference.
+        check();
+        if (verification.purpose === 'requests' && next.id === previous.id) this.clearRequests(p, t);
+        await verification.read(next, check);
+        check();
+      } else if (next.via === 'claude' || next.via === 'codex') {
+        if (next.noPipelines) throw Error('Choose a source that can read pipelines.');
+        const sha = await this.head(p);
         if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha))
           throw new Error('Select a local branch before checking runs.');
         try {
@@ -358,11 +561,11 @@ export class HealthRoutes {
           const failure = checkFailure(t, next, error);
           if (previous.id === source) {
             this.cache.set(k, { id: next.id, at: Date.now(), branch: p.baseBranch, sha, error: failure });
-            this.invalidate(p);
+            this.invalidate(p,true);
           }
           throw new Error(failure);
         }
-        if ((await tip(p)) !== sha) throw new Error('The branch moved. Check the new commit.');
+        if ((await this.head(p)) !== sha) throw new Error('The branch moved. Check the new commit.');
         // A manual refresh can test a new Codex reader without replacing the
         // project's preferences, enabling writes or starting a model turn.
         if (preview) {
@@ -370,12 +573,18 @@ export class HealthRoutes {
           return { sha, verdict: judgeCommit(t.provider, current).verdict };
         }
       }
+      check();
       const prefs = this.load();
       prefs[k] = { ...next, primary: next.via !== 'local' && prefs[k]?.primary ? true : undefined };
-      this.save(prefs);
-      this.cache.delete(k);
+      if (next.id !== previous.id || previous.implicit || previous.onOpen !== next.onOpen) this.save(prefs);
+      if (next.id !== previous.id || previous.implicit) {
+        this.cache.delete(k);
+        this.clearRequests(p,t);
+      }
       if (snapshot) this.cache.set(k, snapshot);
-      this.invalidate(p);
+      this.invalidate(p,true);
+      if (verification?.purpose === 'requests') this.recordRequests(p, t, next);
+      if (discovery) this.recordRequests(p,t,next,discovery);
     } finally {
       this.pending.delete(k);
     }

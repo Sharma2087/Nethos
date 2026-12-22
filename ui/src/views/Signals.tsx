@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 import type { ViewModel } from '../model';
-import { BranchRiskList } from './BranchComparison';
+import { BranchRiskList, ConflictSummary } from './BranchComparison';
 
 const RULE_LABEL: Record<string, string> = {
   overlap: 'Branch overlap',
@@ -67,7 +67,7 @@ export function SignalsView({
             type="checkbox"
             checked={showInfo}
             onChange={(e) => {
-              if (!e.target.checked && !all.some((s) => s.rule === rule && s.severity !== 'info')) setRule('');
+              if (!e.target.checked && rule!=='conflicts' && !all.some((s) => s.rule === rule && s.severity !== 'info')) setRule('');
               setShowInfo(e.target.checked);
             }}
           />
@@ -81,6 +81,7 @@ export function SignalsView({
             : 'No branch risks recorded in this scan.'}
         </div>
       )}
+      {activeRule==='conflicts' && <ConflictSummary project={v.project.id} pairs={conflicts.map(s=>s.overlap!)}/>}
       <BranchRiskList key={v.project.id} items={list} repo={v.project} open={open} openThread={openThread} />
     </>
   );

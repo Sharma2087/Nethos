@@ -8,6 +8,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 import type { ThreadTrackingChange } from '../../../src/core/types';
 import { ProjectThreadLinks } from './ProjectThreadLinks';
+import { ProjectStorage } from './ThreadStorage';
 import { api, type Session, type CoordView } from '../api';
 import { toolLabel } from '../bits';
 import { since } from '../format';
@@ -19,8 +20,10 @@ import { ThreadDrawer } from './ThreadDrawer';
 import type { ReaderActivity } from '../codexDisplay';
 import './project-chats.css';
 
-type Props = Pick<ComponentProps<typeof ThreadDrawer>, 'projects' | 'askAbout' | 'stamp' | 'notify' | 'openBranch' | 'projectSnapshot'> & {
+type Props = Pick<ComponentProps<typeof ThreadDrawer>, 'projects' | 'askAbout' | 'stamp' | 'notify' | 'openBranch' | 'projectSnapshot' | 'requests'> & {
   scanNotice?: ReactNode;
+  addThreads?: () => void;
+  membershipRevision?: number;
   sessions: Session[];
   coord?: CoordView;
   selected?: string;
@@ -29,9 +32,12 @@ type Props = Pick<ComponentProps<typeof ThreadDrawer>, 'projects' | 'askAbout' |
   windowDays?: number;
   track?: import('./Work').Track;
   backToOverview?: () => void;
+  /** Present when Overview has opened the confirmed requests only. */
+  showAll?: () => void;
 };
 
-export function ProjectChats({ scanNotice, sessions, coord, selected, select, openOriginal, backToOverview, track, windowDays, ...reader }: Props) {
+export function ProjectChats({ scanNotice, addThreads, membershipRevision, sessions, coord, selected, select, openOriginal, backToOverview, showAll, track, windowDays, ...reader }: Props) {
+  const needsOnly = !!showAll;
   const [collapsed, collapse] = useState(false);
   const [readerActivity, setReaderActivity] = useState<ReaderActivity>();
   const [query, setQuery] = useState('');
@@ -40,13 +46,12 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
   const clock = useStatusClock();
   // Keep the same path and page visible when returning to the list on a narrow screen.
   const [returnedTo, remember] = useState<string>();
-  const path = selected ?? returnedTo;
+  const path = selected ?? (needsOnly ? undefined : returnedTo);
   const latestSelection = useRef(selected);
   latestSelection.current = selected;
   const [recentOpen, setRecentOpen] = useState<boolean>();
   const [undo, setUndo] = useState<{change:ThreadTrackingChange; title:string}>();
   const [restoring, setRestoring] = useState(false);
-  const days = Math.min(windowDays || Infinity, coord?.settings?.lookbackDays || 3);
   const searching = !!query.trim();
   const project = reader.projectSnapshot;
   const linked = useMemo(()=>branchByThread(project),[project]);
@@ -78,8 +83,10 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
     } catch (error) { reader.notify((error as Error).message); }
     finally { setRestoring(false); }
   };
-  const { roots: rows, waiting, next, parent } = useMemo(() => projectSessionTree(sessions, coord, query, clock, path, days),
-    [sessions, coord, query, clock, path, days]);
+  const activity = selected ? readerActivity : undefined;
+  // Page the scan by recency. A short coordinator lookback must never empty the browser.
+  const { roots: rows, waiting, next, parent } = useMemo(() => projectSessionTree(sessions, coord, query, clock, path, undefined, needsOnly, activity),
+    [sessions, coord, query, clock, path, needsOnly, activity]);
   const setAside = useMemo(() => {
     if (!coord || !project || searching) return [];
     const byId = new Map(coord.threads.map(t => [t.id, t]));
@@ -99,6 +106,12 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
   };
   const preview = next && threadPreview(next);
   const [toggles, toggle] = useState<Map<string, boolean>>(() => new Map());
+  useLayoutEffect(() => {
+    if (!membershipRevision) return;
+    setQuery('');
+    setRecentOpen(true);
+    list.current?.querySelector('.chat-rows')?.scrollTo(0, 0);
+  }, [membershipRevision]);
   // Reveal a new destination even when its ancestor was manually collapsed.
   // Leave the user's other expansions and the current search alone.
   const previous = useRef<string>();
@@ -106,6 +119,7 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
     if (selected === previous.current) return;
     previous.current = selected;
     if (!selected) return;
+    if (showAll && !rows.some(row => row.selectedPath)) { showAll(); toggle(new Map()); return; }
     if (searching && !rows.some(row => row.selectedPath)) { setQuery(''); toggle(new Map()); return; }
     if (!toggles.size) return;
     const visible = new Map(toggles);
@@ -117,18 +131,18 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
       node = [...node.children, ...node.history].find(child => child.selectedPath);
     }
     if (visible.size !== toggles.size) toggle(visible);
-  }, [selected, rows, searching, toggles]);
+  }, [selected, rows, searching, toggles, showAll]);
+  const selectedSection = rows.find(row => row.selectedPath)?.section;
   useLayoutEffect(() => {
     if (!selected || collapsed) return;
     list.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
-  }, [selected, collapsed, query, sessions.length, toggles]);
+  }, [selected, selectedSection, collapsed, query, sessions.length, toggles, needsOnly]);
   const hidden = useMemo(() => sessions.filter(s => s.closed).sort((a, b) => b.updatedAt - a.updatedAt), [sessions]);
   const hiddenMatches = hidden.filter(s => [s.title,s.branch,s.tool,s.reportedBranch,s.id,'stopped'].some(v=>v?.toLowerCase().includes(query.trim().toLowerCase())));
   const current = sessions.find(s => s.id === selected && !s.closed);
   const renderNode = (node: ThreadNode, depth: number): ReactNode => {
-    const { session, client, status, location, children, disambiguation } = node;
+    const { session, client, status, location, children, disambiguation, live } = node;
     const { id, title } = session;
-    const live = id === selected && readerActivity?.id === id ? readerActivity : undefined;
     const updatedAt = live?.at ?? session.updatedAt;
     const name = title || 'Untitled thread';
     const branch = session.branch || session.reportedBranch;
@@ -155,13 +169,13 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
     const pending = node.pendingChildren > 0 && !expanded;
     const report = !live && node.entry.thread?.phase === 'finished' && !pending && !landed && !disambiguation
       ? activityCopy(node.entry).report : undefined;
-    const prompt = !live && node.group === 'Needs you' && node.entry.request?.kind === 'asked' && !pending && !disambiguation
+    const prompt = !live && node.group === 'Needs you' && (node.entry.request?.kind ?? node.entry.pending) === 'asked' && !pending && !disambiguation
       ? threadPreview(node).title : undefined;
     const hint = pending ? node.pendingChildren + (node.pendingChildren === 1 ? ' request inside' : ' requests inside') : disambiguation ||
       (node.group === 'Needs you' && node.entry.priority?.tier ? node.entry.priority.reason : '') ||
       (node.group === 'Working' || node.group === 'Kept' ? location : status || location);
-    const activity = live?.label ?? (node.group === 'Working' ? 'Working' : status);
-    const signal = live ? (live.kind === 'running' ? 'Working' : undefined) : node.group;
+    const activity = !live && node.group === 'Working' ? 'Working' : status;
+    const signal = node.group;
     return <div key={id} className="thread-tree-node">
       <div className="thread-tree-line">
         {!!descendants.length && <button type="button" className="thread-tree-toggle" aria-expanded={expanded}
@@ -180,10 +194,10 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
             {(signal === 'Needs you' || signal === 'Working') && <i className="thread-tree-state" data-group={signal} aria-label={activity} role="img" title={activity}/>}
             {updatedAt > 0 && <span>{since(updatedAt)}</span>}
           </span>
-          {!node.earlier && <span className="chat-row-context">
+          {!node.earlier && (!needsOnly || node.group === 'Needs you' || pending || id === selected) && <span className="chat-row-context">
             {!depth && !pending && !report && <span>{toolLabel(session.tool)}</span>}
             {pending ? <span className="chat-row-location warn-text">{hint}</span>
-              : live ? <span className="chat-row-location">{live.label}</span>
+              : live ? <span className="chat-row-location">{status}</span>
               : report ? <span className="chat-row-excerpt" title={toolLabel(session.tool) + ' · ' + report}>“{report}”</span>
               : prompt ? <><span className="chat-row-location">{hint}</span>
                 <span className="chat-row-excerpt chat-row-prompt" title={prompt}>{prompt}</span></>
@@ -216,14 +230,23 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
     select(undefined);
     requestAnimationFrame(() => {
       const button = list.current?.querySelector<HTMLButtonElement>('[data-session="' + CSS.escape(selected ?? '') + '"]');
-      (button ?? list.current?.querySelector('input'))?.focus();
+      (button ?? list.current?.querySelector<HTMLElement>('input, .chat-needs button'))?.focus();
     });
   };
   return <div className={'project-chats' + (current ? ' has-chat' : '') + (current && collapsed ? ' list-collapsed' : '')}>
     <nav className="chat-list" aria-label="Project threads" ref={list}>
       {!current && backToOverview && <button type="button" className="btn ghost small" onClick={backToOverview}>‹ Back to Overview</button>}
       {scanNotice}
+      {showAll ? <div className="chat-needs">
+        <h3>Needs you{coord && <span>{waiting.length}</span>}</h3>
+        <button type="button" className="link-quiet" onClick={showAll}>All threads</button>
+      </div> : <>
+      <div className="chat-search-row thread-list-actions">
+        {addThreads && <button type="button" className="btn small ghost" aria-haspopup="dialog" onClick={addThreads}><Icon name="plus" size={15}/> Add threads</button>}
+        {project && <ProjectStorage key={project.id} project={project.id}/>}
+      </div>
       {(!scanNotice || !!sessions.length || searching) && <label className="chat-search"><Icon name="search" size={16} /><input type="search" placeholder="Find a thread…" aria-label="Search by thread, tool, branch or client" value={query} onChange={e => { setQuery(e.target.value); setLimits({}); toggle(new Map()); }} /></label>}
+      </>}
       {undo && <div className="thread-undo" role="status"><span title={undo.title}>Stopped tracking {undo.title}</span>
         <button className="link-quiet" disabled={restoring} onClick={() => void restore(undo.change)}>Undo</button>
         <button className="link-quiet" aria-label="Dismiss" onClick={() => setUndo(undefined)}><Icon name="close" size={14}/></button>
@@ -232,22 +255,26 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
         const matches = rows.filter(row => row.section === group);
         if (!matches.length) return null;
         const limit = limits[group] ?? (group === 'Recent' && !searching && waiting.length ? 3 : 12);
-        const shown = matches.filter((row, index) => index < limit || row.selectedPath);
-        const recent = group === 'Recent' && !searching;
-        const older = recent && matches.some(row => row.latest <= 0 || clock - row.latest >= days * 86_400_000);
+        const shown = group === 'Needs you' ? matches : matches.filter((row, index) => index < limit || row.selectedPath);
+        const count = group === 'Needs you'
+          ? matches.reduce((total, row) => total + row.pendingChildren + Number(row.group === 'Needs you'), 0)
+          : matches.length;
+        const recent = group === 'Recent' && !searching && !needsOnly;
         const expanded = !recent || matches.some(row=>row.selectedPath) || (recentOpen ?? true);
         return <section key={group}>{recent
           ? <button className="thread-recent" aria-expanded={expanded} onClick={() => {
               if (expanded && matches.some(row=>row.selectedPath)) { remember(undefined); select(undefined); }
               setRecentOpen(!expanded);
-            }}><Icon name={expanded?'chevronDown':'chevronRight'} size={14}/> {older ? 'Recent and selected' : 'Last ' + days + (days === 1 ? ' day' : ' days')} <span>{matches.length}</span></button>
-          : <h3>{group === 'Recent' ? 'Other matches' : group}<span>{group === 'Needs you' && !searching ? waiting.length : matches.length}</span></h3>}
+            }}><Icon name={expanded?'chevronDown':'chevronRight'} size={14}/> Recent <span>{matches.length}</span></button>
+          : needsOnly ? group !== 'Needs you' && <h3>Selected thread</h3>
+          : <h3>{group === 'Recent' ? 'Other matches' : group === 'Paused' && matches.some(row => row.live) ? 'Pending' : group}<span>{count}</span></h3>}
           {expanded && <>
           {shown.map(row => renderNode(row, 0))}
           {matches.length > shown.length && <button className="link-quiet chat-more" onClick={() => setLimits(prev => ({ ...prev, [group]: limit + 24 }))}>Show more {group === 'Recent' ? 'recent threads' : 'threads'}</button>}
           </>}
         </section>;
       })}
+      {needsOnly ? !rows.length && coord && !scanNotice && <p className="chat-list-empty" role="status">No confirmed requests.</p> : <>
       {!!setAside.length && <details className="hidden-threads">
         <summary>Set aside ({setAside.length})</summary>
         {setAside.map(item => <div key={item.id}>
@@ -282,9 +309,10 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
         </div>)}
         {hiddenMatches.length > (limits.hidden ?? 12) && <button className="link-quiet chat-more" onClick={()=>setLimits(prev=>({...prev,hidden:(prev.hidden ?? 12)+24}))}>Show more hidden threads</button>}
       </details>}
-      {!rows.length && !hiddenMatches.length && !missing.length && (searching || !scanNotice && !!sessions.length) && <p className="chat-list-empty">{searching ? 'No matches in the current scan.' : 'No active or recent threads. Search for older work.'}</p>}
+      {!rows.length && !hiddenMatches.length && !missing.length && (searching || !scanNotice) && <p className="chat-list-empty">{searching ? 'No matches in this project.' : 'No threads here yet.'}</p>}
       {searching && windowDays && <p className="chat-list-empty muted">Searching the last {windowDays} days and kept threads</p>}
-      {project && <ProjectThreadLinks project={project.id} openThread={openOriginal}/>}
+      {project && <ProjectThreadLinks project={project.id} openThread={openOriginal} addThreads={addThreads}/>}
+      </>}
       </div>
     </nav>
     {current ? <ThreadDrawer {...reader} coordinator={coord} embedded id={current.id} onReaderActivity={setReaderActivity} close={close} onTracked={(change,title) => {
@@ -317,7 +345,7 @@ export function ProjectChats({ scanNotice, sessions, coord, selected, select, op
             <button className="btn primary" onClick={() => select(next.session.id)}>
               Open thread <Icon name="chevronRight" size={14}/>
             </button>
-          </section> : <p>{searching ? 'Try a tool, a branch or a few words from the title.' : sessions.length ? 'Search by title, branch or tool to pick up older work.' : scanNotice ? 'Choose a source in Settings to see conversations from this project.' : 'No threads found in this project’s folders.'}</p>}
+          </section> : !needsOnly && <p>{searching ? 'Try a different title, branch or tool.' : scanNotice ? 'Choose a source in Settings to see conversations from this project.' : 'Use Add threads to bring conversations into this project.'}</p>}
         </div>}
   </div>;
 }

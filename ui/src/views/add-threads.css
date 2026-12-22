@@ -1,0 +1,47 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+dialog.add-threads {
+  width: min(620px, 94vw);
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-height: min(680px, 88vh);
+  overflow: hidden;
+}
+.add-threads .modal-head h3 { overflow-wrap: anywhere; }
+.add-threads .modal-foot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.add-thread-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; padding: 14px 18px 10px; }
+.add-thread-tools input.field { min-width: 0; }
+.add-thread-tools select.field { width: auto; }
+.add-thread-list {
+  overflow-y: auto;
+  min-height: 0;
+  height: min(450px, 54vh);
+  padding: 0 10px 10px;
+  scrollbar-gutter: stable;
+}
+.add-thread-list > p, .add-thread-list > button { margin: 14px 10px; font-size: 13px; }
+.add-thread-row {
+  display: grid;
+  grid-template-columns: auto 16px minmax(0,1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  cursor: pointer;
+  border-radius: 8px;
+}
+.add-thread-row input { margin: 0; accent-color: var(--accent); }
+.add-thread-row:hover { background: var(--hover); }
+.add-thread-row:has(:checked) { background: var(--accent-soft); }
+.add-thread-row + .add-thread-row { margin-top: 2px; }
+.add-thread-row strong, .add-thread-row small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.add-thread-row strong { font-weight: 550; font-size: 14px; }
+.add-thread-row small, .add-thread-row time, .add-threads .modal-foot span { color: var(--ink-2); font-size: 12px; }
+.add-thread-row small { margin-top: 3px; }
+.add-thread-row em { font-style: normal; font-weight: 550; }
+.add-thread-row time { font-variant-numeric: tabular-nums; }
+.add-threads .modal-foot span { flex: 1 1 150px; line-height: 1.5; overflow-wrap: anywhere; }
+@media (max-width: 540px) {
+  .add-thread-tools { grid-template-columns: minmax(0, 1fr); }
+  .add-threads .modal-foot span { flex-basis: 100%; }
+}

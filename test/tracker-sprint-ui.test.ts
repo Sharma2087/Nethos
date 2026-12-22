@@ -102,6 +102,26 @@ test('local ticket files and Jira Inbox remain distinct from a Jira planning con
   assert.match(inbox, /filters apply to Inbox.*Plan → Trackers → Jira/);
 });
 
+test('opening Jira setup starts read-only discovery without displaying a token form or writing a plan', async t => {
+  Object.defineProperty(globalThis, 'location', { value: new URL('http://localhost'), configurable: true });
+  t.after(() => Reflect.deleteProperty(globalThis, 'location'));
+  const {TrackersView} = await import('../ui/src/views/Trackers');
+  const tracker:TrackerStatus={id:'jira',label:'Jira',description:'',enabled:false,features:0,tickets:0,
+    config:{enabled:false},fields:[],secret:{label:'Token',help:'',saved:false}};
+  const render=(setupTracker?:string)=>renderToStaticMarkup(createElement(TrackersView,{
+    project:{id:'p',name:'Project',slug:'p',root:'/fixture',commonDir:'/fixture/.git',baseBranch:'main',
+      remotes:[],worktrees:[],branches:[],signals:[],sessionIds:[],lastActivityAt:0},
+    work:{trackers:[tracker]} as WorkView,setupTracker,setWork:()=>assert.fail('No implicit changes'),
+  }));
+  assert.doesNotMatch(render(), /jsprint-setup/);
+  const pending=render('jira');
+  assert.match(pending,/jsprint-setup/);
+  assert.match(pending,/role="status"/);
+  assert.doesNotMatch(pending,/type="password"/);
+  tracker.config={enabled:false,site:'https:\/\/saved.atlassian.net',projects:'PREVIOUS',jiraSource:'api'};
+  assert.doesNotMatch(render('jira'), /jsprint-setup/);
+});
+
 import { JiraSprintView, sprintSource } from '../ui/src/views/JiraSprint';
 import type { FeatureView, TicketView } from '../ui/src/api';
 

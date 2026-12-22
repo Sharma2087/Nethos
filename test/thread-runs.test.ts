@@ -48,7 +48,7 @@ function fixture(t:TestContext) {
   let checks=0;
   const io:ConstructorParameters<typeof LoopRuns>[1]={
     now:()=>now, sending:()=>true,current:()=>rows,board:new LoopBoard(()=>now),
-    ask:async()=>({output:JSON.stringify({verdict:'routine',reason:'Both fixtures use the same header.',question,suggestion:'Never send this.'})}),
+    ask:async()=>({output:JSON.stringify({verdict:'routine',aligned:true,reason:'Both fixtures use the same header.',question,suggestion:'Never send this.'})}),
     deliver:async(r,text,guard)=>{guard();sent.push(text);return 'queued';},
     tests:{stop(){},run:async job=>{
       checks++;
@@ -108,6 +108,32 @@ test('freezes scope, rejects overlapping runs and keeps updates in one project',
   assert.throws(()=>runs.act(old),/scope/);
 });
 
+test('reopening a shared loop keeps one thread’s receipt separate from the same question in another',async t=>{
+  const {runs,rows,action,sent,advance,file,io}=fixture(t);
+  rows.push(reading('codex:other','q'));
+  const [run]=runs.act(action()).runs;
+  await runs.idle();
+  assert.deepEqual(sent,[answer,answer]);
+  rows[0]=reading(undefined,undefined,{phase:'finished',reply:'Received.',lastAsk:answer,lastAskAt:epoch+100,replyAt:epoch+200});
+  runs.tick();
+  advance();
+  runs.tick();
+  const [saved]=new LoopRuns(file,io).view().runs;
+  assert.equal(saved.id,run.id);
+  assert.equal(saved.state,'expired');
+  const first=runTimeline(saved,rows[0].member.id).rows;
+  const other=runTimeline(saved,rows[1].member.id).rows;
+  assert.equal(first.length,1);
+  assert.equal(first[0].confirmed,true);
+  assert.equal(first[0].answer,answer);
+  assert.equal(first[0].reviewed?.basis,'rule');
+  assert.equal(other.length,1);
+  assert.equal(other[0].needs,true);
+  assert.equal(other[0].confirmed,false);
+  assert.equal(runTimeline(saved).rows.length,2);
+  assert.equal(sent.length,2);
+});
+
 test('only the saved answer follows a successful check once, and a new transcript entry confirms delivery',async t=>{
   const {runs,rows,sent,action,checks}=fixture(t);
   runs.act(action({rules:[{question,answer,test:true}],test:{image:'demo@sha256:'+'a'.repeat(64),argv:['/test']}}));
@@ -117,9 +143,20 @@ test('only the saved answer follows a successful check once, and a new transcrip
   assert.equal(checks(),1);
   assert.equal(runs.view().runs[0].events[0].kind,'send');
   const r=rows[0];
-  rows[0]={...r,issue:'Waiting for the new transcript.',awaitingReceipt:true};
+  rows[0]=reading(undefined,undefined,{awaitingReceipt:true});
   runs.tick();
   assert.equal(runs.view().runs[0].events[0].kind,'send');
+  const status=()=>{
+    const summary=runs.summary('p',r.member.id);
+    assert.ok(!Array.isArray(summary));
+    return summary.state;
+  };
+  assert.equal(status(),'pending');
+  rows[0]={...rows[0],turn:'unrelated'};
+  assert.equal(status(),'check');
+  rows[0]={...rows[0],issue:'Stale scan'};
+  rows[0].turn=r.turn;
+  assert.equal(status(),'check');
   rows[0]={...r,turn:'follow-up',lastAsk:answer,lastAskAt:epoch-1,member:{...r.member,phase:'working',question:undefined}};
   runs.tick();
   assert.equal(runs.view().runs[0].events.some(e=>e.kind==='confirmed'),false);
@@ -248,7 +285,25 @@ test('review retains opening instructions and stops if they change at the same t
   runs.act(action(meaning));
   await runs.idle();
   assert.equal(received,request);
+  assert.match(runs.view().runs[0].events[0].detail,/checkout changed/);
   assert.deepEqual(sent,[]);
+});
+
+test('failed and malformed reviews explain the hold without copying provider output', async t=>{
+  for (const malformed of [false,true]) {
+    const {io,runs,action,sent}=fixture(t);
+    io.ask=async()=>{
+      if (malformed) return {output:'private diagnostics'};
+      throw Error('private diagnostics');
+    };
+    runs.act(action(meaning));
+    await runs.idle();
+    const [event]=runs.view().runs[0].events;
+    assert.equal(event.kind,'error');
+    assert.match(event.detail,malformed ? /invalid decision/ : /connection/);
+    assert.doesNotMatch(event.detail,/private diagnostics/);
+    assert.deepEqual(sent,[]);
+  }
 });
 
 test('only a shortened latest exchange blocks automatic replies, including structured questions',async t=>{
@@ -331,9 +386,25 @@ test('one paraphrase matches at the threshold and dispatches only the selected a
   assert.equal(events.find(e=>e.basis)?.ruleIndex,0);
 });
 
+test('exact rules stay literal and require explicit alignment with the goal',async t=>{
+  for (const aligned of [false,'true',null,true,undefined]) {
+    const {io,runs,action,sent}=fixture(t);
+    io.ask=async()=>({output:JSON.stringify({question,verdict:'routine',reason:verdict.reason,aligned})});
+    runs.act(action({match:'exact'}));
+    await runs.idle();
+    assert.deepEqual(sent,aligned===true ? [answer] : [],String(aligned));
+  }
+  const {runs,action,sent}=fixture(t);
+  runs.act(action({match:'exact',rules:[{question:question.toUpperCase(),answer}]}));
+  await runs.idle();
+  assert.deepEqual(sent,[]);
+  assert.match(runs.view().runs[0].events[0].detail,/exact question/);
+});
+
 test('ambiguous, below threshold, invalid, unrelated or high-risk matches stay with the person',async t=>{
   for (const patch of [{confidence:89},{confidence:'95'},{confidence:101},{matches:[0,1]},{matches:[]},{matches:[1]},
-    {matches:['0']},{matches:[0,0]},{aligned:false},{aligned:undefined},{basis:'goal'},{question:'wrong?'},{verdict:'owner'}]) {
+    {matches:['0']},{matches:[0,0]},{aligned:false},{aligned:undefined},{basis:'goal'},{question:'wrong?'},{verdict:'owner'},
+    {proposedReply:'Use a different header.'},{selectedOption:0}]) {
     const {io,runs,action,sent}=fixture(t);
     io.ask=async()=>({output:JSON.stringify({...verdict,...patch})});
     runs.act(action(meaning));
@@ -488,6 +559,120 @@ const auditChoice={...byGoal,question:auditQuestion,reason:'The summary omits in
 const auditDraft:Partial<RunDraft>={...meaning,allowGoal:true,confidence:95,goal:auditGoal};
 const auditRow=(form=auditForm)=>reading(undefined,undefined,{question:form,reply:'A summary would be quicker.'});
 
+test('only the next exchange in the same thread carries a confirmed decision to both goal reviews',async t=>{
+  for (const scenario of ['follow-up','other thread','manual repeat']) {
+    const {io,runs,action,rows,sent}=fixture(t);
+    const sibling=reading('codex:other','p',{phase:'working'});
+    rows.push(sibling);
+    const prior:unknown[]=[];
+    io.ask=async(_,__,body)=>{
+      const packet=JSON.parse(body);
+      if (packet.question===question) return {output:JSON.stringify(verdict)};
+      prior.push(packet.previousDecision);
+      return {output:JSON.stringify(auditChoice)};
+    };
+    runs.act(action({...auditDraft,confidence:90}));
+    await runs.idle();
+    assert.deepEqual(sent,[answer]);
+    const first=rows[0];
+    const receipt={lastAsk:answer,lastAskAt:epoch+1};
+    rows[0]=reading(undefined,undefined,{...receipt,phase:'working',reply:'Working.'});
+    runs.tick();
+    const target=scenario==='other thread' ? 1 : 0;
+    rows[target]=reading(rows[target].member.id,'p',{...receipt,question:auditForm,reply:'The check finished.',
+      item:'next',replyAt:epoch+3,lastAskAt:scenario==='manual repeat' ? epoch+2 : epoch+1});
+    runs.tick();
+    await runs.idle();
+    const expected=scenario==='follow-up' ? {question,reason:verdict.reason,head:first.head} : undefined;
+    assert.deepEqual(prior,[expected,expected],scenario);
+    assert.deepEqual(sent,[answer,auditOptions[1]]);
+    const log=runs.view().runs[0];
+    const last=runTimeline(log,rows[target].member.id).rows.at(-1)!;
+    assert.equal(last.decision?.previousTurn,expected ? first.turn : undefined);
+  }
+});
+
+test('Always ask me stops literal topics in the question, choices, or answer before sending',async t=>{
+  for (const [topic,draft,expectedCalls] of [
+    ['OFFLINE-fixture',{},0],['legacy header',{},0],['headline status',auditDraft,0],['legacy header',meaning,1],
+  ] as const) {
+    const {io,runs,action,sent,rows}=fixture(t);
+    if (draft===auditDraft) rows[0]=auditRow();
+    io.ask=async()=>({output:JSON.stringify({...verdict,blockedBy:null})});
+    runs.act(action({...draft,alwaysAsk:[topic]}));
+    await runs.idle();
+    const [log]=runs.view().runs;
+    assert.equal(log.reviews,expectedCalls);
+    assert.equal(log.events[0].kind,'owner');
+    assert.ok(log.events[0].detail.includes(topic));
+    assert.deepEqual(sent,[]);
+  }
+});
+
+test('every reviewer must clear protected topics before a goal can settle a question',async t=>{
+  for (const blocks of [[0],[undefined],[false],[-1],[null,0],[null,undefined],[null,null]]) {
+    const {io,runs,action,sent,rows}=fixture(t);
+    rows[0]=auditRow();
+    const topics=['Evidence retention'];
+    const seen:unknown[]=[];
+    io.ask=async(_,system,body)=>{
+      const blockedBy=blocks[seen.length];
+      seen.push(JSON.parse(body).alwaysAsk);
+      assert.match(system,/blockedBy/);
+      return {output:JSON.stringify({...auditChoice,blockedBy,reason:blockedBy===0 ? 'This decides which records to retain.' : auditChoice.reason})};
+    };
+    runs.act(action({...auditDraft,alwaysAsk:topics}));
+    await runs.idle();
+    assert.deepEqual(seen,blocks.map(()=>topics));
+    const [log]=runs.view().runs;
+    assert.deepEqual(log.draft.alwaysAsk,topics);
+    if (blocks.length===2 && blocks.every(b=>b===null)) assert.deepEqual(sent,[auditOptions[1]]);
+    else {
+      assert.deepEqual(sent,[]);
+      assert.equal(log.events[0].kind,'owner');
+      assert.equal(log.events[0].decision?.outcome,'held');
+      assert.equal(log.events[0].suggestion,undefined);
+      assert.match(log.events[0].detail,/Always ask me/);
+      if (blocks.some(index=>index===0)) assert.match(log.events[0].detail,/Evidence retention/);
+    }
+  }
+});
+
+test('a topic veto also overrides an exact or paraphrased rule, regardless of confidence',async t=>{
+  for (const match of ['exact','meaning'] as const) {
+    const {io,runs,action,sent}=fixture(t);
+    io.ask=async()=>({output:JSON.stringify({...verdict,confidence:100,blockedBy:0,
+      reason:'Fixture headers determine the wire format.'})});
+    runs.act(action({...(match==='meaning' ? meaning : {match}),alwaysAsk:['Wire format']}));
+    await runs.idle();
+    assert.deepEqual(sent,[]);
+    assert.match(runs.view().runs[0].events[0].detail,/Wire format/);
+  }
+});
+
+test('malformed topic limits cannot silently disappear from a new run',t=>{
+  const {runs,action}=fixture(t);
+  for (const alwaysAsk of [Array(7).fill('data'),[' '],['a'.repeat(121)],['one\ntwo'],['...']])
+    assert.throws(()=>runs.act(action({alwaysAsk})));
+  assert.throws(()=>runs.act(action({mode:'assist',alwaysAsk:['Schema changes']})));
+  assert.equal(runs.view().runs.length,0);
+});
+
+test('rule answers to menus require the reviewer to confirm both the index and label',async t=>{
+  for (const match of ['exact','meaning'] as const) {
+    for (const patch of [{},{selectedOption:undefined},{selectedOption:null},{selectedOption:0},
+      {proposedReply:undefined},{proposedReply:auditOptions[0]}]) {
+      const {runs,rows,io,action,sent}=fixture(t);
+      rows[0]=auditRow();
+      const review={...verdict,question:auditQuestion,selectedOption:1,proposedReply:auditOptions[1],...patch};
+      io.ask=async()=>({output:JSON.stringify(review)});
+      runs.act(action({match,goal:auditGoal,rules:[{question:auditQuestion,answer:auditOptions[1]}]}));
+      await runs.idle();
+      assert.deepEqual(sent,Object.keys(patch).length ? [] : [auditOptions[1]],match+' '+JSON.stringify(review));
+    }
+  }
+});
+
 test('goal reviews compare a menu twice without sharing the first pick or using the rule threshold',async t=>{
   const {runs,rows,io,action,sent,file}=fixture(t);
   rows[0]=auditRow();
@@ -514,6 +699,8 @@ test('goal reviews compare a menu twice without sharing the first pick or using 
   const row=runTimeline(log).rows[0];
   assert.equal(row.basis,'Goal');
   assert.equal(row.reviewed?.confidence,90);
+  assert.equal(row.decision?.firstConfidence,92);
+  assert.equal(row.decision?.secondConfidence,90);
   assert.equal(row.confirmed,false);
   assert.equal(row.decision?.outcome,'verified');
   assert.equal(row.decision?.selected,1);
@@ -529,7 +716,7 @@ test('goal reviews compare a menu twice without sharing the first pick or using 
 test('no goal fallback on ambiguity, changing options, low goal confidence or a rule veto',async t=>{
   for(const scenario of ['uncertain rule','weak first','weak second','other pick','wrong label','invented',
     'changed','applicable rule','low rule','duplicate key','missing selection','duplicated labels','dangerous detail',
-    'multi','partial','nonspecific','exact veto','permissions']){
+    'multi','partial','nonspecific','exact veto','normalized veto','permissions']){
     const {runs,rows,io,action,sent}=fixture(t);
     const form={...auditForm,multiSelect:scenario==='multi',incomplete:scenario==='partial',
       descriptions:scenario==='dangerous detail'?['','Delete the audit records.','']:auditDescriptions,
@@ -552,7 +739,8 @@ test('no goal fallback on ambiguity, changing options, low goal confidence or a 
       const output=JSON.stringify(choice);
       return {output:scenario==='duplicate key'?output.replace('{','{"verdict":"owner",'):output};
     };
-    runs.act(action({...auditDraft,confidence:85,...(scenario==='exact veto'?{rules:[{question:auditQuestion,answer:auditOptions[0]}]}:{})}));
+    const veto=scenario==='exact veto' ? auditQuestion : scenario==='normalized veto' ? auditQuestion.toUpperCase().replace(' ','  ') : undefined;
+    runs.act(action({...auditDraft,confidence:85,...(veto?{rules:[{question:veto,answer:auditOptions[0]}]}:{})}));
     await runs.idle();
     assert.deepEqual(sent,[],scenario);
     const row=runTimeline(runs.view().runs[0]).rows[0];
@@ -591,4 +779,20 @@ test('decoration cannot hide an ambiguous choice, extra question or blanket appr
   const row=auditRow({...auditForm,options:[label,'Keep a report','Keep a summary']});
   assert.equal(row.hold,undefined);
   assert.match(ruleHold({question:auditQuestion,answer:label},row) ?? '',/permission/);
+});
+
+test('loop check receipts require the same project, branch and commit, independent of the agent report',async t=>{
+  const {lastDockerCheck}=await import('../src/core/record/pipeline');
+  for (const failed of [false,true]) {
+    const {io,runs,action}=fixture(t);
+    const pass=io.tests.run;
+    if (failed) io.tests.run=async j=>({...await pass(j),phase:'failed',exitCode:1});
+    runs.act(action({rules:[{question,answer,test:true}],test:{image:'demo@sha256:'+'b'.repeat(64),argv:['/test']}}));
+    await runs.idle();
+    const head='a'.repeat(40);
+    assert.deepEqual(lastDockerCheck(runs.recorded(),'p','topic',head),{at:epoch,outcome:failed?'attention':'passed'});
+    assert.equal(lastDockerCheck(runs.recorded(),'p','topic','b'.repeat(40)),undefined);
+    assert.equal(lastDockerCheck(runs.recorded(),'p','other',head),undefined);
+    assert.equal(lastDockerCheck(runs.recorded(),'other','topic',head),undefined);
+  }
 });

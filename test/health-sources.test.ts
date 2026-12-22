@@ -236,6 +236,58 @@ for (const target of [lab, hub]) {
   });
 }
 
+test('Claude discovery and approved reads share account authentication without exposing unrelated secrets', async () => {
+  const { childEnv } = await import('../src/core/agent/cli');
+  const { quietEnv } = await import('../src/core/follow/claude');
+  const { claudeConnectorEnv } = await import('../src/core/tools');
+  const before = process.env;
+  process.env = {
+    PATH: '/usr/bin:/bin', HOME: tmpdir(), ANTHROPIC_API_KEY: 'fixture-api-key',
+    NETHOS_TOKEN: 'fixture-window', CROSSOVER_TOKEN: 'fixture-record', GITLAB_TOKEN: 'fixture-unrelated',
+    CLAUDECODE: 'fixture-parent', CLAUDE_CODE_SESSION_ID: 'fixture-session',
+  };
+  try {
+    const ordinary = childEnv('/fixture/bin/claude');
+    const listing = claudeConnectorEnv(ordinary);
+    assert.deepEqual(quietEnv('/fixture/bin/claude'), listing);
+    for (const key of ['ANTHROPIC_API_KEY', 'NETHOS_TOKEN', 'CROSSOVER_TOKEN', 'GITLAB_TOKEN', 'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID']) {
+      assert.equal(listing[key], undefined, key);
+    }
+    assert.equal(ordinary.ANTHROPIC_API_KEY, 'fixture-api-key');
+    assert.equal(ordinary.GITLAB_TOKEN, 'fixture-unrelated');
+    assert.equal(process.env.ANTHROPIC_API_KEY, 'fixture-api-key');
+    assert.equal(process.env.NETHOS_TOKEN, 'fixture-window');
+  } finally { process.env = before; }
+});
+
+test('Claude connector authentication preserves explicit gateways and the selected cloud provider', async () => {
+  const { childEnv } = await import('../src/core/agent/cli');
+  const { quietEnv } = await import('../src/core/follow/claude');
+  const { claudeConnectorEnv } = await import('../src/core/tools');
+  const before = process.env;
+  const modes = [
+    { ANTHROPIC_BASE_URL: 'https://gateway.invalid', ANTHROPIC_API_KEY: 'fixture-key' },
+    { ANTHROPIC_PROFILE: 'fixture-profile', ANTHROPIC_API_KEY: 'fixture-key' },
+    { ANTHROPIC_AUTH_TOKEN: 'fixture-gateway-token' },
+    { CLAUDE_CODE_USE_BEDROCK: '1', AWS_ACCESS_KEY_ID: 'fixture-id', AWS_SECRET_ACCESS_KEY: 'fixture-secret', AWS_SESSION_TOKEN: 'fixture-session', AWS_BEARER_TOKEN_BEDROCK: 'fixture-bearer' },
+    { CLAUDE_CODE_USE_VERTEX: '1', GOOGLE_APPLICATION_CREDENTIALS: '/fixture/adc.json', ANTHROPIC_VERTEX_PROJECT_ID: 'fixture-project', CLOUD_ML_REGION: 'us-east5' },
+    { CLAUDE_CODE_USE_FOUNDRY: '1', ANTHROPIC_FOUNDRY_API_KEY: 'fixture-foundry-key', AZURE_CLIENT_SECRET: 'fixture-client-secret', AZURE_CLIENT_CERTIFICATE_PASSWORD: 'fixture-certificate-password' },
+  ];
+  try {
+    for (const mode of modes) {
+      process.env = { PATH: '/usr/bin:/bin', HOME: tmpdir(), NETHOS_API_KEY: 'fixture-app', SLACK_TOKEN: 'fixture-unrelated', ...mode };
+      const listing = claudeConnectorEnv(childEnv('/fixture/bin/claude'));
+      assert.deepEqual(quietEnv('/fixture/bin/claude'), listing);
+      for (const [key, value] of Object.entries(mode)) assert.equal(listing[key], value, key);
+      assert.equal(listing.NETHOS_API_KEY, undefined);
+      assert.equal(listing.SLACK_TOKEN, undefined);
+    }
+    const bedrock = claudeConnectorEnv({ CLAUDE_CODE_USE_BEDROCK: '1', AWS_SESSION_TOKEN: 'fixture-session', ANTHROPIC_FOUNDRY_API_KEY: 'fixture-other-provider' }, {});
+    assert.equal(bedrock.AWS_SESSION_TOKEN, 'fixture-session');
+    assert.equal(bedrock.ANTHROPIC_FOUNDRY_API_KEY, undefined);
+  } finally { process.env = before; }
+});
+
 test('Claude account discovery preserves the working GitLab connector beside a signed-out plugin', async () => {
   const { claudeConnectorEnv } = await import('../src/core/tools');
   const env = { ANTHROPIC_API_KEY: 'fixture', PATH: 'test' };
@@ -433,6 +485,9 @@ test('Refresh distinguishes an unavailable saved Claude plugin from a usable acc
   assert.equal(refreshRoute(c, { claude: [] }), undefined);
   const both = { claude: [{ target: lab, options: [{ ...plugin, state: 'available' as const }, connector] }] };
   const deniedPlugin = { ...c, connected: false, error: 'GitLab denied access' };
+  const directFailure = { ...deniedPlugin,access:{via:'direct' as const,id:'direct'},error:'404' };
+  assert.equal(alternateSource(directFailure,sourceOptions(directFailure,sources))?.id,connector.id);
+  assert.equal(alternateSource(directFailure,sourceOptions(directFailure,both)),undefined);
   assert.equal(alternateSource(deniedPlugin, sourceOptions(deniedPlugin, both))?.id, connector.id);
   assert.equal(refreshRoute(deniedPlugin, both)?.id, plugin.id);
   assert.equal(alternateSource(deniedPlugin, [{ ...connector, via: 'codex' }]), undefined);

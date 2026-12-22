@@ -97,12 +97,16 @@ test('mail shortcuts honor the project reader choice and keep other destinations
   }));
   assert.equal(html.match(/<button>Reply<\/button>/g)?.length, 2);
   assert.match(html, /Open in Inbox/);
-  const summary = (pins: string[]) => renderToStaticMarkup(createElement(InboxSummary, {
-    project: project.id, view: { ...view, sharedSources: [mail], pins }, open() {}, notify() {},
+  const summary = (pins: string[], status = mail.status) => renderToStaticMarkup(createElement(InboxSummary, {
+    project: project.id, view: { ...view, sharedSources: [{ ...mail, status }], pins }, open() {}, notify() {},
   }));
   assert.match(summary([mail.id]), /No open messages/);
   assert.doesNotMatch(summary([mail.id]), /<article/);
   assert.equal(summary([]), '');
+  const failed = summary([mail.id], { error: 'Private provider details' });
+  assert.match(failed, /Gmail · Review in Inbox<\/button>/);
+  assert.doesNotMatch(failed, /Private provider details|No open messages/);
+  assert.doesNotMatch(summary([mail.id], { running: true, error: 'Loading' }), /Review in Inbox|Read failed/);
 });
 
 test('integration marks follow the saved route, with a neutral fallback for mixed tools', async () => {

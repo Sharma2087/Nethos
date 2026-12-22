@@ -222,6 +222,7 @@ function ThreadReview(p: Props & { reviewState: ReturnType<typeof useThreadRevie
 const KIND: Record<CoordEvent['kind'], { label: string; tone: string }> = {
   'approval-handled': { label: 'Prompt closed', tone: '' },
   asked: { label: 'asked', tone: 'warn' },
+  possible: { label: 'Possible question', tone: '' },
   approval: { label: 'approval', tone: 'warn' },
   answered: { label: 'Reply seen', tone: 'info' },
   sent: { label: 'sent', tone: 'info' },

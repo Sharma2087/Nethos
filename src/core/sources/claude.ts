@@ -3,13 +3,14 @@
 
 import { productEnv } from '../product-env';
 import { countUnknown } from './unknown-records';
-import type { ThreadMessage } from '../coord/types';
+import type { ClaudeProgress, ThreadMessage } from '../coord/types';
+import { claudeInterrupted, claudePeerMessage, claudeRecordTime, matchClaudeReceipt } from '../coord/claude-receipt';
 import { promises as fsp, existsSync } from 'node:fs';
 import path from 'node:path';
 import { claudeThreadContext } from './threadContext';
 import type { Session, SessionKind, Turn, TurnQuestion } from '../types';
 import type { ScanReport, SessionSource, SourceContext } from './types';
-import { HOME, clip, finishExchange, parseJsonLines, pidAlive, readHeadTail, run, turnQuestion } from '../util';
+import { HOME, clip, finishExchange, parseJsonLines, pidAlive, pool, readHeadTail, run, turnQuestion } from '../util';
 import { claudeBinary } from '../agent/cli';
 import { allTrails, updateTrails } from './claudeTrail';
 
@@ -38,6 +39,8 @@ interface DesktopFile {
   rec: DesktopRecord;
 }
 const desktopFiles = new Map<string, DesktopFile>();
+// Each cold transcript can read 864 KiB before JSON parsing. Match the trail reader's batch size.
+const metadataConcurrency = 6;
 
 async function desktopRecords() {
   const out = new Map<string, DesktopRecord>();
@@ -57,46 +60,46 @@ async function desktopRecords() {
   } catch {
     return { out, parents, previous };
   }
-  await Promise.all(
-    files.map(async (f) => {
-      try {
-        const st = await fsp.stat(f);
-        let hit = desktopFiles.get(f);
-        if (!hit || hit.mtimeMs !== st.mtimeMs) {
-          // Desktop links use a different ID namespace from the CLI transcripts.
-          // Resolve them only within this account and organization.
-          const d = JSON.parse(await fsp.readFile(f, 'utf8')) as {
-            cliSessionId?: unknown; model?: unknown; effort?: unknown; completedTurns?: unknown;
-            sessionId?: unknown; spawnedFrom?: { sessionId?: unknown }; priorCliSessionIds?: unknown;
-          };
-          const scoped = (id: unknown) => typeof id === 'string' && /^local_[\w-]{1,100}$/.test(id)
-            ? JSON.stringify([path.dirname(f), id]) : undefined;
-          const own = d.sessionId === path.basename(f, '.json') ? scoped(d.sessionId) : undefined;
-          hit = {
-            mtimeMs: st.mtimeMs,
-            id: typeof d.cliSessionId === 'string' && UUID.test(d.cliSessionId) ? d.cliSessionId : undefined,
-            local: own,
-            from: own && scoped(d.spawnedFrom?.sessionId),
-            prior: own && Array.isArray(d.priorCliSessionIds)
-              ? d.priorCliSessionIds.filter((id): id is string => typeof id === 'string' && UUID.test(id)) : [],
-            rec: {
-              model: typeof d.model === 'string' && /^[\w.:[\]-]{1,80}$/.test(d.model) ? d.model : undefined,
-              effort: typeof d.effort === 'string' && /^[a-z]{2,12}$/.test(d.effort) ? d.effort : undefined,
-              turns: typeof d.completedTurns === 'number' && d.completedTurns >= 0 ? d.completedTurns : undefined,
-            },
-          };
-          desktopFiles.set(f, hit);
-        }
-        if (hit.id) {
-          current.set(hit.id, current.has(hit.id) ? null : hit);
-          if (hit.local) local.set(hit.local, hit.id);
-          for (const id of hit.prior) previous.set(id, previous.has(id) ? null : hit.id);
-        }
-      } catch {
-        /* unreadable or mid-write: next scan */
+  await pool(files, metadataConcurrency, async (f) => {
+    try {
+      const st = await fsp.stat(f);
+      let hit = desktopFiles.get(f);
+      if (!hit || hit.mtimeMs !== st.mtimeMs) {
+        // Desktop links use a different ID namespace from the CLI transcripts.
+        // Resolve them only within this account and organization.
+        const d = JSON.parse(await fsp.readFile(f, 'utf8')) as {
+          cliSessionId?: unknown; model?: unknown; effort?: unknown; completedTurns?: unknown;
+          sessionId?: unknown; spawnedFrom?: { sessionId?: unknown }; priorCliSessionIds?: unknown;
+        };
+        const scoped = (id: unknown) => typeof id === 'string' && /^local_[\w-]{1,100}$/.test(id)
+          ? JSON.stringify([path.dirname(f), id]) : undefined;
+        const own = d.sessionId === path.basename(f, '.json') ? scoped(d.sessionId) : undefined;
+        hit = {
+          mtimeMs: st.mtimeMs,
+          id: typeof d.cliSessionId === 'string' && UUID.test(d.cliSessionId) ? d.cliSessionId : undefined,
+          local: own,
+          from: own && scoped(d.spawnedFrom?.sessionId),
+          prior: own && Array.isArray(d.priorCliSessionIds)
+            ? d.priorCliSessionIds.filter((id): id is string => typeof id === 'string' && UUID.test(id)) : [],
+          rec: {
+            model: typeof d.model === 'string' && /^[\w.:[\]-]{1,80}$/.test(d.model) ? d.model : undefined,
+            effort: typeof d.effort === 'string' && /^[a-z]{2,12}$/.test(d.effort) ? d.effort : undefined,
+            turns: typeof d.completedTurns === 'number' && d.completedTurns >= 0 ? d.completedTurns : undefined,
+          },
+        };
+        desktopFiles.set(f, hit);
       }
-    }),
-  );
+      if (hit.id) {
+        current.set(hit.id, current.has(hit.id) ? null : hit);
+        if (hit.local) local.set(hit.local, hit.id);
+        for (const id of hit.prior) previous.set(id, previous.has(id) ? null : hit.id);
+      }
+    } catch {
+      /* unreadable or mid-write: next scan */
+    }
+  });
+  const listed = new Set(files);
+  for (const file of desktopFiles.keys()) if (!listed.has(file)) desktopFiles.delete(file);
   for (const [id, hit] of current) {
     previous.delete(id);
     if (!hit) continue;
@@ -123,6 +126,12 @@ async function desktopRecords() {
 
 /** Parsed transcripts keyed by path; reused while size and mtime are unchanged. */
 const cache = new Map<string, { size: number; mtimeMs: number; session: Session }>();
+
+export function claudeMetadataCached(session: Session, release = false): boolean {
+  const file = session.transcriptPath;
+  if (!file || cache.get(file)?.session.id !== session.id) return false;
+  return !release || cache.delete(file);
+}
 
 interface LiveEntry {
   pid: number;
@@ -252,13 +261,14 @@ export function cleanPrompt(text: string): string {
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
     .replace(/<(command-[a-z-]+|local-command-[a-z-]+|ide_[a-z_]+|pasted_content[^>]*)>[\s\S]*?<\/\1[^>]*>/g, '')
     // A message another session sent in is not something you typed.
-    .replace(/(?:Another (?:Claude )?session sent a message:\s*)?<cross-session-message\b[^>]*>[\s\S]*?(?:<\/cross-session-message>|$)/g, '')
+    .replace(/(?:(?:Another (?:Claude )?session sent a message:|A message from another session\.)\s*)?<cross-session-message\b[^>]*>[\s\S]*?(?:<\/cross-session-message>|$)/g, '')
     .replace(/<\/?[a-z][a-z0-9_-]*(?:\s[^<>]*)?>/g, '')
     .trim();
 }
 
 function userText(rec: Record<string, unknown>): string | undefined {
-  if (rec.isMeta === true || rec.isCompactSummary === true) return;
+  if (rec.isMeta === true || rec.isCompactSummary === true || rec.toolUseResult ||
+      rec.sourceToolAssistantUUID || claudeInterrupted(rec)) return;
   const msg = rec.message as { content?: unknown } | undefined;
   if (!msg) return;
   const c = msg.content;
@@ -266,9 +276,9 @@ function userText(rec: Record<string, unknown>): string | undefined {
   if (typeof c === 'string') text = c;
   else if (Array.isArray(c)) {
     // Tool results also arrive as user records; only keep typed text.
-    if (c.some((b) => (b as { type?: string }).type === 'tool_result')) return;
+    if (c.some((b) => (b as Block)?.type === 'tool_result')) return;
     text = c
-      .filter((b) => (b as { type?: string }).type === 'text')
+      .filter((b) => (b as Block)?.type === 'text' && typeof (b as Block).text === 'string')
       .map((b) => (b as { text?: string }).text ?? '')
       .join('\n');
   }
@@ -282,7 +292,7 @@ function assistantText(rec: Record<string, unknown>): string | undefined {
   const c = (rec.message as { content?: unknown } | undefined)?.content;
   if (!Array.isArray(c)) return;
   const t = c
-    .filter((b) => (b as { type?: string }).type === 'text')
+    .filter((b) => (b as Block)?.type === 'text' && typeof (b as Block).text === 'string')
     .map((b) => (b as { text?: string }).text ?? '')
     .join('\n')
     .trim();
@@ -298,7 +308,9 @@ function childAgentId(session: Session) {
 
 // In the parent transcript a sidechain belongs to another conversation.
 // In a dedicated child log it is the conversation. Reject other agents' records.
-function ownRecord(record: Record<string, unknown>, agentId?: string) {
+function ownRecord(record: Record<string, unknown>, agentId?: string, session?: Session) {
+  if (session?.kind === 'main' && ((record.sessionId && record.sessionId !== session.nativeId) ||
+      record.agentId || record.isReplay || record.isReplayed || record.isHistory)) return false;
   if (!agentId) return record.isSidechain !== true;
   return record.agentId === undefined || record.agentId === agentId;
 }
@@ -471,23 +483,168 @@ async function childTranscripts(parents: Session[], since: number) {
   return {children,found};
 }
 
-async function readMessages(session: Session): Promise<ThreadMessage[]> {
-  if (!session.transcriptPath) return [];
-  const { tail } = await readHeadTail(session.transcriptPath, 0, 1024 * 1024);
+function publicActivity(name?: string): ClaudeProgress['activity'] {
+  switch (name) {
+    case 'Read': return 'reading';
+    case 'Edit': case 'MultiEdit': case 'Write': case 'NotebookEdit': return 'editing';
+    case 'Bash': return 'command';
+    case 'Glob': case 'Grep': return 'filesearch';
+    case 'WebFetch': case 'WebSearch': return 'search';
+    case 'Agent': case 'Task': return 'delegating';
+    default: return 'tool';
+  }
+}
+
+function isStop(row: Record<string, unknown>) {
+  return row.subtype === 'stop_hook_summary' || row.subtype === 'turn_duration';
+}
+
+interface ClaudeConversation {
+  messages: ThreadMessage[];
+  currentReply: boolean;
+  receiptAt?: number;
+  progress?: ClaudeProgress;
+  /** Current thread activity without evidence that it relates to this send. */
+  threadActivity?: ClaudeProgress;
+  superseded?: boolean;
+  structuredAt?: number;
+  structuredQuestion?: TurnQuestion;
+  nativePrompt?: boolean;
+}
+
+/** Read public messages and current activity from the same bounded snapshot.
+ * Only the matching send may promote a peer envelope to a visible "you" row.
+ * Tool arguments, tool output and private blocks never enter the result. */
+export async function readClaudeConversation(session: Session, pending?: {
+  at: number; digest: string; receiptAt?: number;
+}): Promise<ClaudeConversation | undefined> {
+  if (!session.transcriptPath) return;
+  const limit = 1024 * 1024;
+  const { tail, size } = await readHeadTail(session.transcriptPath, 0, limit);
+  const start = size > limit ? tail.indexOf('\n') : 0;
+  if (start < 0) return;
   const messages: ThreadMessage[] = [];
   const agentId = childAgentId(session);
-  for (const r of parseJsonLines(tail)) {
-    if (!ownRecord(r, agentId)) continue;
+  const now = Date.now();
+  let receiptAt: number | undefined;
+  let firstAt: number | undefined;
+  let promptAt: number | undefined;
+  let progress: ClaudeProgress | undefined;
+  let currentReply = false;
+  let wrap: {at:number; question:TurnQuestion} | undefined;
+  const forms = new Map<string, {at:number; question?:TurnQuestion; plan:boolean}>();
+  const tools = new Set<string>();
+  let lastAt = 0;
+  let peerAfterWrap = false;
+  for (const r of parseJsonLines(tail.slice(start))) {
+    if (!ownRecord(r, agentId, session)) continue;
+    const message = r.message as {role?: string; content?: unknown; stop_reason?: string | null} | undefined;
+    if (message?.role && message.role !== r.type) continue;
+    // Older clients omit the ID or use a different timestamp format. Preserve
+    // their plain messages without treating them as evidence for this send.
+    const verified = claudeRecordTime(session, r, now);
+    if (!verified && typeof r.timestamp === 'string' && Date.parse(r.timestamp) > now) continue;
+    const at = verified && verified >= lastAt ? verified : undefined;
+    firstAt ??= at;
+    const blocks: Block[] = Array.isArray(message?.content) ? message.content : [];
     if (r.type === 'user') {
-      const t = userText(r);
-      const at = typeof r.timestamp === 'string' && Date.parse(r.timestamp);
-      if (t) messages.push({ who: 'you', text: t, ...(at && { at }) });
+      if (at && claudeInterrupted(r)) {
+        tools.clear();
+        progress = {state:'interrupted', at};
+        lastAt = at;
+        continue;
+      }
+      const sent = pending && !receiptAt && (!pending.receiptAt || at === pending.receiptAt) &&
+        matchClaudeReceipt(r, at, pending.at, pending.digest);
+      const text = sent || userText(r);
+      const time = at ?? (session.kind !== 'main' && typeof r.timestamp === 'string' && Date.parse(r.timestamp));
+      if (text) messages.push({ who:'you', text, ...(time && {at:time}) });
+      if (text) currentReply = false;
+      if (!at) continue;
+      if (text) {
+        if (sent) receiptAt = at;
+        promptAt = at;
+        tools.clear();
+        wrap = undefined;
+        peerAfterWrap = false;
+        progress = {state:'received', at};
+        lastAt = at;
+      } else {
+        if (wrap && claudePeerMessage(r)) {
+          peerAfterWrap = true;
+          lastAt = at;
+        }
+        for (const b of blocks) {
+          if (b?.type !== 'tool_result' || !b.tool_use_id) continue;
+          if (!forms.delete(b.tool_use_id) && !tools.delete(b.tool_use_id)) continue;
+          progress = {state:'working', at};
+          lastAt = at;
+        }
+      }
     } else if (r.type === 'assistant') {
-      const t = assistantText(r);
-      if (t) messages.push({ who: 'thread', text: t });
+      if (r.isMeta) continue;
+      const text = assistantText(r);
+      if (text) {
+        messages.push({ who:'thread', text });
+        currentReply = !!at;
+      }
+      if (!at) continue;
+      if (peerAfterWrap && (text || blocks.some(b => b?.type === 'tool_use' && b.id))) {
+        wrap = undefined;
+        currentReply = !!text;
+        peerAfterWrap = false;
+      }
+      let activity: ClaudeProgress['activity'];
+      let hasTool = false;
+      for (const b of blocks) {
+        if (b?.type !== 'tool_use' || !b.id) continue;
+        hasTool = true;
+        if (b.name === 'AskUserQuestion' || b.name === 'ExitPlanMode') {
+          forms.set(b.id, {at, plan:b.name === 'ExitPlanMode', question:turnQuestion(b.input)});
+        } else if (b.name === WRAP_UP) {
+          const question = turnQuestion(b.input, true);
+          wrap = question ? {at, question} : undefined;
+          if (!question) progress = {state:'completed', at};
+        } else {
+          activity = publicActivity(b.name);
+          tools.add(b.id);
+        }
+      }
+      if (r.isApiErrorMessage || message?.stop_reason === 'refusal') progress = {state:'failed', at};
+      else if (activity) progress = {state:'working', activity, at};
+      else if (message?.stop_reason === 'end_turn') progress = {state:'completed', at};
+      else if (text) progress = message?.stop_reason === null || message?.stop_reason === 'tool_use'
+        ? {state:'working', activity:'reply', at} : {state:'completed', at};
+      else if (!hasTool) continue;
+      if (progress?.state === 'completed' || progress?.state === 'failed') tools.clear();
+      lastAt = at;
+    } else if (r.type === 'system' && at && progress?.state === 'working' && isStop(r)) {
+      progress = {state:'completed', at};
+      tools.clear();
+      lastAt = at;
     }
   }
-  return messages;
+  const outstanding = Array.from(forms.values());
+  const native = outstanding.findLast(form => form.plan) ?? outstanding.at(-1);
+  const structured = native ?? wrap;
+  // The coordinator holds a previously verified receipt for this exact target.
+  // Use it only when the entire bounded tail is newer, never for a missing or
+  // rewritten row inside the part we can still check.
+  if (pending?.receiptAt && !receiptAt && size > limit && firstAt &&
+      pending.receiptAt >= pending.at && firstAt > pending.receiptAt) receiptAt = pending.receiptAt;
+  const superseded = !!(pending && promptAt && promptAt > (receiptAt ?? pending.at));
+  if (pending && !receiptAt && !superseded && !native && !(structured && structured.at > pending.at)) {
+    const threadActivity = progress?.state === 'working' && progress.activity && progress.at > pending.at
+      ? progress : undefined;
+    return {messages, currentReply:!!threadActivity && currentReply, threadActivity};
+  }
+  if (structured) return {messages, currentReply, receiptAt, superseded, structuredAt:structured.at,
+    structuredQuestion:structured.question, nativePrompt:!!native};
+  return {messages, currentReply, receiptAt, superseded, progress};
+}
+
+async function readMessages(session: Session): Promise<ThreadMessage[]> {
+  return (await readClaudeConversation(session))?.messages ?? [];
 }
 
 export const claudeSource: SessionSource = {
@@ -544,53 +701,56 @@ export const claudeSource: SessionSource = {
     const desktop = await desktopRecords();
 
     const sessions: Session[] = [];
-    await Promise.all(
-      files.map(async ({ file, size, mtimeMs }) => {
-        const hit = cache.get(file);
-        let s = hit && hit.size === size && hit.mtimeMs === mtimeMs ? hit.session : undefined;
-        if (!s) {
-          try {
-            s = await parseTranscript(file, size, mtimeMs);
-          } catch {
-            s = undefined;
-          }
-          if (s) cache.set(file, { size, mtimeMs, session: s });
+    await pool(files, metadataConcurrency, async ({ file, size, mtimeMs }) => {
+      const hit = cache.get(file);
+      let s = hit && hit.size === size && hit.mtimeMs === mtimeMs ? hit.session : undefined;
+      if (!s) {
+        try {
+          s = await parseTranscript(file, size, mtimeMs);
+        } catch {
+          s = undefined;
         }
-        if (!s) return;
-        const l = live.get(s.nativeId);
-        const t = trails.get(file);
-        const dr = desktop.out.get(s.nativeId);
-        const spawnedBy = desktop.parents.get(s.nativeId);
-        const priorTo = !l?.alive && desktop.previous.get(s.nativeId);
-        // The side-chat mark can sit past what parseTranscript reads; the full read finds it.
-        const side = s.meta?.forkOf && t?.sideChat && s.kind === 'main' ? { kind: 'side' as const } : {};
-        sessions.push({
-          ...s,
-          ...side,
-          ...(t && t.seq.length > 1 ? { branches: t.seq, branchFrom: t.from } : {}),
-          // The desktop app's own record is what the thread is set to now; the transcript says what it last ran on.
-          ...(dr?.model ? { model: dr.model } : {}),
-          // Keep each lane independently addressable. Never route a reply via its parent.
-          ...(spawnedBy ? { parentId: 'claude:' + spawnedBy } : {}),
-          ...(dr || priorTo ? { meta: {
-            ...s.meta, desktopRecord: true,
-            ...(spawnedBy ? { desktopSpawn: true } : {}),
-            ...(priorTo ? { previousFor: 'claude:' + priorTo } : {}),
-            ...(dr?.model && dr.model !== s.model ? { observedModel: s.model ?? '' } : {}),
-          } } : {}),
-          ...(dr?.effort ? { effort: dr.effort } : {}),
-          ...((dr?.turns ?? t?.turns) ? { stats: { ...s.stats, turns: dr?.turns ?? t?.turns } } : {}),
-          live: !!l?.alive,
-          busy: !!l?.alive && l.status === 'busy',
-          waiting: l?.alive && l.status === 'waiting' ? waitingPhrase(l.waitingFor) : undefined,
-          title: l?.alive && l.name ? clip(l.name, 140)! : s.title,
-        });
-      }),
-    );
+        if (s) cache.set(file, { size, mtimeMs, session: s });
+      }
+      if (!s) return;
+      const l = live.get(s.nativeId);
+      const t = trails.get(file);
+      const dr = desktop.out.get(s.nativeId);
+      const spawnedBy = desktop.parents.get(s.nativeId);
+      const priorTo = !l?.alive && desktop.previous.get(s.nativeId);
+      // The side-chat mark can sit past what parseTranscript reads; the full read finds it.
+      const side = s.meta?.forkOf && t?.sideChat && s.kind === 'main' ? { kind: 'side' as const } : {};
+      sessions.push({
+        ...s,
+        ...side,
+        ...(t && t.seq.length > 1 ? { branches: t.seq, branchFrom: t.from } : {}),
+        // The desktop app's own record is what the thread is set to now; the transcript says what it last ran on.
+        ...(dr?.model ? { model: dr.model } : {}),
+        // Keep each lane independently addressable. Never route a reply via its parent.
+        ...(spawnedBy ? { parentId: 'claude:' + spawnedBy } : {}),
+        ...(dr || priorTo ? { meta: {
+          ...s.meta, desktopRecord: true,
+          ...(spawnedBy ? { desktopSpawn: true } : {}),
+          ...(priorTo ? { previousFor: 'claude:' + priorTo } : {}),
+          ...(dr?.model && dr.model !== s.model ? { observedModel: s.model ?? '' } : {}),
+        } } : {}),
+        ...(dr?.effort ? { effort: dr.effort } : {}),
+        ...((dr?.turns ?? t?.turns) ? { stats: { ...s.stats, turns: dr?.turns ?? t?.turns } } : {}),
+        live: !!l?.alive,
+        busy: !!l?.alive && l.status === 'busy',
+        waiting: l?.alive && l.status === 'waiting' ? waitingPhrase(l.waitingFor) : undefined,
+        title: l?.alive && l.name ? clip(l.name, 140)! : s.title,
+      });
+    });
     // Check the already-listed directory names before doing per-parent I/O.
     const parents = sessions.filter(s => s.transcriptPath && childRoots.has(s.transcriptPath.slice(0,-6)));
     const {children,found} = await childTranscripts(parents, ctx.since);
     sessions.push(...children);
+    // Use the actual scan before deduplication. A live or retained thread can be older
+    // than the window, and a moved thread can still own multiple transcript paths.
+    const scanned = new Set<string>();
+    for (const session of sessions) if (session.transcriptPath) scanned.add(session.transcriptPath);
+    for (const file of cache.keys()) if (!scanned.has(file)) cache.delete(file);
     const degraded: string[] = [];
     if (!liveReadable) degraded.push('live state');
     if (sessions.length >= 5 && !sessions.some((s) => s.reportedBranch)) degraded.push('branch');
@@ -608,7 +768,7 @@ export const claudeSource: SessionSource = {
     if (!session.transcriptPath) return;
     const limit=512 * 1024;
     const { tail, size } = await readHeadTail(session.transcriptPath, 0, limit);
-    const turn=claudeTurn(parseJsonLines(tail), childAgentId(session));
+    const turn=claudeTurn(parseJsonLines(tail), childAgentId(session), session);
     if (size>limit && !turn.lastAsk) turn.exchangeTruncated=true;
     return turn;
   },
@@ -632,7 +792,7 @@ type Block = { type?: string; id?: string; name?: string; text?: string; tool_us
  * Where a Claude conversation stands. A turn ends on an assistant message with
  * no tool call (or a stop record); a typed message starts the next one.
  */
-export function claudeTurn(recs: Record<string, unknown>[], agentId?: string): Turn {
+export function claudeTurn(recs: Record<string, unknown>[], agentId?: string, session?: Session): Turn {
   const turn: Turn = { open: false };
   const unknown = countUnknown('claude', recs);
   if (unknown) turn.unknown = unknown;
@@ -643,12 +803,19 @@ export function claudeTurn(recs: Record<string, unknown>[], agentId?: string): T
   let question: TurnQuestion | undefined;
   let replyAt: number | undefined;
   let open = false;
+  let peerAt: number | undefined;
+  const now = Date.now();
   for (const r of recs) {
-    if (!ownRecord(r, agentId)) continue;
+    if (!ownRecord(r, agentId, session)) continue;
     const at = typeof r.timestamp === 'string' ? Date.parse(r.timestamp) || undefined : undefined;
-    const content = (r.message as { content?: unknown } | undefined)?.content;
-    const blocks = (Array.isArray(content) ? content : []) as Block[];
+    const message = r.message as { content?: unknown; stop_reason?: string | null } | undefined;
+    const content = message?.content;
+    const blocks = (Array.isArray(content) ? content.filter(Boolean) : []) as Block[];
     if (r.type === 'user') {
+      if (claudeInterrupted(r)) {
+        open = false;
+        continue;
+      }
       for (const b of blocks) if (b.type === 'tool_result' && b.tool_use_id) pending.delete(b.tool_use_id);
       const raw = typeof content === 'string' ? content : blocks.map((b) => b.text ?? '').join('\n');
       const task = (r.toolUseResult as {backgroundTaskId?:unknown}|undefined)?.backgroundTaskId;
@@ -658,14 +825,29 @@ export function claudeTurn(recs: Record<string, unknown>[], agentId?: string): T
         if (id) background.delete(id);
       }
       const text = NOTICE.test(raw) ? undefined : userText(r);
-      if (!text) continue;
+      if (!text) {
+        // A peer delivery alone does not answer a desktop wrap-up. Wait for
+        // the next response from this conversation before retiring the ask.
+        if (question && session && claudePeerMessage(r)) {
+          const received = claudeRecordTime(session, r, now);
+          if (received && received >= (replyAt ?? 0)) peerAt = received;
+        }
+        continue;
+      }
       if (reply) turn.prior = { reply, question, at: replyAt };
       turn.lastAsk = text;
       turn.lastAskAt = at;
       reply = question = replyAt = undefined;
-      pending.clear();
+      peerAt = undefined;
+      for (const [id, call] of pending) {
+        if (call.tool !== 'AskUserQuestion' && call.tool !== 'ExitPlanMode') pending.delete(id);
+      }
       open = true;
     } else if (r.type === 'assistant') {
+      if (peerAt && session && !r.isMeta && (claudeRecordTime(session, r, now) ?? 0) >= peerAt &&
+          blocks.some(b => (b.type === 'text' && b.text) || (b.type === 'tool_use' && b.id))) {
+        question = reply = replyAt = peerAt = undefined;
+      }
       let text = '';
       let calls = false;
       for (const b of blocks) {
@@ -681,8 +863,9 @@ export function claudeTurn(recs: Record<string, unknown>[], agentId?: string): T
         replyAt = at;
       }
       // Text alone hands the turn back; a tool call or bare thinking means more is coming.
-      open = calls || !text.trim();
-    } else if (r.type === 'system' && (r.subtype === 'stop_hook_summary' || r.subtype === 'turn_duration')) {
+      open = calls || message?.stop_reason === null || message?.stop_reason === 'tool_use' ||
+        (!text.trim() && message?.stop_reason !== 'end_turn');
+    } else if (r.type === 'system' && isStop(r)) {
       open = false;
     }
   }

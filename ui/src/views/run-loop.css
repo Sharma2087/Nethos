@@ -97,8 +97,12 @@
 .rl-window .rl-list .rl-waiting {color:var(--ink-2);margin-top:4px}
 .rl-label,.rl-rule label:not(.rl-option) {display:grid;gap:4px;font-weight:500;min-width:0}
 .rl-label small {font-weight:400}
-.rl-goal-label {min-height:28px;margin-bottom:4px}
+.rl-goal-label {min-height:28px;margin-bottom:4px;row-gap:0}
+.rl-goal-label small {flex-basis:100%;margin:0 0 4px}
+.rl-goal-label small[role=alert] {color:var(--risk)}
+.rl-goal-label .rl-suggest-goal[aria-disabled=true] {cursor:progress;text-decoration:none}
 .rl-window .field {display:block;min-width:0;width:100%;line-height:1.45;min-height:36px;font-size:14px;font-weight:400}
+.rl-window .rl-goal-label + textarea.field {field-sizing:content;min-height:calc(2lh + 16px);max-height:min(240px,40dvh)}
 .rl-window textarea {resize:vertical}
 .rl-search {margin-top:8px}
 .rl-window .rl-list {margin:8px 0;max-height:176px;overflow:auto;overscroll-behavior:contain;padding:0 4px}
@@ -136,58 +140,39 @@
 .rl-actions {justify-content:start}
 .rl-actions:empty {display:none}
 
-.rl-route {font-size:13px;scroll-margin-block:16px}
-.rl-route > summary {font-weight:500;min-height:24px}
-.rl-route[open] > summary {margin-bottom:4px}
-.rl-route-flow {display:grid;gap:0}
+.rl-window > [hidden],.rl-window:has(.rl-example > .rlt-decision) .rl-help {display:none}
+.rl-window .rl-help {margin-left:auto;gap:6px;color:var(--ink-2);font-weight:500}
+.rl-window .rl-help:hover {color:var(--ink)}
+.rl-limits summary {font-size:13px;font-weight:500;padding-block:4px}
+.rl-limits .rl-label {margin-top:6px;font-size:13px}
+.rl-window .rl-intro p {margin-top:4px}
+.rl-intro strong,.rl-route-flow strong,.rl-current strong {font-weight:600;color:var(--ink)}
+.rl-route-flow {display:grid;gap:10px}
 .rl-route-flow > div {
-  position:relative;
   display:grid;
   grid-template-columns:16px minmax(0,1fr);
   gap:10px;
   align-items:start;
-  padding:8px 0;
   line-height:20px;
-  color:var(--ink-2);
 }
-.rl-route-flow .icon {margin-top:2px;color:var(--ink-2)}
-.rl-route-flow strong {font-weight:550;color:var(--ink)}
-.rl-route-flow > div + div::before {
-  content:'';
-  position:absolute;
-  left:7.5px;
-  bottom:calc(100% - 7px);
-  height:14px;
-  border-left:1px solid var(--line-strong);
-}
-.rl-route-flow .rl-route-branch {padding-left:28px}
-.rl-route-flow .rl-route-branch::before {
-  bottom:auto;
-  top:-7px;
-  height:24px;
-  width:16px;
-  border-bottom:1px solid var(--line-strong);
-  border-bottom-left-radius:6px;
-}
-.rl-route-flow .rl-route-branch:not(:last-child)::after {
-  content:'';
-  position:absolute;
-  left:7.5px;
-  inset-block:-7px 0;
-  border-left:1px solid var(--line-strong);
-}
-.rl-route-flow .rl-route-branch .icon {color:var(--live)}
-.rl-route-flow .rl-route-branch:last-child .icon {color:var(--warn)}
+.rl-route-flow .icon {margin-top:2px;color:var(--live)}
+.rl-route-flow .rl-hold .icon {color:var(--warn)}
 .rl-window .rl-route-flow small {font-size:13px;line-height:1.5;color:var(--ink-2)}
-.rl-route .rlt-decision {font-size:14px}
-.rl-route[data-example] > summary,
-.rl-main:has(> .rl-fold .rl-route[data-example]) > :not(.rl-fold:has(.rl-route[data-example])),
-.rl-fold:has(.rl-route[data-example]) > summary,
-:is(.rl-summary,.rl-setup):has(> .rl-route[data-example]) > :not(.rl-route),
-.rl-window:has(.rl-route[data-example]) > footer {display:none}
-.rl-window :is(.rl-setup,.rl-summary) > .rl-route[data-example] {margin:0}
+.rl-current {border-block:1px solid var(--line);font-size:13px}
+.rl-current summary {padding-block:10px}
+.rl-current summary span {display:inline-block;margin-left:12px;font-size:12px}
+.rl-current p {padding:0 0 10px}
+.rl-window .rl-example > p {margin:2px 0 0;font-size:13px}
+.rl-route:not(:has(.rlt-decision)) {padding-bottom:10px}
+.rl-route:not(:has(.rlt-decision)) > * + * {margin-top:12px}
+.rl-example .rlt-open {padding-block:8px}
+.rl-example .rlt-open::after {top:15px}
+.rl-example .rlt-events > li:not(:last-child) .rlt-open::before {top:25px;bottom:-10px}
 @media(max-width:520px) {
   .rl-window {width:calc(100vw - 16px);max-height:calc(100dvh - 16px)}
+  .rl-window > header {gap:4px}
+  .rl-window > header button {padding-inline:5px}
+  .rl-window > header .rl-help svg {display:none}
   .rl-main,.rl-window > :is(header,footer) {padding:12px 16px}
   .rl-window > footer small {flex-basis:100%}
   .rl-pair {grid-template-columns:1fr}

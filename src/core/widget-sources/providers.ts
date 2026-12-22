@@ -12,25 +12,46 @@ import { looksReadOnly } from '../follow/claude';
 import { validateJiraLookup } from '../follow/jira-directory';
 import { cursorLoopBinary } from '../loops/providers';
 import { parseMcpList } from '../tools';
-import { hostTimeout, listOutput, withCodexTools, type CodexToolRequest } from './provider-rpc';
-import { canonical, object, supportedWidgetInput, validateWidgetArguments } from './provider-schema';
+import { CodexSourceError, hostTimeout, listOutput, withCodexTools, type CodexToolRequest } from './provider-rpc';
+import { canonical, object, outputFields, supportedWidgetInput, validateWidgetArguments } from './provider-schema';
 import { countTaskPages } from './pages';
 import type { TaskBinding, TaskCounts } from './types';
 
 export type WidgetHost = 'codex' | 'claude' | 'cursor' | 'hub';
 export interface WidgetToolRef { provider: WidgetHost; server: string; tool: string; fingerprint: string }
 export interface WidgetSourceTool extends WidgetToolRef {
+  outputFields?:string[];
+  service?: import('../tools-discovery').DetectedService;
+  sourceServer?: string;
   description: string;
   inputSchema: Record<string, unknown>;
   callable: boolean;
   reason?: string;
 }
-export interface WidgetInventory { provider: WidgetHost; tools: WidgetSourceTool[]; servers: string[]; message?: string }
+export interface WidgetInventory {
+  connectedServers?:string[];
+  defaults?: import('../tool-hub/defaults').ProjectDefaults;
+  provider: WidgetHost;
+  tools: WidgetSourceTool[];
+  servers: string[];
+  message?: string;
+  complete?: boolean;
+  /** Last completed discovery for the project widget picker, in epoch milliseconds. */
+  checkedAt?: number;
+}
 const nativeName = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,191}$/;
-const catalogOnly = (provider: WidgetHost) =>
-  (provider === 'claude' ? 'Claude Code' : 'Cursor') + ' can list connections here. For a live tracker, connect the same source in Codex or use a direct integration.';
 
-function resolveHost(provider: WidgetHost, injected?: string) {
+/** Both catalogs must also have an explicit read-only annotation. Keep the
+ * existing checks for mutations and outbound operations on aggregation verbs. */
+export function widgetReadName(name:string) {
+  const words=name.replace(/([a-z0-9])([A-Z])/g,'$1_$2').replace(/[.-]|__+/g,'_');
+  return looksReadOnly(words.replace(/(^|_)(?:count|aggregate)(?=_|$)/i,'$1read')) &&
+    !/credential|password|private[_-]?key|secret|access[_-]?token/i.test(name);
+}
+const catalogOnly = (provider: WidgetHost) =>
+  'Choose a connection to import a JSON result from ' + (provider === 'claude' ? 'Claude Code' : 'Cursor') + '. For live updates, use Codex or Tools hub.';
+
+export function resolveHost(provider: WidgetHost, injected?: string) {
   const binary = injected ?? (provider === 'claude' ? claudeBinary() : provider === 'cursor' ? cursorLoopBinary() : codexBinary());
   if (!binary) throw new Error('The selected host CLI was not found. Check its path in Settings.');
   // Scratch data must never launch a real user's CLI or contact a configured account.
@@ -53,7 +74,7 @@ function sourceTool(server: Record<string, unknown>, tool: Record<string, unknow
     schema, tool.outputSchema, annotations, tool.description];
   let reason: string | undefined;
   if (server.runtimeStatus !== 'connected' || server.authStatus === 'notLoggedIn' || server.toolsError) reason = 'Check this connection in Codex and retry.';
-  else if (!looksReadOnly(name.replace(/\.|__+/g, '_')) || /credential|password|private[_-]?key|secret|access[_-]?token/i.test(name) ||
+  else if (!widgetReadName(name) ||
       annotations.readOnlyHint !== true || annotations.destructiveHint === true)
     reason = 'This tool does not declare a supported read-only operation.';
   else if (!supportedWidgetInput(schema)) reason = 'This tool uses inputs the widget cannot safely validate.';
@@ -64,7 +85,8 @@ function sourceTool(server: Record<string, unknown>, tool: Record<string, unknow
     try { fingerprint = createHash('sha256').update(canonical(identity)).digest('hex'); }
     catch { reason = 'This tool description exceeds the supported nesting limit.'; }
   }
-  return { ...id, fingerprint, description: typeof tool.description === 'string' ? tool.description.slice(0, 500) : '',
+  const fields=reason ? undefined : outputFields(tool.outputSchema);
+  return { ...id, fingerprint, ...(fields && {outputFields:fields}), description: typeof tool.description === 'string' ? tool.description.slice(0, 500) : '',
     inputSchema: reason ? {} : schema, callable: !reason, ...(reason ? { reason } : {}) };
 }
 
@@ -100,17 +122,25 @@ async function catalogPages(request: CodexToolRequest, threadId: string, serverN
     if (cursor && (cursor.length > 4096 || seenCursors.has(cursor) || seenCursors.size >= 16)) throw new Error('Codex returned an incomplete tool catalog. Retry discovery.');
     if (cursor) seenCursors.add(cursor);
   } while (cursor);
-  const message = disconnected ? 'Some connections are still starting or need attention in Codex. Refresh after checking them.' :
+  const message = starting ? 'Some Codex connections are still starting. Refresh in a moment.' :
+    disconnected ? 'Some connections need attention in Codex. Check their sign-in and retry.' :
     !tools.some(t => t.callable) ? 'No supported read-only tools were available in this Codex workspace.' : undefined;
-  return { starting, catalog: { provider: 'codex' as const, servers: [...servers], tools, ...(message ? { message } : {}) } };
+  return { starting, catalog: { provider: 'codex' as const, servers: [...servers], tools, complete: !starting, ...(message ? { message } : {}) } };
 }
 
-async function codexInventory(request: CodexToolRequest, threadId: string, signal: AbortSignal, serverName?: string, inspect?: Inspect): Promise<WidgetInventory> {
+type CatalogClock = { now(): number; pause(ms: number, signal: AbortSignal): Promise<void> };
+const catalogClock: CatalogClock = { now: Date.now, pause: async (ms, signal) => { await wait(ms, undefined, { signal }); } };
+/** One bounded startup wait, on the same thread, leaving time for the approved read.
+ * The clock is injectable for fixtures; it is never supplied by HTTP input. */
+export async function codexInventory(request: CodexToolRequest, threadId: string, signal: AbortSignal, serverName?: string, inspect?: Inspect,
+  clock: CatalogClock = catalogClock): Promise<WidgetInventory> {
+  const until = clock.now() + 20_000;
   let page = await catalogPages(request, threadId, serverName, inspect);
   // Reopening the thread would reset its MCP handshakes.
-  for (const delay of [300, 700, 1500]) {
-    if (!page.starting) break;
-    try { await wait(delay, undefined, { signal }); } catch { throw new Error('The source check was cancelled or timed out.'); }
+  for (let attempt = 0; page.starting && clock.now() < until && attempt < 32; attempt++) {
+    const delay = Math.min(attempt === 0 ? 300 : attempt === 1 ? 700 : 1500, until - clock.now());
+    try { signal.throwIfAborted(); await clock.pause(delay, signal); signal.throwIfAborted(); }
+    catch { throw new CodexSourceError('timeout', 'The source check was cancelled or timed out.'); }
     page = await catalogPages(request, threadId, serverName, inspect);
   }
   return page.catalog;
@@ -147,7 +177,7 @@ async function cursorInventory(binary: string, cwd: string, signal: AbortSignal)
     }
   }
   const message = incomplete ? 'Some Cursor tools could not be listed. ' + guidance : guidance;
-  return { provider:'cursor', servers, tools, message };
+  return { provider:'cursor', servers, tools, message, complete: !incomplete };
 }
 
 /** Optional binary is for isolated protocol fixtures. Never bind it from HTTP input. */
@@ -158,9 +188,10 @@ export async function discoverWidgetTools(provider: WidgetHost, cwd: string, sig
   const deadline = hostTimeout(signal);
   if (provider === 'cursor') return cursorInventory(binary, workspace, deadline);
   if (provider === 'claude') {
-    const result = await listOutput(binary, ['mcp','list'], workspace, deadline);
-    const servers = parseMcpList(result).map(s => s.name).filter(s => /^[\w. :()-]{1,192}$/.test(s));
-    return { provider, servers: [...new Set(servers)], tools: [], message: catalogOnly(provider) };
+    const result = await listOutput(binary, ['mcp','list'], workspace, deadline, 'claude');
+    const rows = parseMcpList(result).filter(s => /^[\w. :()-]{1,192}$/.test(s.name));
+    const servers = [...new Set(rows.map(s=>s.name))];
+    return { provider, servers, connectedServers:rows.filter(s=>s.state==='connected').map(s=>s.name), tools: [], message: catalogOnly(provider) };
   }
   return withCodexTools(binary, workspace, deadline, (request, id) => codexInventory(request, id, deadline));
 }
@@ -182,8 +213,9 @@ function toolPayload(result: Record<string, unknown>) {
 /** Read a bounded group of named operations in the same project and host session.
  * The caller provides the allowlist. No renderer-supplied method names or raw RPC. */
 export async function withInboxReads<T>(cwd: string, names: string[], pins: Record<string,string> | undefined,
-  visit: (read: (name: string, args: Record<string,unknown>) => Promise<unknown>, fingerprints: Record<string,string>) => Promise<T>, optional:string[] = []): Promise<T> {
-  const deadline = hostTimeout();
+  visit: (read: (name: string, args: Record<string,unknown>) => Promise<unknown>, fingerprints: Record<string,string>,
+    supports: (name: string, field: string) => boolean) => Promise<T>, optional:string[] = [], signal?: AbortSignal): Promise<T> {
+  const deadline = hostTimeout(signal);
   return withCodexTools(resolveHost('codex'), realpathSync(cwd), deadline, async (request, threadId) => {
     const inventory = await codexInventory(request, threadId, deadline, 'codex_apps');
     const fingerprints: Record<string,string> = {};
@@ -216,7 +248,10 @@ export async function withInboxReads<T>(cwd: string, names: string[], pins: Reco
         if (name.startsWith('atlassian.')) throw new Error('Codex could not read Jira. Check the site, project key and issue access.');
       }
       return toolPayload(result);
-    }, fingerprints);
+    }, fingerprints, (name, field) => {
+      const tool = inventory.tools.find(t => t.server === 'codex_apps' && t.tool === name && t.callable);
+      return names.includes(name) && object(tool?.inputSchema.properties) && Object.hasOwn(tool.inputSchema.properties, field);
+    });
   });
 }
 
@@ -271,9 +306,9 @@ async function withReviewedTool<T>(ref: WidgetToolRef, cwd: string, signal: Abor
   return withCodexTools(binary, realpathSync(cwd), deadline, async (request, threadId) => {
     const inventory = await codexInventory(request, threadId, deadline, ref.server);
     const tool = inventory.tools.find(t => t.server === ref.server && t.tool === ref.tool);
-    if (!tool) throw new Error('The saved tool is unavailable. Check its host connection.');
+    if (!tool) throw new Error('The saved tool is unavailable. Check its connection and refresh the tool list.');
     if (!tool.callable) throw new Error(tool.reason);
-    if (tool.fingerprint !== ref.fingerprint) throw new Error('The source changed. Select the tool again and review its fields.');
+    if (tool.fingerprint !== ref.fingerprint) throw new Error('The source changed. Refresh the tool list and review the fields again.');
     return visit(tool.inputSchema, async args => {
       validateWidgetArguments(args, tool.inputSchema);
       const result = await request('mcpServer/tool/call', { threadId, server: tool.server, tool: tool.tool, arguments: args });
@@ -316,7 +351,7 @@ export async function withCodexChecks<T>(cwd: string, visit: (
       const name = String(tool.name);
       const key = server.name + '/' + name;
       options.delete(key);
-      if (!/^(?:(?:gitlab[._])?(?:list_pipelines|list_project_pipelines|get_project|list_branches|list_merge_requests|get_merge_request|get_pipeline|list_work_items)|(?:github[._])?(?:actions_list|list_workflow_runs|fetch_commit_workflow_runs|get_repo|list_issues))$/.test(name)
+      if (!/^(?:(?:gitlab[._])?(?:list_pipelines|list_project_pipelines|get_project|get_current_user|list_branches|list_merge_requests|get_merge_request|get_pipeline|list_work_items)|(?:github[._])?(?:actions_list|list_workflow_runs|fetch_commit_workflow_runs|get_repo|list_issues))$/.test(name)
         || server.runtimeStatus !== 'connected' || server.authStatus === 'notLoggedIn' || server.toolsError
         || !object(tool.annotations) || tool.annotations.readOnlyHint !== true || tool.annotations.destructiveHint === true
         || !object(tool.inputSchema) || !supportedWidgetInput(tool.inputSchema)) return;

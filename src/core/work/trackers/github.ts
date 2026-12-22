@@ -54,7 +54,7 @@ export function githubRepo(url: string, host = 'github.com'): string | undefined
 export interface GitHubSource {
   repo?: string;
   via?: Access['via'];
-  choices: {repo:string; via:Access['via']}[];
+  choices: {repo:string; via:Access['via']; implicit?:boolean; address?:string}[];
   target?: CiTarget;
   route?: Access;
   shared?: boolean;
@@ -98,7 +98,8 @@ export function githubSource(project: Project, config: TrackerConfig, routes = h
     repo: selected?.repo ?? (repo || undefined),
     via: selected?.access.via ?? (repo ? 'direct' : undefined),
     route: selected?.access,
-    choices: available.map(row=>({repo:row.repo,via:row.access.via})),
+    choices: available.map(row=>({repo:row.repo,via:row.access.via,implicit:row.access.implicit,
+      address:row.target && api===githubApi(host) ? row.target.host+'/'+row.target.project : undefined})),
     target: selected?.target && api === githubApi(host) ? selected.target : undefined,
     version: routes.version(project),
   };

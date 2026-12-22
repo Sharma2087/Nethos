@@ -10,6 +10,7 @@ import { git, run } from '../util';
 import { freshStatus } from '../status';
 import type { Session } from '../types';
 import { childEnv, claudeBinary, claudeError, codexBinary } from '../agent/cli';
+import { modelUsage } from '../agent/usage';
 
 /**
  * Getting an answer to a thread. Sending from
@@ -197,16 +198,22 @@ export function replyArgs(s: Pick<Session, 'tool' | 'nativeId' | 'model' | 'effo
 }
 
 /** Start the thread's next turn with `text`. Resolves once it is running, or with the error if it fails at once. */
-export function sendReply(s: Session, text: string, logFile: string, choice: ReplyChoice = {}): Promise<{ ok: boolean; error?: string }> {
+export function sendReply(s: Session, text: string, logFile: string, choice: ReplyChoice = {}, purpose: 'Thread continuation'|'Loop continuation' = 'Thread continuation'): Promise<{ ok: boolean; error?: string }> {
   const bin = directBinary(s);
   if (!bin) return Promise.resolve({ ok: false, error: `${APP[s.tool]} CLI not found` });
   const args = replyArgs(s, choice);
+  const modelFlag = args.indexOf(s.tool === 'claude' ? '--model' : '-m');
   const out = openSync(logFile, 'a', 0o600);
   const child = (() => {
     try {
       return spawn(bin, args, { cwd: s.worktreePath ?? s.cwd, env: childEnv(bin), stdio: ['pipe', out, out], detached: true });
     } finally { closeSync(out); }
   })();
+  // Only this direct CLI invocation is attributable. A queue receipt or a session's cumulative
+  // usage cannot tell us whether the message started a turn or how much it cost.
+  child.once('close', code => modelUsage.record({
+    provider:s.tool+'-cli', purpose, model:modelFlag >= 0 ? args[modelFlag+1] : undefined, failed:code !== 0,
+  }));
   return new Promise((resolve) => {
     // A turn that survives this long has started; it carries on detached and shows up in the transcript.
     const started = setTimeout(() => {

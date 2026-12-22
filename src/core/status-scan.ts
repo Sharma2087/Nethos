@@ -24,6 +24,11 @@ export class StatusScan {
   private cache = new Map<string, { key: string; turn: Turn }>();
   constructor(private file = path.join(DATA_DIR, 'coord', 'thread-status-v1.json')) {}
 
+  /** Drop only the next scan's lookup. The current observation and last good status stay intact. */
+  turnCached(id: string, release = false): boolean {
+    return release ? this.cache.delete(id) : this.cache.has(id);
+  }
+
   async publish(sessions: Session[], health: SourceHealth[], now: number, since: number, lookbackMs: number, scanMs: number = STATUS_LIMITS.scanMs): Promise<void> {
     if (!this.previous) {
       let rows: Saved[] = [];

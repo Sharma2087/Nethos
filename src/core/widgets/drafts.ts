@@ -16,6 +16,7 @@ export interface DesignJob {
   usedReferences?: true;
   sourceReceipt?:string; previous?:WidgetSpec; expected?:WidgetSpec; choice?:DesignerChoice;
   answer?:DraftAnswer; prior?:WidgetResult; error?:string; choices?:string[];
+  suggestion?:DesignQuestion['suggestion'];
   background:boolean; seen:boolean;
 }
 export type DesignRequest = Pick<DesignJob,'id'|'ask'|'place'|'previous'|'expected'|'choice'|'sourceReceipt'> & {
@@ -75,6 +76,7 @@ export class DesignDrafts {
       throw Error('Describe the chart in up to 400 characters.');
     if (r.place && r.place.length > 1000 || [r.previous,r.expected].some(s => s !== undefined &&
       (!s || typeof s !== 'object' || typeof s.id !== 'string' || !Array.isArray(s.projects) || s.place !== r.place))) throw Error('Open the widget in its original scope.');
+    if ([r.previous, r.expected].some(s => s?.activity || s?.kind === 'activity')) throw Error('Edit message filters in the widget.');
     if ([r.previous, r.expected].some(s => s?.kind === 'snapshot' || s?.localTable !== undefined))
       throw Error('File snapshots stay local. Edit the view or import new data.');
     if (r.choice && (!['claude-cli','codex-cli'].includes(r.choice.provider) || r.choice.model !== undefined && typeof r.choice.model !== 'string')) throw Error('Choose a supported designer.');
@@ -113,7 +115,10 @@ export class DesignDrafts {
       j.state='ready';
     } catch (e) {
       if (controller.signal.aborted || this.jobs.get(j.id) !== j) return;
-      if (e instanceof DesignQuestion) j.choices=e.choices;
+      if (e instanceof DesignQuestion) {
+        if (e.suggestion) j.suggestion=e.suggestion;
+        else j.choices=e.choices;
+      }
       j.error = String((e as Error).message).slice(0,600);
       j.state='attention';
     } finally {this.controllers.delete(j.id);}
@@ -145,7 +150,7 @@ export class DesignDrafts {
   }
   saved(id:string,widgetId:string) {
     const job = this.jobs.get(id);
-    if (job?.answer?.result.spec.id === widgetId) {this.drop(id);this.commit();}
+    if (job?.suggestion || job?.answer?.result.spec.id === widgetId) {this.drop(id);this.commit();}
   }
   stop() {for (const controller of this.controllers.values()) controller.abort();}
 }

@@ -62,45 +62,43 @@ function BranchPipelines({
       </div>
     );
   }
-  if (!results.length) return <div className="muted">No ready or in-progress branches with pipelines.</div>;
+  if (!results.length) return <div className="muted">No branch results yet. Open a branch to review its checks.</div>;
   const rows = results.filter((x) => !x.error);
   const issues = new Set(results.flatMap((x) => x.error ? [(x.label || 'Direct') + ' · ' + x.error] : []));
   const issuesView = [...issues].map((issue) => <div key={issue} role="status" className="muted">{issue}</div>);
   if (!rows.length) return <>{issuesView}</>;
-  const failing = rows.filter((r) => !r.stale && r.verdict === 'failing');
+  const counts = new Map<string,number>();
+  for (const row of rows) {
+    const state = !row.pushed || row.stale || row.verdict === 'none' || row.verdict === 'unknown' ? 'unverified' : row.verdict;
+    counts.set(state,(counts.get(state) ?? 0) + 1);
+  }
   return (
     <div className="health-branches">
       {issuesView}
       <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-        {rows.filter((r) => !r.stale && r.verdict === 'passing').length} passing · {failing.length} failing ·{' '}
-        {rows.filter((r) => r.stale).length} older runs
+        {[...counts].map(([state,n]) => n + ' ' + state).join(' · ')}
       </div>
       {rows.map((r) => (
-        <div key={`${r.branch}:${r.label}`} className="bci-row">
+        <div key={`${r.branch}:${r.address ?? r.label}`} className="bci-row">
           <button className="bci-branch" onClick={() => open(r.branch)}>
             <span
-              className={`run ${r.verdict === 'passing' ? 'success' : r.verdict === 'failing' ? 'failed' : r.verdict === 'running' ? 'running' : 'other'}`}
+              className={`run ${r.stale || !r.pushed ? 'other' : r.verdict === 'passing' ? 'success' : r.verdict === 'failing' ? 'failed' : r.verdict === 'running' ? 'running' : 'other'}`}
             >
-              {r.verdict === 'passing' ? '✓' : r.verdict === 'failing' ? '✕' : r.verdict === 'running' ? '…' : '·'}
+              {r.stale || !r.pushed ? '·' : r.verdict === 'passing' ? '✓' : r.verdict === 'failing' ? '✕' : r.verdict === 'running' ? '…' : '·'}
             </span>
             <span className="mono bci-name">{r.branch}</span>
             <span className="muted">{r.label?.replace(/ Actions$/, '')}</span>
             <span className="bci-what" title={r.comparisonIssue}>
-              {r.verdict === 'failing'
+              {!r.pushed ? 'No matching fetched commit' : r.stale ? 'Only an older run' : r.verdict === 'failing'
                 ? r.comparisonIssue ? 'Failed · ' + r.comparisonIssue : !r.failing.length
                   ? 'Failed'
                   : r.newHere.length
                     ? `${r.newHere.length} new: ${r.newHere.slice(0, 2).join(', ')}${r.newHere.length > 2 ? ', …' : ''}${r.sameAsBase.length ? ` · ${r.sameAsBase.length} same as base` : ''}`
                     : `same ${r.unit} as base: ${r.sameAsBase.slice(0, 2).join(', ')}`
-                : r.verdict === 'none'
-                  ? r.pushed
-                    ? 'no pipeline for this commit'
-                    : 'not pushed'
-                  : r.verdict}
-              {r.stale ? ' (older commit)' : ''}
+                : r.verdict === 'none' ? 'No run for this commit' : r.verdict}
             </span>
           </button>
-          {r.url && (
+          {r.url && r.pushed && !r.stale && (
             <a className="muted" href={r.url} target="_blank" rel="noreferrer" aria-label={'Open pipeline for ' + r.branch}>
               Open pipeline
             </a>
@@ -196,7 +194,8 @@ export function HealthView({
   const h = health;
   const dirty = h.checkout?.dirty || 0;
   const checkout = h.checkout?.branch;
-  const direct = h.ci.some((c) => c.connected && (!c.access || c.access.via === 'direct'));
+  const hasBranchChecks = h.ci.some(c => !c.access?.noPipelines && c.access?.via !== 'local' &&
+    (c.connected || c.access?.via === 'claude' || c.access?.via === 'codex'));
   return (
     <div className="project-health">
       <HealthSources
@@ -221,9 +220,9 @@ export function HealthView({
         {h.sync.length > 0 && <span>{h.fetchedAt ? 'Fetched ' + since(h.fetchedAt) : 'No recorded fetch'}</span>}
       </div>
       <TargetHistory health={h} localDetails/>
-      {direct && (
+      {hasBranchChecks && (
         <details className="health-waiting" onToggle={(e) => toggleBranches(e.currentTarget.open)}>
-          <summary>Open branch checks · Direct</summary>
+          <summary>Open branch checks</summary>
           {showBranches && <BranchPipelines project={project} open={open} checkedAt={h.checkedAt} />}
         </details>
       )}

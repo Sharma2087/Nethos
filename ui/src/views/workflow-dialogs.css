@@ -21,6 +21,13 @@
 .workflow-dialog p { margin: 10px 0; line-height: 1.45; }
 .workflow-check { display: flex; align-items: center; gap: 6px; margin: 11px 0; }
 .workflow-dialog-actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-top: 16px; }
+.question-comparison { font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
+.question-comparison > p:first-child { font-weight:550; }
+.question-comparison .workflow-dialog-actions { justify-content:flex-end; }
+.question-comparison :is(.muted, details) { font-size:13px; color:var(--ink-2); }
+.compared-branch { padding:10px 0; border-top:1px solid var(--line); }
+.compared-branch .link-quiet { display:flex; align-items:center; gap:4px; min-height:26px; max-width:100%; color:var(--ink); }
+.compared-branch summary { cursor:pointer; padding-top:4px; }
 .workflow-draft-note { display: flex; align-items: center; gap: 8px; margin-block: 6px; }
 .workflow-draft-note span { flex: 1; overflow-wrap: anywhere; }
 .workflow-run-details > summary { color: var(--ink-2); cursor: pointer; padding: 7px 0; }

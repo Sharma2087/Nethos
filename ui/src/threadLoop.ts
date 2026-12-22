@@ -2,8 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 import type { RunMember } from '../../src/core/loops/run-types';
+import type { ThreadDetail } from '../../src/core/coord/types';
 
-export type LoopTarget = { thread:string; branch?:string };
+export type LoopTarget = {
+  thread:string; branch?:string; identity?:string; updatedAt?:number;
+  suggestionProvider?:ThreadDetail['suggestionProvider'];
+};
 export type LoopPicker = 'thread' | 'branch' | 'branches' | 'selected';
 
 /** A branch is a shortcut for selecting the threads in this scan. Never send a

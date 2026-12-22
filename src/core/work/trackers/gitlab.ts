@@ -13,7 +13,8 @@ import type { Tracker, TrackerConfig, TrackerContext, TrackerFeature, TrackerTic
 export interface GitLabSource {
   repo?: string;
   via?: Access['via'];
-  choices: { repo: string; via: Access['via'] }[];
+  implicit?: boolean;
+  choices: { repo: string; via: Access['via']; implicit?: boolean }[];
   target?: CiTarget;
   route?: Access;
   version: number;
@@ -27,8 +28,8 @@ export function gitlabSource(project: TrackerContext['project'], config: Tracker
   const selected = config.repository ? rows.find(r => r.repo === config.repository) :
     preferredRepository(rows, r => r.route) ?? (rows.length === 1 ? rows[0] : undefined);
   return {
-    ...selected, via: selected?.route.via, version: routes.version(project),
-    choices: rows.map(({ repo, route }) => ({ repo, via: route.via })),
+    ...selected, via: selected?.route.via, implicit: selected?.route.implicit, version: routes.version(project),
+    choices: rows.map(({ repo, route }) => ({ repo, via: route.via, implicit: route.implicit })),
   };
 }
 
@@ -126,7 +127,8 @@ async function collect(ctx: TrackerContext) {
     ? 'Choose a GitLab repository in Plan → Trackers.' : 'This project has no GitLab remote.');
   if (ctx.gitlab && (ctx.gitlab.version !== current.version || ctx.gitlab.repo !== current.repo ||
     ctx.gitlab.route?.id !== route.id)) throw new GitLabReadError('GitLab access changed. Refresh GitLab Issues.');
-  if (route.via === 'local') throw new GitLabReadError('Choose a GitLab source in Connected tools to read issues.');
+  if (route.implicit || route.via === 'local')
+    throw new GitLabReadError('Choose a GitLab source in Trackers or Connected tools to read issues.');
   if (route.via === 'claude' && ctx.explicit !== true)
     throw new GitLabReadError('Refresh GitLab Issues to read this project through Claude.');
   return withGitLabSource(ctx.project, target, route, get => readGitLabIssues(ctx, target, route.via, get));

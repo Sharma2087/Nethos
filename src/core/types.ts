@@ -210,9 +210,11 @@ export interface Signal {
 }
 
 export interface Project {
+  /** Git state is unavailable; retained identity and threads are still valid. */
+  access?: { state: 'blocked'; lastReadAt?: number };
   mergePriority?: import('./merge-priority').MergePriority;
   missingThreads?: { id: string; title: string; tool: ToolId; identity: string; mode: 'kept' | 'stopped' }[];
-  /** The repo's common git dir; `def:<id>` for a project of yours with no repository. */
+  /** The common Git dir, `def:<id>` for a custom project without Git, or `folder:<path>` for a detected folder. */
   id: string;
   name: string;
   /** Names its files under DATA_DIR (plan, coordinator, notes); follows the repository, not the display name. */
@@ -236,8 +238,9 @@ export interface Project {
   lastActivityAt: number;
   /** Set when this repo is another clone of a project with the same remote. */
   group?: string;
-  /** Set for a project you defined (its id in settings) and the folders it covers. */
+  /** Set for a project you defined (its id in settings). */
   def?: string;
+  /** Folders covered by a custom project or a detected workspace. */
   folders?: string[];
   /** Branches that landed on the base branch in the window, newest first. */
   landed?: Landed[];
@@ -257,6 +260,8 @@ export interface FolderInfo {
 }
 
 export interface SourceHealth {
+  /** Optional executable discovery, independent of thread storage and account sign-in. */
+  cli?: import('./agent/cli-discovery').CliSource;
   unknownUpdate?: boolean;
   unknown?: import('./sources/unknown-records').UnknownRecords;
   tool: ToolId;
@@ -276,14 +281,21 @@ export interface SourceHealth {
   second?: { checked: number; differed: number };
 }
 
+export interface FolderAccessIssue {
+  path: string;
+  code: 'EPERM' | 'EACCES';
+  operation: 'read' | 'stat' | 'realpath';
+}
+
 export interface Snapshot {
+  accessIssues?: FolderAccessIssue[];
   generatedAt: number;
   windowDays: number;
   projects: Project[];
   /** Every folder the tools work in, for mapping projects. */
   folders: FolderInfo[];
   sessions: Session[];
-  /** Sessions whose cwd isn't inside any git repository. */
+  /** Sessions without an explicit project, repository or eligible workspace folder. */
   unassigned: string[];
   sources: SourceHealth[];
   durationMs: number;
@@ -291,6 +303,7 @@ export interface Snapshot {
 
 /** Light per-project summary for the sidebar. */
 export interface ProjectSummary {
+  access?: Project['access'];
   /** Observation times of currently working main threads, used to age a cached view. */
   workingSeenAt?: number[];
   id: string;

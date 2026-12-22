@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import type { DetectedService } from '../tools-discovery';
+import type { ActivityEvent } from '../widget-sources/activity';
+import type { ProjectDefaults } from './defaults';
 import type { TaskBinding, TaskCounts } from '../widget-sources/types';
 export type Provider = 'gmail' | 'linear' | 'mcp' | 'claude' | 'codex';
 export interface Scope {
@@ -64,7 +67,9 @@ export interface Catalog {
 }
 export interface HubRequest {
   project: string;
-  action: 'list' | 'discover' | 'cancel' | 'save' | 'update' | 'remove' | 'read';
+  action: 'list' | 'discover' | 'cancel' | 'save' | 'update' | 'remove' | 'read' | 'default';
+  service?: DetectedService;
+  route?: string;
   draft?: Draft;
   ticket?: string;
   choice?: number;
@@ -75,11 +80,14 @@ export interface HubRequest {
   revision?: number;
 }
 export interface HubView {
+  defaults?: ProjectDefaults;
   connections: Connection[];
   catalog?: Catalog;
   preview?: { id: string; summary: string; lines: string[] };
 }
 export interface Adapter {
+  activity?: (scope:Scope, connection:Connection, credential:string, signal:AbortSignal, since:number) =>
+    Promise<{events: ActivityEvent[]; complete:boolean}>;
   // Optional optimized path for adapters that can follow a verified cursor.
   count?: (
     scope: Scope,

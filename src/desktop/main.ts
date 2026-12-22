@@ -68,6 +68,20 @@ async function openWindow(): Promise<BrowserWindow> {
     // A staged desktop preview can use a separate loopback origin, just like the standalone server.
     ...(process.argv.includes('--port=0') ? { port: 0 } : { preferPort: 4319 }),
     desktopAlerts: nativeAlerts(),
+    folderAccess: process.platform === 'darwin' ? {
+      openSettings: () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders'),
+      async chooseFolder(suggestedFolder) {
+        const options = {
+          title: 'Allow project folder access',
+          buttonLabel: 'Use this folder',
+          properties: ['openDirectory' as const],
+          ...(suggestedFolder ? { defaultPath: suggestedFolder } : {}),
+        };
+        const owner = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+        const result = owner && !owner.isDestroyed() ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
+        return { canceled: result.canceled, ...(!result.canceled && result.filePaths[0] ? { path: result.filePaths[0] } : {}) };
+      },
+    } : undefined,
     phoneLauncher: app.isPackaged && process.platform==='darwin' ? phoneLauncher(NETHOS_ADDON_DIGEST) : undefined,
     idleSleepBlocker: powerSaveBlocker,
     onAppearance: (a) => BrowserWindow.getAllWindows().forEach((w) => applyAppearance(w, a)),
@@ -136,8 +150,15 @@ function launchError(error: unknown) {
   if (quitting) return;
   // A load failure can include the private launch URL. Never put that URL in a dialog.
   const code = (error as NodeJS.ErrnoException)?.code;
+  const blocked = (error as NodeJS.ErrnoException)?.path;
+  const folder = typeof blocked === 'string' && ['Documents', 'Desktop', 'Downloads'].find(name => {
+    const root = path.join(app.getPath('home'), name);
+    return blocked === root || blocked.startsWith(root + path.sep);
+  });
   const advice = code === 'ENOSPC' ? 'Free some disk space and reopen Nethos.' :
-    code === 'EACCES' || code === 'EPERM' ? 'Check that your account can read and write the Nethos profile, then reopen the app.' :
+    code === 'EACCES' || code === 'EPERM' ? folder
+      ? `Nethos couldn’t read a folder in ${folder}. Open System Settings → Privacy & Security → Files & Folders, review ${folder} Folder access for Nethos, then reopen the app. If access is already enabled, check the folder’s Sharing & Permissions in Finder.`
+      : 'Nethos couldn’t access a required folder. Check its Sharing & Permissions in Finder, then reopen the app.' :
     'Reopen Nethos. If it still won’t start, quit the app and run npm ci and npm start in the source folder.';
   dialog.showErrorBox('Nethos couldn’t open', advice);
   app.quit();

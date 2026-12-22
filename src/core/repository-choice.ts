@@ -5,9 +5,14 @@ import type { TrackerStatus } from './work/trackers/types';
 
 export const connectionLabels = { claude: 'Claude', codex: 'Codex', direct: 'Direct', local: 'Local only' };
 
+export function repositoryLabel(source?: { via?: keyof typeof connectionLabels; implicit?: boolean }) {
+  if (!source?.via) return 'Choose repository';
+  return source.implicit ? 'Choose source' : connectionLabels[source.via];
+}
+
 export function trackerRoute(t: TrackerStatus) {
   const source = t.github ?? t.gitlab;
-  if (source) return source.via ? connectionLabels[source.via] : 'Choose repository';
+  if (source) return repositoryLabel(source);
   if (t.id === 'jira' && t.config.jiraSource === 'codex') return 'Codex';
   return t.id === 'jira' || t.id === 'linear' ? 'Direct' : '';
 }

@@ -144,7 +144,10 @@ dialog.thread-drawer::backdrop { background: rgb(10 12 16 / .35); }
   .thread-disclosure summary::before { transition: none; }
 }
 
-.thread-scope-notice { margin-block: 6px; padding: 7px 10px; border-inline-start: 2px solid var(--warn); background: color-mix(in srgb, var(--warn) 7%, var(--panel)); color: var(--ink); font-size: 12px; overflow-wrap: anywhere; }
+.thread-open { display: grid; justify-items: start; gap: 8px; font-size: 13px; color: var(--ink-2); margin-block: 12px; }
+.thread-prompt { margin: 0 0 8px; font: 500 14px/1.5 var(--sans); color: var(--ink); }
+.thread-open .thread-head-actions { margin-inline-start: 0; max-width: 100%; }
+.thread-open .btn { white-space: normal; text-align: start; }
 .thread-native-reply, .thread-queue-note { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; color: var(--ink-2); font-size: 13px; }
 .thread-queue-note { margin-top: 6px; font-size: 12px; }
 .thread-provenance { display: block; color: var(--ink-2); }
@@ -264,15 +267,31 @@ body:has(.chat-reader.is-focused) .guide-launch.floating { display: none; }
   border: 0;
   border-radius: 0;
 }
-.thread-drawer .thread-head { container-type: inline-size; }
-.thread-drawer .thread-heading :is(.thread-focus, .thread-fold, .thread-scope-toggle, .chat-list-toggle, .context-toggle, .chat-back) {
+.thread-drawer .thread-head { container-type: inline-size; position: relative; }
+.thread-identity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  flex: 1;
+  align-items: center;
+  gap: 2px 6px;
+  min-width: 0;
+}
+.thread-identity .thread-scope {
+  grid-column: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.thread-scope .home-branch .branch-name { word-break: normal; overflow-wrap: anywhere; }
+.thread-scope[data-mismatch=true] .home-branch:first-child { color: var(--warn); }
+.thread-drawer .thread-heading :is(.thread-focus, .thread-fold, .chat-list-toggle, .context-toggle, .chat-back) {
   min-width: 30px;
   min-height: 30px;
   padding: 4px 6px;
   flex: none;
   gap: 4px;
 }
-.thread-heading .thread-scope-toggle { color: var(--warn); }
 .thread-head :is(.thread-heading button, .thread-branch-toggle):focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: -2px;
@@ -285,26 +304,47 @@ body:has(.chat-reader.is-focused) .guide-launch.floating { display: none; }
   padding: 7px 12px;
 }
 .thread-head.is-compact .thread-heading { display: contents; }
+.is-compact .thread-identity { margin-inline: 4px; }
 .thread-drawer .is-compact .thread-heading .thread-title {
   display: block;
-  margin: 0 4px;
+  margin: 0;
   font: 600 14px/20px var(--sans);
   letter-spacing: -.01em;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.thread-head.is-compact .activity-status { margin: 0 5px; white-space: nowrap; }
+.thread-head.is-compact .activity-status { grid-area: 1 / 2 / 3; margin: 0 5px; white-space: nowrap; }
 .thread-head.is-compact :is(.thread-fold, .context-toggle, .thread-focus, .thread-close) { order: 1; }
 .thread-head.is-compact :is(.thread-feedback, .thread-follow-notice) { order: 2; flex: 0 0 100%; }
 .thread-head.is-compact :is(.context-toggle, .chat-back) span { display: none; }
 .thread-head.is-compact .thread-close:not(.full-chat *) { padding-inline: 4px; }
 .thread-drawer.is-focused .thread-focus { order: -1; margin-inline-end: 6px; }
-@container (max-width: 600px) {
-  .thread-head.is-compact .activity-status { margin-inline: 3px; }
-  .thread-head.is-compact .activity-status span {
+@container (max-width: 680px) {
+  .thread-head.is-compact .activity-status:not([data-state=waiting]) span {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
   .thread-heading .context-toggle span, .thread-heading .chat-back span { display: none; }
+  .thread-heading .chat-actions { position: static; }
+  .thread-heading .thread-head-actions .chat-actions > div { inset: auto 12px auto auto; margin-top: 4px; max-width: min(320px, 95cqi); }
+  .thread-drawer .thread-heading { flex-wrap: wrap; justify-content: end; }
+  .thread-heading .thread-identity {
+    order: 2;
+    flex: 0 0 100%;
+    margin: 6px 0 0;
+  }
+  .thread-drawer .is-compact .thread-heading .thread-title {
+    display: -webkit-box;
+    white-space: normal;
+  }
+  .thread-head.is-compact .activity-status { grid-row: 1; margin: 0; }
+  .thread-identity .thread-scope { grid-column: 1 / -1; }
+  .thread-head .thread-branch-toggle, .thread-head .thread-branch-loading { margin-inline-end: auto; }
+  .thread-head .thread-heading .thread-fold { margin-inline-start: auto; }
+}
+@container (max-width: 340px) {
+  .thread-heading .chat-actions > summary { min-width: 30px; padding-inline: 6px; }
+  .thread-drawer .thread-close .thread-return-place { display: none; }
+  .thread-drawer.full-chat .thread-close { padding-inline: 6px; white-space: normal; }
 }
 .is-electron .thread-drawer.full-chat .thread-head {
   padding-inline-start: max(92px, (100% - 920px) / 2);
@@ -313,6 +353,15 @@ body:has(.chat-reader.is-focused) .guide-launch.floating { display: none; }
 }
 .is-electron .thread-drawer.full-chat .thread-title { -webkit-app-region: drag; }
 .is-electron .thread-drawer.full-chat .thread-head :is(button, summary) { -webkit-app-region: no-drag; }
+@container (max-width: 680px) {
+  /* The second row sits below the window controls. Align it with the conversation. */
+  .is-electron .thread-drawer.full-chat :is(.thread-identity, .thread-meta, .thread-branches) {
+    margin-inline: -68px 8px;
+  }
+  .is-electron .thread-drawer.full-chat .thread-identity {
+    flex-basis: calc(100% + 60px);
+  }
+}
 
 .thread-composer-actions button.route-note {
   display: inline-flex; align-items: center; gap: 3px; background: transparent; color: var(--ink-2);
@@ -357,6 +406,36 @@ body:has(.chat-reader.is-focused) .guide-launch.floating { display: none; }
   color: var(--ink-2);
 }
 .thread-composer .thread-composer-note:empty { display: none; }
+/* At high zoom, reserve space for Send in both the full reader and the notification drawer. */
+@media (max-height: 420px) {
+  .thread-drawer.full-chat {
+    .thread-workspace .thread-content { padding-block: 8px; }
+    .thread-composer .reply-box { padding-block: 6px; }
+    .thread-answers { margin-top: 6px; }
+    .thread-answers button { padding-block: 6px; }
+  }
+  .thread-drawer.full-chat, dialog.thread-drawer:has(.thread-answers, .thread-current.is-quiet) {
+    .thread-workspace .thread-composer { padding-block: 4px 8px; }
+    .thread-composer .reply-box .item-answer { min-height: 27px; }
+    .thread-composer-actions.item-actions { margin-top: 4px; }
+  }
+
+  /* Short answers share a row. Longer labels wrap in their original reading order. */
+  dialog.thread-drawer:has(.thread-answers, .thread-current.is-quiet) {
+    .thread-workspace .thread-content { padding-block: 6px 0; }
+    .thread-current .thread-section-head { margin-bottom: 4px; }
+    .thread-answers { display: flex; flex-wrap: wrap; column-gap: 12px; margin-block: 6px 0; }
+    .thread-answers button { flex: 1 1 max-content; width: auto; padding-block: 5px; }
+    /* Allow a multi-line draft to grow without pushing Send below the scroll edge. */
+    .thread-workspace .thread-composer { max-height: 54%; }
+    .thread-composer .reply-box { padding-block: 4px; }
+    .thread-composer .reply-box .item-answer { margin: 0; }
+    @container (max-width: 340px) {
+      .thread-workspace .thread-composer { padding-inline: 8px; }
+      .thread-composer-actions.item-actions { gap: 4px; }
+    }
+  }
+}
 .thread-composer .delivery-info { margin: 8px 4px 0; line-height: 1.5; }
 .thread-composer .delivery-warning { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
 .codex-received, .codex-activity {

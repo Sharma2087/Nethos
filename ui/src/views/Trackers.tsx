@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import { connectionLabels as routeLabel, trackerRoute } from '../../../src/core/repository-choice';
+import { connectionLabels as routeLabel, repositoryLabel, trackerRoute } from '../../../src/core/repository-choice';
 import { BrandMark } from '../BrandMark';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api, type Project, type TicketMcpStatus, type TrackerScopePreview, type TrackerSetupOptions, type TrackerStatus, type WorkView } from '../api';
 import { SourceForm } from './Inbox';
+import { RepositoryEditor } from './HealthSources';
 import { Spinner } from '../bits';
 import { FocusEditor, ScopeChoices, scopeSummary } from './TrackerFocus';
 import { CodexSprintSetup, JiraBoardPicker, suggestedProject } from './JiraSetup';
@@ -73,20 +74,24 @@ function TrackerMcpSettings({ project, tracker }: { project: Project; tracker: T
   </details>;
 }
 
-function ActivityOption({project,service,forecast,codex,complete}:{project:Project;service:string;forecast:()=>void;codex:()=>void;complete:(label:string)=>void}) {
+function ActivityOption({project,service,forecast,codex,complete,setup}:{
+  project:Project; service:string; forecast:()=>void; codex:()=>void; complete:(label:string)=>void;
+  setup?:(inbox:ReactNode)=>ReactNode;
+}) {
   const [opened,open] = useState(false);
   const [message,setMessage] = useState('');
   const [view,setView] = useState<import('../api').FollowView>();
-  return <div className="tf full read-preview">
-    {!opened && <>
-    <p>{service === 'jira' ? 'Choose a project once. Plan follows each new sprint automatically.' : 'Use the Linear API for cycle progress and estimates. Inbox follows recent activity separately.'}</p>
+  const inbox = <button className="btn small ghost" onClick={async()=>{
+    try{setView(await api.follow(project.id));open(true);setMessage('');}catch(e){setMessage((e as Error).message);}
+  }}>Set up an Inbox view</button>;
+  return <div className={setup && !opened ? 'tw-full' : 'tf full read-preview'}>
+    {!opened && (setup ? setup(inbox) : <>
+    <p>{service === 'jira' ? 'Choose a project once. Plan follows each new sprint automatically.' : 'Plan checks for saved Linear API access to read cycles and estimates. Inbox follows recent activity.'}</p>
     <div className="tw-actions">{service === 'jira' ? <>
       <button className="btn small primary" onClick={codex}>Find projects in Codex</button>
       <button className="btn small" onClick={forecast}>Use Jira API</button>
     </> : <button className="btn small primary" onClick={forecast}>Track in Plan</button>}
-    <button className="btn small ghost" onClick={async()=>{
-      try{setView(await api.follow(project.id));open(true);setMessage('');}catch(e){setMessage((e as Error).message);}
-    }}>Set up an Inbox view</button></div></>}
+    {inbox}</div></>)}
     {opened && view && <SourceForm project={project} service={service} view={view} setView={setView} close={()=>open(false)}
       notify={setMessage} saved={s=>complete(s.label)}/>}
     {message && <p role="status">{message}</p>}
@@ -97,25 +102,37 @@ function TrackerCard({ t, project, setWork, adding, finish, showSprint }: { show
   const initialSprint = adding && t.id==='jira' && !t.config.site && !t.config.projects;
   const saved = (k: string) => String((k === 'repo' ? t.github?.repo : k === 'repository' ? t.gitlab?.repo : undefined) ?? t.config[k] ?? (initialSprint && k==='periods' ? 'current' : undefined) ?? (k === 'ticketAccess' && t.enabled ? 'create' : undefined) ?? t.fields.find((f) => f.key === k)?.options?.[0]?.value ?? '');
   const [draft, setDraft] = useState<Record<string, string>>(() => Object.fromEntries(t.fields.map((f) => [f.key, saved(f.key)])));
+  const [configuring, setConfiguring] = useState(adding);
   const repos = draft.api === String(t.config.api || '') ? t.github?.choices ?? [] : [];
   const repository = t.github ?? t.gitlab;
-  const selected = t.id === 'gitlab' ? t.gitlab?.choices.find(r => r.repo === draft.repository)
-    : repos.find(r=>r.repo.toLowerCase()===draft.repo?.trim().toLowerCase());
+  const gitlab = t.gitlab?.choices.find(r => r.repo === (configuring ? draft.repository : t.gitlab?.repo));
+  const github = repos.find(r=>r.repo.toLowerCase()===draft.repo?.trim().toLowerCase());
+  const selected = gitlab ?? github;
+  const [editingSource, setEditingSource] = useState(false);
   const agent = selected?.via==='claude' || selected?.via==='codex';
-  const blocked = selected?.via==='local' || (t.id === 'gitlab' && !selected);
+  const githubAddress = github?.address;
+  const blocked = editingSource || selected?.via==='local' || !!(githubAddress && selected?.implicit && !t.enabled) || (t.id === 'gitlab' && (!gitlab || gitlab.implicit));
   const singleRepo = repos.length===1 && selected && selected.repo===t.github?.repo;
   const [token, setToken] = useState('');
+  const [replaceToken, setReplaceToken] = useState(false);
   const [busy, setBusy] = useState<string>();
   const [result, setResult] = useState<Result>();
   const [advanced, setAdvanced] = useState(false);
-  const [configuring, setConfiguring] = useState(adding);
   const [forecast,setForecast] = useState(false);
   const viaCodex = t.id==='jira' && t.config.jiraSource==='codex';
   const [codex, setCodex] = useState(viaCodex);
   const directDraft = { ...draft, enabled:true, ...(t.connectionVersion !== undefined && {connectionVersion:String(t.connectionVersion)}), ...(t.id==='jira' && {jiraSource:'api', jiraConnector:'', jiraProjectId:''}) };
   const pickActivity = adding && !forecast && (t.id==='jira' || t.id==='linear');
-  const [preview, setPreview] = useState<TrackerScopePreview>();
+  const [received, setPreview] = useState<TrackerScopePreview & { connectionVersion?: number }>();
+  const preview = received?.connectionVersion === t.connectionVersion ? received : undefined;
+  useEffect(() => {
+    setEditingSource(false);
+    setResult(previous => previous?.ok ? previous : undefined);
+  }, [t.connectionVersion]);
   const [discovery, setDiscovery] = useState<TrackerSetupOptions>();
+  const sameAccount = t.id==='linear' || (t.id==='jira' && !viaCodex &&
+    ['site','email','scopedToken'].every(key => draft[key] === saved(key)));
+  const knownAccess = sameAccount && (t.secret?.saved || (!token && discovery?.complete));
   const [cleared, setCleared] = useState<string[]>([]);
   const allWhenEmpty: Record<string, string> = {
     issueKeys: 'Include all matching issues', featureKeys: 'Include all matching features',
@@ -128,7 +145,10 @@ function TrackerCard({ t, project, setWork, adding, finish, showSprint }: { show
   const applyReady = !cleared.length && !!preview && (!['docs','tasks'].includes(t.id) || preview.complete) && !preview.diagnostics.some((diagnostic) => diagnostic.code === 'SOURCE_READ_FAILED');
   const dirty = t.fields.some((f) => (draft[f.key] ?? '') !== saved(f.key));
   const change = (key: string, value: string) => {
-    if (key === 'api' || key === 'repo') setToken('');
+    if (key === 'api' || key === 'repo' || t.id === 'jira' && ['site','email','scopedToken'].includes(key)) {
+      setToken('');
+      setReplaceToken(false);
+    }
     setDraft((previous) => ({ ...previous, [key]: value }));
     if (allWhenEmpty[key]) setCleared((previous) => {
       if (value.trim()) return previous.filter((field) => field !== key);
@@ -168,11 +188,16 @@ function TrackerCard({ t, project, setWork, adding, finish, showSprint }: { show
       const key = suggestedProject(options, project.name);
       if (key) change('projects', key);
     }
+    if (adding && t.id==='linear' && options.complete && !browse && !draft.projects && !draft.teams && !draft.initiatives && !t.config.projects) {
+      const matches = options.projects.filter(p=>p.label.trim().toLowerCase()===project.name.trim().toLowerCase());
+      if (matches.length===1) change('projects',matches[0].id);
+    }
     setDiscovery(options);
   });
   const previewScope = () => act('preview', async () => {
     setPreview(undefined);
-    setPreview(await api.previewTracker(project.id, t.id, directDraft, token.trim() || undefined));
+    const scope = await api.previewTracker(project.id, t.id, directDraft, token.trim() || undefined);
+    setPreview({ ...scope, connectionVersion: t.connectionVersion });
   });
   const apply = () => act('apply', async () => {
     if (!applyReady) return;
@@ -238,6 +263,15 @@ function TrackerCard({ t, project, setWork, adding, finish, showSprint }: { show
     || (agent && f.key==='group' && !t.config.group);
   const active = scopeSummary(t);
   const local = t.id === 'docs' || t.id === 'tasks';
+  const openDirect = () => {
+    setCodex(false); setForecast(true);
+    if (t.id==='linear' || (t.config.site && !viaCodex)) void discover();
+  };
+  const followSprint = (w:WorkView) => {setWork(w); finish(); setConfiguring(false); showSprint?.();};
+  const sourceButton = gitlab && <button type="button" className="btn small ghost" disabled={!!busy}
+    aria-expanded={editingSource} onClick={() => { setResult(undefined); setEditingSource(!editingSource); }}>
+    {editingSource ? 'Close' : gitlab.implicit ? repositoryLabel(gitlab) : 'Change source'}
+  </button>;
   return (
     <div className={`card tracker${t.enabled ? '' : ' off'}${t.id==='jira' ? ' jira-tracker' : ''}`} role="region" aria-label={t.label + ' tracker'}>
       <div className="tracker-head">
@@ -253,11 +287,13 @@ function TrackerCard({ t, project, setWork, adding, finish, showSprint }: { show
         </div>
         <span className="spacer" />
         <button className="btn small" aria-expanded={configuring} disabled={!!busy} onClick={() => {
-          if (configuring) {
+          setEditingSource(false);
+          if (configuring || t.gitlab) {
             setDraft(Object.fromEntries(t.fields.map((f) => [f.key, saved(f.key)])));
             setPreview(undefined);
             setResult(undefined);
             setToken('');
+            setReplaceToken(false);
             setDiscovery(undefined);
             setCleared([]); setCodex(viaCodex);
           }
@@ -266,10 +302,11 @@ function TrackerCard({ t, project, setWork, adding, finish, showSprint }: { show
         }}>{configuring ? 'Cancel setup' : t.enabled ? 'Edit scope' : 'Set up'}</button>
       </div>
 
-      {t.enabled && (
+      {t.enabled && !(configuring && t.gitlab) && (
         <div className="tracker-status">
-          <span className="tag">{local ? 'Local Git' : trackerRoute(t)}</span>
+          {!gitlab?.implicit && <span className="tag">{local ? 'Local Git' : trackerRoute(t)}</span>}
           {!configuring && repository?.repo && <code>{repository.repo.replace(/^https:\/\//,'')}</code>}
+          {!configuring && sourceButton}
           {t.error ? (
             <span className="tag warn" title={t.error}>
               ✕ {t.error}
@@ -291,46 +328,61 @@ function TrackerCard({ t, project, setWork, adding, finish, showSprint }: { show
       </div>}
       {t.enabled && !configuring && active && <p className="tw-applied">{active}</p>}
       {configuring && !codex && !discovery && active && !dirty && <p className="tw-applied">Saved scope · {active}</p>}
-      {pickActivity && <ActivityOption project={project} service={t.id} forecast={()=>{setCodex(false);setForecast(true);}} codex={()=>{setCodex(true);setForecast(true);}} complete={finish}/>}
+      {pickActivity && <ActivityOption project={project} service={t.id} forecast={openDirect} codex={()=>{setCodex(true);setForecast(true);}} complete={finish}
+        setup={initialSprint && !t.config.jiraSource ? inbox=><CodexSprintSetup project={project} saved={t.config}
+          done={followSprint} direct={openDirect} automatic inbox={inbox}/> : undefined}/>}
       {!pickActivity && configuring && codex && <CodexSprintSetup project={project} saved={t.config}
-        done={w=>{setWork(w); finish(); setConfiguring(false); showSprint?.();}} direct={()=>setCodex(false)}/>}
+        done={followSprint} direct={()=>setCodex(false)}/>}
       {!pickActivity && !(configuring && codex) && <>
       {configuring && <div className="tracker-form">
         {t.fields.filter(f => !advancedField(f) && !(t.id === 'gitlab' && f.key === 'repository') && (f.key!=='repo' || advanced || !singleRepo)).map(field)}
 
-        {t.id === 'gitlab' && <div className="tf full">
-          {t.gitlab?.choices.length === 1 && selected
-            ? <span><code>{selected.repo.slice(8)}</code> · {routeLabel[selected.via]}</span>
+        {t.id === 'gitlab' && <div className="tw-actions tw-full tw-repository">
+          {t.gitlab?.choices.length === 1 && gitlab
+            ? <span><code>{gitlab.repo.slice(8)}</code>{!gitlab.implicit && ' · ' + repositoryLabel(gitlab)}</span>
             : t.gitlab?.choices.length ? <label>Repository
-              <select className="field" disabled={!!busy} value={selected?.repo ?? ''} onChange={e=>change('repository',e.target.value)}>
+              <select className="field" disabled={!!busy || editingSource} value={gitlab?.repo ?? ''} onChange={e=>change('repository',e.target.value)}>
                 <option value="">Choose a GitLab repository</option>
-                {t.gitlab.choices.map(({repo,via})=><option key={repo} value={repo}>{repo.slice(8)} · {routeLabel[via]}</option>)}
+                {t.gitlab.choices.map(row=><option key={row.repo} value={row.repo}>{row.repo.slice(8)}{!row.implicit && ' · ' + repositoryLabel(row)}</option>)}
               </select>
             </label> : <span role="status">No GitLab repository is linked to this project.</span>}
-          {selected?.via === 'local' && <span role="status">To read issues, choose a GitLab connection in Connected tools.</span>}
+          {sourceButton}
         </div>}
         {t.id === 'github' && <div className="tf full">
-            {selected && <span className="muted">{draft.api && <>{draft.api.replace(/^https?:\/\//,'').split('/')[0]} · </>}{singleRepo && !advanced && <><code>{selected.repo}</code> · </>}{routeLabel[selected.via]}</span>}
-            {blocked && <span role="status">To read issues, choose a GitHub connection in Connected tools.</span>}
+            {selected && <span className="muted">{draft.api && <>{draft.api.replace(/^https?:\/\//,'').split('/')[0]} · </>}{singleRepo && !advanced && <><code>{selected.repo}</code> · </>}{selected.implicit && !t.enabled ? 'Check access' : routeLabel[selected.via]}</span>}
+            {githubAddress && <button className="btn small ghost" type="button" disabled={!!busy}
+              aria-expanded={editingSource} onClick={()=>setEditingSource(!editingSource)}>
+              {editingSource ? 'Close' : 'Manage connection'}</button>}
+            {blocked && !githubAddress && <span role="status">To read issues, choose a GitHub connection in Connected tools.</span>}
             {repos.length>1 && !discovery && <div className="tw-actions">{repos.filter(r=>r!==selected).map(({repo})=>
               <button key={repo} className="btn small" disabled={!!busy} onClick={()=>change('repo',repo)}>{repo}</button>)}</div>}
             {!blocked && !agent && (!selected || advanced) && <button className="btn small" disabled={!!busy} onClick={()=>discover()}>Find repositories</button>}
             {discovery && <ScopeChoices label="Repositories" values={discovery.projects} selected={[draft.repo]} toggle={id=>change('repo',id)} disabled={!!busy}/>}
             {discovery && !discovery.complete && <span className="muted">Showing available results. You can also paste the repository URL.</span>}
           </div>}
-        {t.secret && !blocked && !agent && (t.id!=='github' || advanced || !selected) && (
+        {knownAccess && !replaceToken && <div className="tw-full tw-actions">
+          <span className="muted">{t.secret?.from === 'env' ? 'Using access from the environment' : 'Using saved access'}</span>
+          <button className="btn small ghost" disabled={!!busy} onClick={()=>setReplaceToken(true)}>Change access</button>
+        </div>}
+        {t.secret && !blocked && !agent && (t.id!=='github' || advanced || !selected) &&
+         (!sameAccount || replaceToken || (!knownAccess && busy!=='discover')) && (
           <label className="tf full">
             <span className="tf-label">
               {t.secret.label}
-              {t.secret.saved && <span className="tag">{t.secret.from === 'env' ? 'from environment' : 'saved in Keychain'}</span>}
+              {t.secret.saved && t.id==='github' && <span className="tag">{t.secret.from === 'env' ? 'from environment' : 'saved in Keychain'}</span>}
             </span>
             <span className="fc-input">
-              <input className="field" type="password" autoComplete="off" disabled={!!busy} value={token} placeholder={t.secret.saved ? 'Leave blank to keep the saved token' : 'Paste a token'} onChange={(e) => { setToken(e.target.value); setPreview(undefined); setResult(undefined); setDiscovery(undefined); }} style={{ flex: 1 }} />
+              <input className="field" type="password" autoComplete="off" disabled={!!busy} value={token} placeholder={knownAccess || t.id==='github' && t.secret.saved ? 'Leave blank to keep saved access' : 'Paste a token'} onChange={(e) => { setToken(e.target.value); setPreview(undefined); setResult(undefined); setDiscovery(undefined); }} style={{ flex: 1 }} />
             </span>
             <span className="tf-help">{t.secret.help} Saved in Keychain on apply.</span>
           </label>
         )}
       </div>}
+
+      {editingSource && (gitlab || githubAddress) && <RepositoryEditor project={project} address={gitlab?.repo.slice(8) ?? githubAddress!} purpose="issues"
+        close={() => setEditingSource(false)}
+        changed={() => setPreview(undefined)}
+        notify={message => setResult({ok:true,message})}/>}
 
       {configuring && (t.id === 'jira' || t.id === 'linear') && <div className="tw-discovery">
         <div className="tw-actions">
@@ -398,7 +450,7 @@ function TrackerCard({ t, project, setWork, adding, finish, showSprint }: { show
         <div className="tw-actions">{cleared.map((key) => <button key={key} className="btn small" disabled={!!busy} onClick={() => setCleared((previous) => previous.filter((field) => field !== key))}>{allWhenEmpty[key]}</button>)}</div>
       </div>}
 
-      {configuring && t.id==='jira' && !viaCodex && <button type="button" className="btn small ghost" disabled={!!busy} onClick={()=>{setToken(''); setPreview(undefined); setDiscovery(undefined); setCodex(true);}}>Find projects in Codex</button>}
+      {configuring && t.id==='jira' && <button type="button" className="btn small ghost" disabled={!!busy} onClick={()=>{setToken(''); setPreview(undefined); setDiscovery(undefined); setCodex(true);}}>Find projects in Codex</button>}
       {configuring && preview && <>
         <TrackerPreview preview={preview} />
         {preview.complete && !preview.tickets && <p className="muted">No tickets match. Applying keeps this empty scope until matching work appears or you edit the filters.</p>}
@@ -487,8 +539,8 @@ export function TrackersView({ project, work, setWork, showSprint, setupTracker 
       )}
       {activity && <p role="status" className="tw-applied">{activity} is ready in Inbox. Your forecast is unchanged.</p>}
       {work.trackers.filter(t=>adding ? t.id===adding : t.enabled).sort((a,b)=>Number(b.id===setupTracker)-Number(a.id===setupTracker)).map((t) => (
-        // Re-mounts after a save, so the form shows the settings as the server tidied them.
-        <TrackerCard showSprint={showSprint} adding={!t.enabled} finish={label=>{setAdding('');saved(label || '');}} key={`${project.id}:${t.id}:${JSON.stringify([t.config,t.github,t.gitlab,t.connectionVersion])}`} t={t} project={project} setWork={setWork} />
+        // Preserve the draft GitLab project while its connection changes. Previews are versioned separately.
+        <TrackerCard showSprint={showSprint} adding={!t.enabled} finish={label=>{setAdding('');saved(label || '');}} key={`${project.id}:${t.id}:${JSON.stringify([t.config,t.gitlab?.choices.map(r => r.repo) ?? [t.github,t.connectionVersion]])}`} t={t} project={project} setWork={setWork} />
       ))}
     </>
   );

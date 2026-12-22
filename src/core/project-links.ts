@@ -13,14 +13,28 @@ export function threadReferenceIdentity(s: Session, owner?: Project) {
   return digest([s.id, s.nativeId, s.tool, s.cwd, s.createdAt ?? null, owner ? projectKey(owner) : null]);
 }
 
+/** Both the link and membership pickers must reject ambiguous IDs. */
+export function uniqueThreads(sessions: Session[]) {
+  const index = new Map<string, Session | undefined>();
+  for (const s of sessions) index.set(s.id, index.has(s.id) ? undefined : s);
+  return index;
+}
+
+export function matchesThread(s: Session, owner: Project | undefined, words: string[]) {
+  if (!words.length) return true;
+  const text = [s.title, s.tool, s.id, s.cwd, s.branch, s.reportedBranch, owner?.name ?? 'unassigned', s.closed ? 'stopped' : ''].join(' ').toLowerCase();
+  return words.every(word => text.includes(word));
+}
+
 interface Reference { id: string; identity: string; title: string; tool: string; origin: string; branch?: string; updatedAt?: number }
 interface File { revision: number; links: Reference[] }
 export interface LinkChange { project: string; key: string; revision: number; id: string; identity: string; action: 'link' | 'unlink' }
 export interface LinkView {
   key: string; revision: number;
   links: (Reference & { available: boolean })[];
-  choices: Reference[]; moreChoices?: boolean;
+  choices: Reference[]; choicePage?: number; moreChoices?: boolean;
 }
+const PAGE_SIZE = 8;
 
 export class ProjectThreadLinks {
   constructor(private dir: string) {}
@@ -58,42 +72,46 @@ export class ProjectThreadLinks {
     return project;
   }
 
-  private index(snap: Snapshot, target: Project) {
-    const projects = new Map(snap.projects.map(p => [p.id, p]));
-    const candidates = new Map<string, Reference>();
-    const unique = new Set<string>();
-    for (const s of snap.sessions) {
-      if (unique.has(s.id)) { candidates.delete(s.id); continue; }
-      unique.add(s.id);
-      if (s.closed || s.kind !== 'main' || s.projectId === target.id) continue;
-      const owner = s.projectId ? projects.get(s.projectId) : undefined;
-      if (s.projectId && !owner) continue;
-      candidates.set(s.id, this.reference(s, owner));
-    }
-    return candidates;
-  }
-
   private reference(s: Session, owner?: Project): Reference {
-    return { id: s.id, title: s.title, tool: s.tool, origin: owner?.name ?? 'Unassigned folder', branch: s.reportedBranch, updatedAt: s.updatedAt,
+    return { id: s.id, title: s.title || 'Untitled thread', tool: s.tool, origin: owner?.name ?? 'Unassigned', branch: s.branch ?? s.reportedBranch, updatedAt: s.updatedAt,
       identity: threadReferenceIdentity(s, owner) };
   }
 
-  view(snap: Snapshot, id: string, search?: string, exact?: string): LinkView {
+  // Omit search for saved links only. An empty search explicitly browses recent threads.
+  view(snap: Snapshot, id: string, search?: string, exact?: string, page = 0): LinkView {
     const project = this.project(snap, id);
     const key = projectKey(project);
     const saved = this.read(key);
     if (!saved.links.length && search === undefined && !exact) return { key, revision: saved.revision, links: [], choices: [] };
-    const index = this.index(snap, project);
-    const links = saved.links.map(link => {
-      const current = index.get(link.id);
+    const projects = new Map(snap.projects.map(p => [p.id, p]));
+    // Hash only saved and displayed rows.
+    const index = uniqueThreads(snap.sessions);
+    const eligible = (s: Session) => !s.closed && s.tracking !== 'stopped' && s.kind === 'main'
+      && s.projectId !== id && (!s.projectId || projects.has(s.projectId));
+    const owner = (s: Session) => s.projectId ? projects.get(s.projectId) : undefined;
+    const links = saved.links.flatMap(link => {
+      const session = index.get(link.id);
+      // A moved thread appears in the project itself. Keep its old reference dormant.
+      if (session?.projectId === id) return [];
+      const current = session && eligible(session) ? this.reference(session, owner(session)) : undefined;
       const available = current?.identity === link.identity;
-      return { ...(available ? current : link), available };
+      return [{ ...(available ? current : link), available }];
     });
+    if (!exact && search === undefined) return { key, revision: saved.revision, links, choices: [] };
     const linked = new Set(links.map(l => l.id));
-    const terms = search?.trim().toLowerCase();
-    const choices = [...index.values()].filter(t => !linked.has(t.id) && (exact ? t.id === exact :
-      terms !== undefined && [t.title, t.tool, t.origin, t.branch ?? '', t.id].some(field => field.toLowerCase().includes(terms)))).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.id.localeCompare(b.id));
-    return { key, revision: saved.revision, links, choices: choices.slice(0, 30), moreChoices: choices.length > 30 };
+    const terms = search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+    const matches: Session[] = [];
+    for (const s of exact ? [index.get(exact)] : index.values()) {
+      if (!s || !eligible(s) || linked.has(s.id)) continue;
+      if (!matchesThread(s, owner(s), terms)) continue;
+      matches.push(s);
+    }
+    matches.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.id.localeCompare(b.id));
+    const last = Math.max(0, Math.ceil(matches.length / PAGE_SIZE) - 1);
+    const choicePage = Number.isSafeInteger(page) && page > 0 ? Math.min(page, last) : 0;
+    const start = choicePage * PAGE_SIZE;
+    const choices = matches.slice(start, start + PAGE_SIZE).map(s => this.reference(s, owner(s)));
+    return { key, revision: saved.revision, links, choices, choicePage, moreChoices: choicePage < last };
   }
 
   change(snap: Snapshot, edit: LinkChange) {

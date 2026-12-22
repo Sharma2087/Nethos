@@ -72,6 +72,7 @@ test('two insertions conflict in Git; only the combined resolution passes both o
     if (editDuringRead) writeFileSync(join(a.path,'uncommitted'),'pending');
     return [{id:'42',sha,status:'success',at:1}];
   });
+  t.mock.method(healthRoutes,'route',()=>({via:'direct',id:'direct'} as const));
   const source=resolutionSources(project)[0].key;
   await assert.rejects(()=>manager.check(project,pair,'origin',source,{...final!,branch:'changed'}),/resolution changed/);
   assert.equal((await manager.check(project,pair,'origin',source,final!)).state,'passed');
@@ -136,6 +137,13 @@ test('combined CI uses only the displayed account and the exact combined branch 
   await assert.rejects(readCombinedCI(project,'upstream',sha,other.key,'trial/demo'),/source changed/);
   access={via:'local',id:'local'};
   await assert.rejects(readCombinedCI(project,'origin',sha,resolutionSources(project)[0].key,'trial/demo'),/local only/);
+  for (access of [{via:'direct',id:'direct',implicit:true},{via:'codex',id:'c'.repeat(64),noPipelines:true}] as Access[]) {
+    const [unavailable] = resolutionSources(project);
+    assert.doesNotMatch(renderToStaticMarkup(createElement(CombinedCiAction,{
+      source:unavailable,branch:'trial/demo',disabled:false,onCheck:()=>assert.fail('Unexpected check'),
+    })), /button/);
+    await assert.rejects(readCombinedCI(project,'origin',sha,unavailable.key,'trial/demo'), /pipeline access/);
+  }
   assert.equal(lab.mock.callCount()+hub.mock.callCount(),0);
 });
 

@@ -20,6 +20,8 @@ export interface RunDraft {
   match?: 'exact' | 'meaning';
   confidence?: 85 | 90 | 95;
   allowGoal?: boolean;
+  /** Topics that require a person, even if the goal or an answer rule fits. */
+  alwaysAsk?: string[];
   rules: RunRule[];
   test?: { image: string; argv: string[] };
   share: boolean;
@@ -35,12 +37,15 @@ export interface RunEvent {
   id: string; at: number; thread?: string; title: string; detail: string;
   kind: 'watch' | 'review' | 'owner' | 'wait' | 'test' | 'send' | 'confirmed' | 'error' | 'end';
   question?: string; answer?: string; evidence?: string; head?: string;
+  docker?: 'passed' | 'attention';
   turn?: string; basis?: 'rule' | 'goal' | 'none'; confidence?: number; ruleIndex?: number;
   context?: string; suggestion?: {question:string; answer:string};
   /** A snapshot of this turn, independent of later edits to choices or rules. */
   decision?: {
+    assessment?: string;
     reviewer: RunDraft['reviewer']; options: string[]; descriptions?: string[];
     selected?: number; recommended?: number; goalQuote?: string; verification?: string;
+    firstConfidence?: number; secondConfidence?: number; previousTurn?: string;
     outcome?: 'pending' | 'verified' | 'held';
   };
   /** Set on read only while the source thread can be verified. */

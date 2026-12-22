@@ -124,7 +124,7 @@ export async function draftReply(i: DraftInput, signal: AbortSignal): Promise<Dr
   let text = '';
   let error: string | undefined;
   await provider.ask(
-    { system: SYSTEM, context: await context(i), history: [], question: TASK, cwd: project.root, model: engine.settings.agent.model || undefined, effort: engine.settings.agent.effort || undefined },
+    { purpose:'Reply draft', system: SYSTEM, context: await context(i), history: [], question: TASK, cwd: project.root, model: engine.settings.agent.model || undefined, effort: engine.settings.agent.effort || undefined },
     (e) => {
       if (e.type === 'text') text += e.text;
       else if (e.type === 'error') error = e.message;

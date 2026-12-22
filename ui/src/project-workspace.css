@@ -64,6 +64,15 @@
 .inventory-tools-used { gap:4px; color:var(--ink-2); }
 .inventory-name, .candidate-name { color:var(--ink); font-weight:550; }
 .inventory-name:hover, .candidate-name:hover { text-decoration:underline; }
+.inventory-conflicts {
+  display:flex; align-items:center; gap:4px; font:500 12.5px/1.45 var(--sans);
+  text-align:left; background:none; border:0; padding:4px 0; cursor:pointer;
+}
+.inventory-conflicts svg { flex:none; }
+.inventory-conflicts:hover { text-decoration:underline; text-underline-offset:3px; }
+.inventory-table.table tbody tr.inventory-peers { cursor:default; }
+.inventory-table.table tbody tr.inventory-peers > td { padding:4px 8px 12px 26px; background:none; }
+.inventory-peers td > :is(.conflict-summary, .risk-list) { max-width:760px; }
 .inventory-table small, .candidate-row small, .landing-order small {
   display:block; margin-top:4px; font:400 12px/1.5 var(--sans);
 }

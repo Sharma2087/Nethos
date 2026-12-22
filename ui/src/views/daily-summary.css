@@ -1,0 +1,148 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.daily-brief {
+  color: var(--ink);
+  font: 400 14px/1.5 var(--sans);
+  min-width: 0;
+  container-type: inline-size;
+}
+.project-brief { padding-block-start: 12px; }
+.brief-welcome, .brief-head, .brief-footer, .brief-generate {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.brief-welcome { margin: 0 4px 16px; }
+.brief-welcome h2 {
+  margin: 0;
+  color: var(--ink);
+  font: 550 26px/1.25 var(--sans);
+  letter-spacing: -.025em;
+}
+.brief-head { align-items: center; min-height: 36px; gap: 4px 12px; }
+.daily-brief :where(.brief-head button, .brief-name, .brief-source, .brief-history li button) {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  background: none;
+  color: inherit;
+  border: none;
+  font: inherit;
+  padding: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.daily-brief .brief-head > button {
+  gap: 8px;
+  padding: 8px 4px;
+  font-weight: 600;
+}
+.daily-brief :is(.brief-head button, .brief-name, .brief-history li button):hover { background: var(--hover); }
+.daily-brief :is(.brief-head span, time, .brief-muted, .brief-settings) {
+  color: var(--ink-2);
+  font: 400 13px/1.5 var(--sans);
+}
+.brief-head select {
+  width: auto;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--ink-2);
+  background-color: transparent;
+  font: 500 13px/18px var(--sans);
+  cursor: pointer;
+}
+.brief-head select:is(:hover,:focus-visible) { background-color: var(--panel); border-color: var(--line); }
+.brief-body { border-bottom: 1px solid var(--line); padding: 4px 0 16px 27px; }
+.brief-body p { margin: 8px 0; max-width: 72ch; text-wrap: pretty; }
+.daily-brief .brief-name { gap: 4px; margin: 8px 0 4px; padding: 4px 0; font-weight: 600; }
+.brief-project + .brief-project { border-top: 1px solid var(--line); margin-top: 12px; }
+.brief-notes, .brief-picks {
+  max-width: 74ch;
+  font: 400 15px/1.55 var(--sans);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.brief-note + .brief-note, .daily-brief .brief-project .brief-notes + ul,
+.daily-brief .brief-project .brief-picks + :is(ul, .brief-notes) { margin-top: 8px; }
+.brief-note > time { display: block; margin-block: 4px; }
+.daily-brief .brief-project ul {
+  list-style: disc outside;
+  margin: 0;
+  padding-inline-start: 16px;
+}
+.daily-brief .brief-project ul li { padding-inline-start: 4px; margin: 0; }
+.daily-brief .brief-project ul li + li { margin-top: 8px; }
+.brief-project li::marker { font-size: .85em; color: var(--ink-2); }
+.brief-project li svg { color: var(--ink-3); flex: none; align-self: center; }
+.brief-attribution { color: var(--ink-2); font-weight: 500; }
+.daily-brief .brief-source {
+  display: inline-flex;
+  max-width: 100%;
+  vertical-align: top;
+  gap: 4px;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.daily-brief .brief-source:is(:hover,:focus-visible), .daily-brief .brief-source:hover svg { color: var(--accent); }
+.daily-brief .brief-source .branch-name {
+  font: 12px/1.5 var(--mono);
+  white-space: normal;
+  overflow: visible;
+}
+.daily-brief :is(button,summary,select):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.brief-footer { margin-top: 12px; color: var(--ink-2); font-size: 13px; }
+.brief-footer > details[open] { flex: 1 1 100%; min-width: 0; }
+.daily-brief summary { width: fit-content; cursor: pointer; padding: 4px 0; font: 500 13px/20px var(--sans); color: var(--ink-2); }
+.daily-brief summary:is(:hover,:focus-visible), .daily-brief details[open] > summary { color: var(--ink); }
+.brief-project ol { list-style: none; margin: 0; padding: 0; }
+.daily-brief .brief-history li > :is(button, div) {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr) 16px;
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 6px 8px 0;
+  color: var(--ink);
+  font-size: 14px;
+}
+.brief-project time { font-variant-numeric: tabular-nums; }
+.brief-event { display: grid; overflow-wrap: anywhere; }
+.brief-event strong { font-weight: 550; }
+.brief-event > span { color: var(--ink-2); font-size: 13px; }
+.brief-settings { max-width: 68ch; padding: 4px 0 0 14px; overflow-wrap: anywhere; }
+.brief-recovery, .brief-backup { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.brief-backup select {
+  width: auto;
+  max-width: 100%;
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.brief-footer .link-btn {
+  padding: 3px 0;
+  background: none;
+  border: 0;
+  color: var(--accent);
+  font: 500 13px/1.5 var(--sans);
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.brief-footer .link-btn:hover { text-decoration-color: currentColor; }
+.brief-settings .check { display: flex; align-items: baseline; gap: 8px; margin: 10px 0; color: var(--ink); }
+.brief-settings .check input { margin: 0; accent-color: var(--accent); }
+@container (max-width: 560px) {
+  .brief-body { padding-left: 4px; }
+  .brief-welcome h2 { font-size: 22px; }
+  .brief-head button { flex-wrap: wrap; }
+  .daily-brief .brief-history li > :is(button, div) { grid-template-columns: minmax(0, 1fr) 16px; gap: 1px 6px; }
+  .brief-project time { grid-column: 1/-1; }
+}

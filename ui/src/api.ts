@@ -1,6 +1,13 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import type { ConnectedFilter, Proposal } from '../../src/core/widget-sources/connected-plan';
+import type { ToolFilter, ToolProposal } from '../../src/core/widget-sources/tool-plan';
+import type { ProjectWidgetPage, WidgetPosition } from '../../src/core/widgets/placement';
+import type { GitLabSource } from '../../src/core/widget-sources/gitlab-intent';
+import type { BriefRequest, BriefView } from '../../src/server/activity-brief';
+import type { BranchNote, ComparisonTarget } from '../../src/server/thread-suggestions';
+import type { LoopTarget } from './threadLoop';
 import type { ConflictPair, ConflictFile, FileExplanation } from '../../src/core/record/conflict-review';
 import type { ReviewContext, ReviewProvider, MergeAdvice } from '../../src/core/record/merge-review';
 import type { ReviewProblem } from '../../src/server/branch-review';
@@ -13,9 +20,10 @@ import type { PilotRehearsal } from '../../src/core/loops/pilot-rehearsal';
 import type { loopReport } from '../../src/core/loops/summary';
 import type { LoopDraft, LoopView, LoopDraftGuard, LoopReference } from '../../src/core/loops/preview';
 import type { LoopPowerStatus } from '../../src/server/loop-power';
-import type { Branch, BranchState, FolderInfo, Project, ProjectSummary, Session, Signal, SourceHealth, Worktree, WorktreeStatus } from '../../src/core/types';
+import type { Branch, BranchState, FolderAccessIssue, FolderInfo, Project, ProjectSummary, Session, Signal, SourceHealth, Worktree, WorktreeStatus } from '../../src/core/types';
 import type { ProjectDef, Settings } from '../../src/core/settings';
 import type { MemoryUsage, TidyReport } from '../../src/core/hygiene';
+import type { SpaceView, SpaceReceipt, SpaceSelection } from '../../src/core/thread-space';
 import type { ModelCatalog, ModelOption, ToolModels } from '../../src/core/models';
 import type { MetricInfo, Series, WidgetData, WidgetResult, WidgetSpec } from '../../src/core/widgets/types';
 import type { WidgetHost, WidgetInventory, WidgetToolRef } from '../../src/core/widget-sources/providers';
@@ -35,6 +43,7 @@ import type { ReadCatalog, ReadPreview, FollowItem, FollowSource, FollowView, Fo
 import type { HomeBranch, HomeEvent, HomeItem, HomeLayout, HomeProject, HomeSection, HomeSource, HomeView, SectionType } from '../../src/core/home';
 import type { ConnectedTool, ToolsView, ToolUse } from '../../src/core/tools';
 import type { RecordCall, RecordMessage, RecordNote, RecordOverlap, RecordPacket } from '../../src/core/record/schema';
+import type { PipelineReview } from '../../src/core/record/pipeline';
 
 import type { McpInSession, ThreadContextView } from '../../src/core/sources/threadContext';
 type ProjectLoopResponse = LoopView & ReturnType<typeof loopReport> & {
@@ -132,18 +141,21 @@ export interface Overview {
   durationMs: number;
   windowDays: number;
   sources: SourceHealth[];
+  accessIssues?: FolderAccessIssue[];
   tools: ToolInfo[];
   projects: ProjectSummary[];
   /** Folders the tools work in, for mapping projects. */
   folders: FolderInfo[];
   myProjects: ProjectDef[];
   unassigned: Session[];
+  unassignedCount?: number;
   dataDir: string;
 }
 
 export type { TidyReport, ModelCatalog, ModelOption, ToolModels, MetricInfo, Series, WidgetData, WidgetResult, WidgetSpec };
 /** Saved widgets with their data, and what a widget can be made of. */
 export interface WidgetsView {
+  placement?: Record<string, ProjectWidgetPage>;
   widgets: WidgetResult[];
   removed: { id: string; title: string; token: string; at: number; metric?: string }[];
   metrics: MetricInfo[];
@@ -217,11 +229,18 @@ export const api = {
     call<import('../../src/core/integration/desk').DeskView>('/api/integration',{method:'POST',body:JSON.stringify(request)}),
   notifications: (action?: import('../../src/core/notifications').NoticeAction) =>
     call<import('../../src/core/notifications').NoticeList>('/api/notifications', action ? {method:'POST',body:JSON.stringify(action)} : undefined),
+  modelUsage: (month?: string) =>
+    call<import('../../src/core/agent/usage').ModelUsageView>('/api/model-usage' + (month ? '?month='+encodeURIComponent(month) : '')),
+  clearModelUsage: (month: string) =>
+    call<import('../../src/core/agent/usage').ModelUsageView>('/api/model-usage', {method:'POST',body:JSON.stringify({action:'clear',month})}),
   accountUsage: (provider: import('../../src/core/account-usage').UsageProvider, refresh = false) =>
     call<import('../../src/core/account-usage').AccountUsage>(`/api/account-usage?provider=${provider}&refresh=${refresh ? '1' : '0'}`),
   overview: () => call<Overview>('/api/overview'),
   project: (id: string) => call<ProjectData>(`/api/project?id=${encodeURIComponent(id)}`),
   refresh: () => call<{ generatedAt: number; durationMs: number }>('/api/refresh', { method: 'POST' }),
+  folderAccess: () => call<{ platform: string; canChooseFolder: boolean; canOpenSettings: boolean }>('/api/folder-access'),
+  chooseAccessFolder: () => call<{ ok: true; canceled: boolean; path?: string }>('/api/folder-access/choose', { method: 'POST' }),
+  openFolderAccessSettings: () => call<{ ok: true }>('/api/folder-access/settings', { method: 'POST' }),
   branch: (project: string, branch: string) =>
     call<BranchDetail>(`/api/branch?project=${encodeURIComponent(project)}&branch=${encodeURIComponent(branch)}`),
   session: (id: string) => call<{ excerpt: string }>(`/api/session?id=${encodeURIComponent(id)}`),
@@ -234,8 +253,12 @@ export const api = {
   providers: () => call<{ providers: ProviderInfo[]; selected: string }>('/api/providers'),
   providerSignIn: (id: string) => call<{ command: string; opened: boolean }>('/api/providers/sign-in', { method: 'POST', body: JSON.stringify({ id }) }),
   settings: () => call<{ settings: Settings; hasApiKey: boolean; dataDir: string }>('/api/settings'),
-  projectLinks: (project: string, search?: string, thread?: string) => call<import('../../src/core/project-links').LinkView>(`/api/project/thread-links?${new URLSearchParams({ project, ...(search === undefined ? {} : { search }), ...(thread ? { thread } : {}) })}`),
+  projectLinks: (project: string, search?: string, thread?: string, page = 0) => call<import('../../src/core/project-links').LinkView>(`/api/project/thread-links?${new URLSearchParams({ project, ...(search === undefined ? {} : { search }), ...(thread ? { thread } : {}), ...(page ? { page: String(page) } : {}) })}`),
   changeLink: (edit: import('../../src/core/project-links').LinkChange) => call<import('../../src/core/project-links').LinkView>('/api/project/thread-links', { method: 'PUT', body: JSON.stringify(edit) }),
+  threadChoices: (project: string, search: string, limit: number, filter: string) =>
+    call<import('../../src/core/project-members').ThreadChoices>('/api/project/add-threads?' + new URLSearchParams({project, search, limit: String(limit), filter})),
+  addThreads: (change: import('../../src/core/project-members').AddProjectThreads) =>
+    call<{ added: number }>('/api/project/add-threads', { method: 'PUT', body: JSON.stringify(change) }),
   previewProject: (id: string, projects: ProjectDef[]) => call<{ threads: number; tools: Record<string, number>; primary: string | null; moves: { folder: string; from: string }[]; incomplete: string[] }>('/api/projects/preview', { method: 'POST', body: JSON.stringify({ id, projects }) }),
   saveProjects: (projects: ProjectDef[], expected?: ProjectDef[]) => call<{ projects: ProjectSummary[]; myProjects: ProjectDef[] }>('/api/projects', { method: 'PUT', body: JSON.stringify({ projects, expected }) }),
   setBaseBranch: (project: string, baseBranch: string | null, expected: string | null, scope: 'project' | 'session', expectedSession: string | null) =>
@@ -284,8 +307,19 @@ export const api = {
     call<WorkView>(`/api/plan?project=${encodeURIComponent(project)}`, { method: 'PUT', body: JSON.stringify({ plan }) }),
   preferRepository: (projectId:string,branch:string,address:string,source:string) =>
     call<{ok:true}>('/api/health/source',{method:'POST',body:JSON.stringify({action:'prefer',projectId,branch,address,source})}),
+  inspectRepository: (projectId:string,branch:string,activation?:import('../../src/core/health/discovery').Activation,refresh=false,onEntry=false) =>
+    call<{result?:import('../../src/core/health/discovery').RepositoryCheck}>('/api/health/source',{method:'POST',
+      body:JSON.stringify({action:activation?'connect':'inspect',projectId,branch,refresh,onEntry,
+        address:activation?.address,source:activation?.id,onOpen:activation?.onOpen})}),
+  refreshRepositoryOnOpen: (projectId:string,branch:string,address:string,source:string,enabled:boolean) =>
+    call<{ok:boolean}>('/api/health/source',{method:'POST',body:JSON.stringify({action:'onOpen',projectId,branch,address,source,enabled})}),
   repositoryStatus: (projectId:string,branch:string,address:string) =>
-    call<CiStatus>('/api/health/source',{method:'POST',body:JSON.stringify({action:'status',projectId,branch,address})}),
+    call<CiStatus & {sourceVersion:number}>('/api/health/source',{method:'POST',body:JSON.stringify({action:'status',projectId,branch,address})}),
+  connectGitLab: (projectId:string,branch:string,t:CiStatus['target'],source:string,host:string,sourceVersion:number,
+    action:'requests'|'issues'|'project') =>
+    call<{ discovery?:import('../../src/core/landing/requests').Discovery; sourceId:string; sourceVersion:number }>(
+      '/api/health/source',{ method:'POST', body:JSON.stringify({ action, projectId, branch, source, host,
+        sourceVersion, domain:t.host, repo:t.project, provider:t.provider, remote:t.remote }) }),
   healthSources: (projectId:string,branch:string,host:'claude'|'codex',refresh=false) =>
     call<import('../../src/core/health/routes').Directory>('/api/health/source',{method:'POST',body:JSON.stringify({action:'list',projectId,branch,host,refresh})}),
   checkBranchSource: (projectId:string,branch:string,t:CiStatus['target'],source:string,name:string,sha:string) =>
@@ -297,6 +331,9 @@ export const api = {
   landing: (project:string, action?:import('../../src/core/landing/store').LandingAction) =>
     call<import('../../src/core/landing/store').LandingView>(`/api/landing?project=${encodeURIComponent(project)}`,action ? {method:'POST',body:JSON.stringify(action)} : undefined),
   branchCi: (project: string) => call<BranchCi[]>(`/api/branch-ci?project=${encodeURIComponent(project)}`),
+  refreshPipeline: (project: string, {branch,head,base,baseHead}:RecordPacket) =>
+    call<PipelineReview & {project:string;at:number} & Pick<RecordPacket,'branch'|'head'|'base'|'baseHead'>>(
+      '/api/branch-ci?' + new URLSearchParams({project,branch,head:head ?? '',base,baseHead:baseHead ?? ''})),
   saveCiToken: (projectId:string, host: string, repo:string, provider:string, token: string) => call<{ ok: boolean }>('/api/citoken', { method: 'POST', body: JSON.stringify({ projectId, host, repo, provider, token }) }),
   trackThread: (change: import('../../src/core/types').ThreadTrackingChange) =>
     call<{ ok: boolean }>('/api/thread/tracking', { method: 'PUT', body: JSON.stringify(change) }),
@@ -307,14 +344,27 @@ export const api = {
   cleanup: (project: string, force = false, branch?: string) => call<CleanupView>(`/api/cleanup?project=${encodeURIComponent(project)}${force ? '&force=1' : ''}${branch ? '&branch='+encodeURIComponent(branch) : ''}`),
   memoryUsage: () => call<MemoryView>('/api/memory/usage'),
   memoryTidy: () => call<MemoryView & { report: TidyReport }>('/api/memory/tidy', { method: 'POST' }),
+  threadSpace: (project: string, thread?: string, signal?: AbortSignal) =>
+    call<SpaceView>('/api/thread/space?' + new URLSearchParams({project, ...(thread ? {thread} : {})}), {signal}),
+  clearThreadSpace: (selection: SpaceSelection) =>
+    call<SpaceReceipt>('/api/thread/space', {method: 'POST', body: JSON.stringify(selection)}),
   editReply,
+  activityBrief: (input: BriefRequest, signal: AbortSignal) =>
+    call<BriefView>('/api/activity-brief', {method:'POST',body:JSON.stringify(input),signal}),
   threadSummary: (input: { project: string; thread: string; updatedAt: number; provider: string; model: string }, signal: AbortSignal) =>
     call<{ line: string }>('/api/thread/summary', { method: 'POST', body: JSON.stringify(input), signal }),
   thread: (id: string) => call<ThreadDetail>(`/api/thread?id=${encodeURIComponent(id)}`,{headers:{'x-nethos-window':replyWindow()}}),
+  compareQuestions: (project:string, targets:ComparisonTarget[], choice:string, signal:AbortSignal) =>
+    call<{notes:BranchNote[]}>('/api/thread/suggest', {method:'POST',signal,
+      body:JSON.stringify({action:'compare',project,choice,targets})}),
+  suggestLoopGoal: (project:string, target:LoopTarget, signal?:AbortSignal) =>
+    call<{goal:string}>('/api/thread/suggest', {method:'POST',signal,
+      body:JSON.stringify({action:'goal',project,thread:target.thread,branch:target.branch,
+        identity:target.identity,updatedAt:target.updatedAt,choice:target.suggestionProvider?.id})}),
   threadAvailability: (id:string) => call<{version:string}>(`/api/thread/availability?id=${encodeURIComponent(id)}`,{signal:AbortSignal.timeout(15_000)}),
   widgets: (place?: string) => call<WidgetsView>(`/api/widgets${place ? `?place=${encodeURIComponent(place)}` : ''}`),
-  widgetTools: (place: string, provider: WidgetHost, signal?: AbortSignal) =>
-    call<WidgetInventory>('/api/widgets/tools', { method: 'POST', body: JSON.stringify({ place, provider }), signal }),
+  widgetTools: (place: string, provider: WidgetHost, signal?: AbortSignal, refresh = false) =>
+    call<WidgetInventory>('/api/widgets/tools', { method: 'POST', body: JSON.stringify({ place, provider, refresh: refresh || undefined }), signal }),
   widgetSample: (place: string, tool: WidgetToolRef, args: Record<string, unknown>, signal?: AbortSignal) =>
     call<TaskSample>('/api/widgets/sample', { method: 'POST', body: JSON.stringify({ place, tool, args }), signal }),
   widgetSnapshotSample: (place: string, payload: unknown, signal?: AbortSignal) =>
@@ -332,8 +382,18 @@ export const api = {
       method: 'POST', body: JSON.stringify({ ask, place, previous }), signal,
     }),
   widgetPreview: (spec: Partial<WidgetSpec>, signal?: AbortSignal) => call<WidgetResult>('/api/widgets/preview', { method: 'POST', body: JSON.stringify({ spec }), signal }),
-  widgetSave: (spec: Partial<WidgetSpec>, briefText?: string, expected?: WidgetSpec | null, receipt?: string, designId?: string) =>
-    call<WidgetResult>('/api/widgets/save', { method: 'POST', body: JSON.stringify({ spec, briefText, expected, receipt, designId }) }),
+  widgetPlanTools:(place:string,ask:string,choice:WidgetSpec['designer'],signal:AbortSignal,refresh=false,existing?:ToolFilter)=>
+    call<ToolProposal>('/api/widgets/plan-tools',{method:'POST',body:JSON.stringify({place,ask,choice,refresh,existing}),signal}),
+  widgetPlanSources:(place:string,ask:string,choice:WidgetSpec['designer'],signal:AbortSignal,refresh=false,existing?:ConnectedFilter)=>
+    call<Proposal>('/api/widgets/plan-sources',{method:'POST',body:JSON.stringify({place,ask,choice,refresh,existing}),signal}),
+  widgetIssueScopes:(place:string,service:string,host:string,signal:AbortSignal)=>
+    call<{key:string;name:string}[]>('/api/widgets/issue-scopes',{method:'POST',body:JSON.stringify({place,service,host}),signal}),
+  widgetGitLabSources: (place:string, signal?:AbortSignal) =>
+    call<GitLabSource[]>('/api/widgets/gitlab-sources', {method:'POST',body:JSON.stringify({place}),signal}),
+  widgetArrange: (place:string, arrangement:WidgetPosition[], expected:WidgetPosition[]) =>
+    call<{ok:boolean}>('/api/widgets/arrange',{method:'POST',body:JSON.stringify({place,arrangement,expected})}),
+  widgetSave: (spec: Partial<WidgetSpec>, briefText?: string, expected?: WidgetSpec | null, receipt?: string, designId?: string, page?:ProjectWidgetPage, expectedPage?:ProjectWidgetPage) =>
+    call<WidgetResult>('/api/widgets/save', { method: 'POST', body: JSON.stringify({ spec, briefText, expected, receipt, designId, page, expectedPage }) }),
   widgetRemove: (id: string, expected?: WidgetSpec) => call<{ ok: boolean }>('/api/widgets/remove', { method: 'POST', body: JSON.stringify({ id, expected }) }),
   manageRemovedWidget: (action:'restore'|'delete', id:string, place:string, token:string) =>
     call<{ ok: boolean }>('/api/widgets/'+action, { method:'POST', body:JSON.stringify({id,place,token}) }),
@@ -453,7 +513,7 @@ export async function stream(path: string, body: unknown, onEvent: (e: AgentEven
   }
 }
 
-export type ServerEvent = {type:'repository-source';project:string} | {type:'integration';project:string;message?:string} | {type:'notifications';fresh:string[]} | { type: 'thread-links'; project: string } | {type:'reply-edit';thread:string} | { type: 'loop-check'; project: string } | { type: 'loop'; project: string } | { type: 'updated'; generatedAt: number } | { type: 'project-git'; project: string } | { type: 'coord'; project: string } | { type: 'follow'; project: string } | { type: 'tools' } | { type: 'widgets' };
+export type ServerEvent = {type:'repository-source';project:string} | {type:'repository-requests';project:string} | {type:'integration';project:string;message?:string} | {type:'notifications';fresh:string[]} | { type: 'thread-links'; project: string } | {type:'reply-edit';thread:string} | { type: 'loop-check'; project: string } | { type: 'loop'; project: string } | { type: 'updated'; generatedAt: number } | { type: 'project-git'; project: string } | { type: 'coord'; project: string } | { type: 'follow'; project: string } | { type: 'tools' } | { type: 'widgets' };
 
 type WindowSubscription = { event: (e: ServerEvent) => void; reconnect?: () => void; connection?: (online: boolean) => void };
 const subscriptions = new Set<WindowSubscription>();

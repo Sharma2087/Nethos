@@ -22,10 +22,10 @@ export const HANDBOOK: Record<GuideTopic, Article> = {
     caption:'The allowance detail shows the provider, reporting windows and time of observation.',
   },
   notifications: {
-    name:'Notifications', summary:'Keep a list of waiting requests while you work without pop-ups.',
+    name:'Notifications', summary:'Check requests across projects and find questions in replies.',
     steps:[
-      'Open the bell and select an item to see where it came from.',
-      'Opening a waiting conversation marks the notification as read. The agent still needs your answer.',
+      'Select a request in the bell to open its thread. This marks the notice as read and leaves the decision open.',
+      'Expand Possible questions to check replies that sound like requests. These entries stay out of the unread count and never trigger alerts.',
       'Open Notification preferences to change In-app pop-ups. On Mac, check background alerts separately.',
     ],
     caption:'Notification preferences let you change delivery while keeping the list accessible from the bell.',
@@ -33,8 +33,8 @@ export const HANDBOOK: Record<GuideTopic, Article> = {
   home: {
     name:'Home', summary:'Pick up where you left off or find the one answer another agent needs.',
     steps:[
-      'Home starts with Waiting on you when requests are open. Choose Recent sessions to pick up other work.',
-      'Open a row. Check the project and branch before answering. Messages shows updates from saved sources when available.',
+      'Start with Waiting on you. Open a request and check the project and branch before replying. Choose Recent sessions to resume other work.',
+      'After 30 minutes away, open Daily summary → Since your visit. Check pending decisions and unresolved failures. Expand Activity for the events behind a report.',
       'Use Loops to watch selected conversations. The next morning, open Activity → Needs you to review open decisions.',
       'For practice, choose Customize → Explore sample workspace and open Harbor’s waiting question.',
     ],
@@ -45,16 +45,17 @@ export const HANDBOOK: Record<GuideTopic, Article> = {
     steps:[
       'Hover over the sidebar button and choose + New beside Projects. Enter a name such as Harbor.',
       'Under Folders, select the API and mobile checkouts that belong to the release. Leave unrelated repositories out.',
-      'Choose Save. Open Threads and check both conversations. For a missing thread, compare the folder where the agent ran with your selection.',
+      'Choose Save. In Threads → Add threads, select any other conversations you want to move here. To keep a conversation in its original project, use Linked threads instead.',
     ],
     caption:'The New project window pairs a project name with its folders.',
   },
   overview: {
     name:'Overview', summary:'Check the project’s latest work and separate confirmed requests from possible questions.',
     steps:[
-      'Recent sessions starts with the latest activity. Choose Waiting for you for explicit requests. Read Possible questions in context before treating them as requests.',
-      'Expand the chevron to see details and subthreads. Select the title to open the conversation. Back to Overview returns to your list.',
-      'Expand Merge conflicts above Project details to check a pair of branches. Choose View history to see which commits reached the target.',
+      'Read up to three points in Daily summary. Choose a period and expand Activity to check the timeline behind the recap.',
+      'Choose Needs you to open Threads filtered to current requests. Check Possible questions in context before acting.',
+      'Expand Recent sessions to browse threads. Select a title to open the conversation or use its chevron to see subthreads. Back to Overview returns to your list.',
+      'Expand Merge conflicts above Project details to check a pair of branches. View history covers the last seven days on Overview and ten days in Health.',
     ],
     caption:'Harbor’s Overview brings recent conversations and branch evidence into the same project.',
   },
@@ -65,7 +66,7 @@ export const HANDBOOK: Record<GuideTopic, Article> = {
       'Check Context for dependencies. More actions → Review next pins the question. Set aside defers it. Handle approvals in the original app.',
       'Enable sending applies to all projects. Check the delivery method beside Send. Verify your message in the transcript before retrying.',
       'For a tracked feature branch, choose … → Jira updates to review a milestone and the issue it would update.',
-      'Choose Show thread details for the branch and parent. Select Loop off to set up monitoring or the current loop status to review activity.',
+      'Choose Show thread details for the branch and parent. Select Loop in the thread header to set up monitoring or the current loop status to review activity.',
     ],
     caption:'The selected conversation shows which agent and branch will receive the reply.',
   },
@@ -101,6 +102,7 @@ export const HANDBOOK: Record<GuideTopic, Article> = {
     name:'Branches', summary:'Check whether a branch’s commits reached the local target before planning another merge.',
     steps:[
       'Confirm the local target. Use the branch state menu to select In main if main is your target, or search by thread or branch.',
+      'Choose the conflict count below a branch to see its active peers. Expand a peer for filenames. The local summary counts each file once across pairs. Hide summary keeps the branch list visible.',
       'Open the branch. “All commits in main” confirms that main contains this tip, including through an integration branch. Matching patches alone leave the original commits outside the target.',
       'Check the current files and linked thread. Before Clean up, check who owns the folder and whether local edits remain.',
     ],
@@ -125,11 +127,11 @@ export const HANDBOOK: Record<GuideTopic, Article> = {
     caption:'Harbor’s sample answer links the rollout blocker to the Codex thread and explains why the release has no forecast.',
   },
   widgets: {
-    name:'Widgets', summary:'Turn a repeated check into a dashboard or a small interactive HTML app. Nethos fills the view from the source you choose.',
+    name:'Widgets', summary:'Save a check you repeat as a chart, table or interactive view.',
     steps:[
       'Open Ask for a widget on Home or Overview. Try Agent workload → Waiting with sample data. For a searchable app in your project, choose Browse templates → Branch directory.',
-      'For your own design, describe the data and what selecting a row should do. Choose Create preview. Check the project, dates and values in Source data.',
-      'Set Widget settings → Refresh, then add the view to your dashboard. The design survives a restart. For a file snapshot, use Import new data when the rows change.',
+      'For a project tool, describe the source, measure and time window in Overview. Review the suggested connection before Preview widget. If a plugin is missing, connect it in Codex or Claude Code and choose Check again.',
+      'Check the dates and figures against Source data. Choose a page under Show on for project widgets. Refresh a saved plugin widget to move the window forward.',
     ],
     caption:'Release blockers shows nine blocked tickets. Sam owns the four in Billing. Choose Preview with my data on Home or Preview with project data on Overview.',
   },
@@ -146,7 +148,7 @@ export const HANDBOOK: Record<GuideTopic, Article> = {
     name:'Settings', summary:'Control which sessions appear, when Nethos checks for updates and how the desktop looks.',
     steps:[
       'Open Settings at the bottom of the sidebar. If an older conversation is missing, check the scan window and enabled sources.',
-      'For a plain workspace, choose Off for the sky backdrop under Appearance. Adjust the theme and glass separately.',
+      'Nethos starts in Light. Choose Match the system under Appearance to follow your Mac. Glass and the sky backdrop are optional.',
       'Save configuration changes. Use Show guide to restore a hidden guide.',
     ],
     caption:'Settings includes desktop guide controls, appearance and scanning preferences.',
@@ -177,11 +179,48 @@ export const guideTasks: GuideTask[] = [
     ],
   },
   {
-    topic:'home', title:'See what happened overnight', path:'Home → Loops → Activity',
-    match:/\b(?:loop (?:history|activity|timeline)|what happened overnight|only decisions and errors|reply visible in thread|reply confirmed|draft a rule for next time)\b|\b(?:inspect|check|review)\b.*\b(?:overnight run|loop results?)\b/i,
+    topic:'overview', title:'Manage automatic summaries for a project', path:'Project → Overview → Daily summary → Summary options → Automatic summaries',
+    match:/\b(?:automatic summar(?:y|ies)|(?:enable|disable|turn (?:on|off)|model for) (?:the )?daily summar(?:y|ies))\b/i,
+    steps:[
+      'Daily summary uses local records by default. Check the quick model and turn on Automatic summaries for this project.',
+      'Calls use your quota and can include event labels, tool and thread names, branches, merge subjects and ticket IDs. Short question and reply excerpts are optional for automatic recaps.',
+      'Optionally choose a Backup model. If the first model fails, the backup can try once with the same details. A provider policy refusal stops the request.',
+      'Uncheck Automatic summaries to stop scheduled calls and remove saved recaps. Changing the quick model pauses summaries until you enable them again.',
+    ],
+  },
+  {
+    topic:'overview', title:'Summarize one period or retry a failed recap', path:'Project → Overview → Daily summary',
+    match:/\b(?:summarize (?:this|a) (?:day|period|project)|(?:load|retry|generate) (?:the |a )?(?:model |daily )?(?:summary|recap)|model summary)\b/i,
+    steps:[
+      'Choose a period, open Summary options and choose a model under One recap with short excerpts. This shares event details and short question and reply excerpts with that provider.',
+      'If a call fails, try another installed model beside Activity or open Summary options to see the reason and retry. Both actions keep the same sharing choice. Check sign-in in Agent settings.',
+      'Follow a source link to verify what happened. Use Needs you for current requests.',
+    ],
+  },
+  {
+    topic:'overview', title:'Check monthly Nethos usage', path:'Settings → Agent → Nethos usage',
+    match:/\b(?:nethos usage|model usage|usage by (?:task|month)|clear month|monthly (?:usage|costs?)|token costs?)\b/i,
+    steps:[
+      'Pick a month to compare summaries, questions, loop reviews and other Nethos calls by provider and model.',
+      'A dash means the provider omitted the figure. Partial totals show reporting coverage. Check your provider for billing.',
+      'Clear month removes local totals after confirmation. Your threads and bill stay unchanged.',
+    ],
+  },
+  {
+    topic:'home', title:'See what changed overnight', path:'Home → Daily summary',
+    match:/\b(?:daily summar(?:y|ies)|what (?:changed|happened) (?:overnight|last night|today|yesterday)|since (?:my|your) (?:last )?visit|while i was away)\b/i,
+    steps:[
+      'Choose Last 24 hours to cover the night, or select Today or Yesterday. After time away, Since your visit covers up to seven days.',
+      'Open a source to verify a decision or test result. Expand Activity for timestamps. Seen shows when Nethos observed a change.',
+      'For requests still open, choose Needs you in the project’s Overview. For a single loop, open Loops → Activity → Needs you.',
+    ],
+  },
+  {
+    topic:'home', title:'Review a loop’s decisions', path:'Home → Loops → Activity',
+    match:/\b(?:loop (?:history|activity|timeline)|only decisions and errors|reply visible in thread|reply confirmed|draft a rule for next time)\b|\b(?:inspect|check|review)\b.*\b(?:overnight run|loop results?)\b/i,
     figure:{file:'loop-timeline.png',caption:'Two replies reached the agents. The renewal policy still needs an owner’s decision.'},
     steps:[
-      'Select a run by its start time and goal. Open Activity → Needs you to find open questions and blocks.',
+      'Select a run by its start time and goal. From a chat, select its loop status for This thread. For a shared run, choose All threads to compare decisions in time order. Activity → Needs you filters open decisions.',
       'Open a question in Activity to see why the reviewer chose a reply or left the decision with you. For a goal decision, compare the choices with the goal.',
       'Reply confirmed means the message appeared in the transcript. Choose Open thread to check what the agent did next, or Back to activity for the other decisions.',
     ],
@@ -193,7 +232,7 @@ export const guideTasks: GuideTask[] = [
     steps:[
       'Use Collect answers to review suggestions yourself. For Auto-answer, add a rule such as “Which fixture covers retries?” → “Run the legacy retry fixture.”',
       'If no rule applies, Allow replies based on the goal lets the reviewer choose a routine step after two checks. Coordinate → Rules guides drafts only.',
-      'Choose Review loop → How replies work to see which decisions stay with you. Check the recipients. Automatic replies need a question at the end of a turn. Live prompts stay in the original tool.',
+      'Choose How loops work to see which decisions stay with you. Choose Review loop to check the recipients. Automatic replies need a question at the end of a turn. Live prompts stay in the original tool.',
     ],
   },
   {
@@ -226,13 +265,23 @@ export const guideTasks: GuideTask[] = [
     ],
   },
   {
+    topic:'coordinate', title:'Keep a topic for yourself', path:'Threads → Loop → Auto-answer → Always ask me',
+    match:/\b(?:always ask me|anti[ -]?rules?|never (?:reply|answer|allow)|protected topics?|hold (?:a |these )?topics?)\b/i,
+    why:'Keep a decision with you even if a reply rule or the goal would let the agent continue.',
+    steps:[
+      'Add up to six short topics, one per line. For example, “Changes to log retention periods” can catch a question about expiring logs.',
+      'Choose How loops work → Example run and open the last question. Direct matches stop the reply. The reviewer checks paraphrases and must clear each topic.',
+      'Choose Review loop to check the list and recipients. This limits Nethos replies. Set hard restrictions in the agent’s own permissions.',
+    ],
+  },
+  {
     topic:'coordinate', title:'Allow a reply based on the goal', path:'Project → Coordinate → Project loops → New loop → Auto-answer',
     match:/\b(?:goal[ -]based repl(?:y|ies)|repl(?:y|ies) based on (?:the |my )?goal|goal[ -]only|(?:answer|reply|continue|unblock) (?:from (?:a |the |my )?goal|without (?:a )?rule)|goal (?:alone|itself|unblock|decide|choose)|(?:loop|reviewer) (?:choose|pick) (?:an option|between options|the recommended option))\b/i,
     why:'When no rule applies, the reviewer can compare the options against your goal. A recommendation can be wrong.',
     steps:[
       'Set a goal such as “Keep local audit evidence for every retry.” Choose By meaning and enable Allow replies based on the goal. A required Docker test disables this option.',
       'The reviewer can choose a local report with each retry over a recommended summary that hides individual results. Two reviews must each reach 90% confidence in that choice. Both count toward the 12 reviews.',
-      'Open How replies work → See an example decision. The second review chooses without seeing the first pick. Conflicting rules, unclear choices and permissions stay with you. Open a question in Activity to see the decision, then choose Open thread.',
+      'Open How loops work → Example run. For a list of options, the second review chooses without seeing the first pick. Conflicting rules, unclear choices and permissions stay with you. Open a question in Activity to see the decision, then choose Open thread.',
     ],
   },
   {
@@ -249,7 +298,7 @@ export const guideTasks: GuideTask[] = [
     topic:'chats', title:'Check a thread’s loop status', path:'Project → Threads → Select a conversation',
     match:/\b(?:loop (?:on|off|paused|status)|check loop|loop (?:for|on) (?:this |a )?(?:thread|branch)|is (?:this |my )?thread (?:in|part of) a loop)\b/i,
     steps:[
-      'On a tracked main thread, select Loop off. Choose This branch to include its other threads or Choose branches to include several branches.',
+      'Select Loop in the header of a tracked main thread. Choose This branch to include its other threads or Choose branches to include several branches.',
       'Check every recipient in Review loop. A branch selects the current threads once. Future conversations stay out.',
       'Monitoring records questions. Collecting answers leaves drafts to you. Loop on allows reviewed replies. Select the status to check Activity.',
     ],
@@ -264,9 +313,9 @@ export const guideTasks: GuideTask[] = [
     ],
   },
   {
-    topic:'home', title:'Watch selected threads overnight', path:'Home → Loops',
+    topic:'home', title:'Keep agents working while you’re away', path:'Home → Loops',
     match:/\b(?:thread loops?|(?:a|new|global|start|set up) loop|overnight(?: runs?| loops?)?|monitor (?:my |selected )?threads|watch (?:my |selected )?threads|loops)\b/i,
-    why:'A loop watches the conversations you choose for up to 12 hours. New threads stay out of the run.',
+    why:'A loop can unblock selected agents during a meeting or overnight. Auto-answer can send a reply your rules or goal support. You choose the threads and a duration of up to 12 hours.',
     steps:[
       'Enter a goal and choose threads, branches, a whole project or All projects. Set the duration. If Loops is missing, make sure a project is visible on Home.',
       'Monitor records questions locally. Collect answers asks your reviewer for drafts. Auto-answer can send reviewed replies within the scope you choose.',
@@ -320,6 +369,15 @@ export const guideTasks: GuideTask[] = [
       'Hover over the sidebar button beside the window controls to preview the panel. Move away to hide it or click the button to keep it open.',
       'Open the folder for recent projects. Choose All projects or press ⌘K to search by name or folder, even when the sidebar is hidden.',
       'Select a project to open it. If you need to group folders, choose New project.',
+    ],
+  },
+  {
+    topic:'chats', title:'Check thread storage', path:'Project → Threads → Context → Storage',
+    match:/\b(?:thread storage|disk (?:usage|space)|reclaim (?:space|memory)|clear (?:the )?(?:thread )?cache|free up (?:space|memory)|temporary files|thread ram)\b/i,
+    steps:[
+      'Open Context → Storage. A 40 MiB conversation may have just 180 bytes of removable cache. The conversation stays intact.',
+      'For several threads, use the drive icon beside Find a thread. Filter first, then select threads and choose Review cleanup. Changing the search or filter clears the selection.',
+      'Release memory drops Nethos lookups. To remove files too, select Also clear disk cache and choose Clear cache. Rebuilding summaries may use model credits. Nethos skips active or changed threads.',
     ],
   },
   {
@@ -539,14 +597,14 @@ export const guideTasks: GuideTask[] = [
     steps:[
       'Choose manual refresh or an available interval. For supported local data, choose When source data changes.',
       'Save changes. Scheduled reads run while Nethos is open. Check the last update on the card when you return.',
-      'A connected tool needs permission for repeated reads. File snapshots only update when you import new data.',
+      'Project activity and plugin summaries refresh manually. Mapped task counts need permission for scheduled reads. File snapshots only update when you import new data.',
     ],
   },
   {
     topic:'widgets', title:'What can a model read in a widget?', path:'Saved widget → Expand widget → Chat',
     match:/\b(?:widgets?|canvas|dashboards?|charts?)\b.*\b(?:model|llms?|data sources?|source rows|read|populate|send|privacy|access|outgoing)\b|\b(?:llms?|models?|populate|outgoing context|source rows|data sources?)\b.*\b(?:widgets?|dashboards?|canvas|charts?)\b/i,
     steps:[
-      'Nethos fills a view from one source. Use branches, commits, landings, threads or Plan tickets. For approved task counts, choose Overview → Ask for a widget → Use a connected tool.',
+      'Use local project data or describe the connected sources in Overview → Ask for a widget. For plugins, the designer can use read names and field information. Preview widget reads the selected sources.',
       'The designer gets your request, scope and any design references. In a new chat, Ask includes source rows by default. Edit view starts with rows off. File snapshots have no model chat.',
       'Open the provider row and choose Inspect outgoing context. A chart selection does not limit shared rows. Filter in chat, check recent turns and review any gaps before sending.',
       'Ask “Which branches need an answer? Cite the rows.” Compare the citations with Source data. The provider may process your request online.',
@@ -563,7 +621,7 @@ export const guideTasks: GuideTask[] = [
     ],
   },
   {topic:'tools',title:'Connect a project account',path:'Sidebar → Connected tools → Advanced connections and agent permissions → Tools hub',figure:{file:'tools-hub.png',caption:'Choose a connection for the fictional Alpha project. Each saved read has its own permissions.'},match:/\b(?:tools? hub|add (?:a )?connection|connect (?:a |my )?(?:gmail|linear|mcp|account)|mailbox|pause (?:all )?reads|scheduled refresh)\b/i,
-    steps:['Pick the project and choose Add connection. For Gmail, load your Google Desktop client JSON and continue with Google. For Linear, enter a personal read key. Claude Code and Codex can list existing reads. Custom MCP needs a trusted HTTPS endpoint.', 'Check the account. Only direct Gmail and Linear verify it. For an unverified tool, check the signed-in account in the host. Give each connection a distinct name and select one read.', 'Choose Save connection and try Read now. Open Permissions to allow Project widgets, Scheduled refresh or Pause all reads.', 'For a widget, open the project’s Overview → Ask for a widget → Use a connected tool → Tools hub → Find tools. Choose a source and preview the counts.']},
+    steps:['Pick the project and choose Add connection. For Gmail, load your Google Desktop client JSON and continue with Google. For Linear, enter a personal read key. Claude Code and Codex can list existing reads. Custom MCP needs a trusted HTTPS endpoint.', 'Check the account. Only direct Gmail and Linear verify it. For an unverified tool, check the signed-in account in the host. Give each connection a distinct name and select one read.', 'Choose Save connection and try Read now. Open Permissions to allow Project widgets, Scheduled refresh or Pause all reads.', 'For a widget, open the project’s Overview → Ask for a widget → Use a connected tool → Task counts from a connected tool. Choose Tools hub, select a service and preview the counts.']},
   {topic:'coordinate',title:'Share a decision across threads',why:'Share a short, reviewed rule so connected threads can use it at their next check-in.',figure:{file:'harbor-context.png',caption:'Two approved decisions guide the Harbor release. Claude and Codex have each checked in with this version.'},path:'Project → Coordinate → Shared context',match:/\b(?:shared context|project brief|shar(?:e|ing) (?:a |project |my )?decisions?|ask a thread|review reply|shared memory|share context|share (?:a )?goal)\b/i,
     steps:['Choose Set goal and describe what must stay true. In History, choose Replies to questions and use Share with project to review a reply before sharing it.', 'Choose Ask a thread and queue one question for Claude Code or Codex. A connected thread can pick it up at its next named check-in. No new turn starts.', 'In Requests, choose Review reply. For Earlier brief, compare the reply with the latest goal or choose Ask again. Approve only verified wording. Brief & map shows check-ins. Use Stop sharing to retire a decision. Check Git and CI separately.']},
   {topic:'coordinate',title:'Prepare a review without starting an agent',figure:{file:'harbor-setup.png',caption:'Harbor keeps review with the developer and proposes an old-client baseline.'},path:'Project → Coordinate → Project loops → Workflow preview → Set up with me',match:/\b(?:guided setup|set up with me|separate agents|review workflow|baseline check|code with review)\b/i,
@@ -718,7 +776,7 @@ function askDirections(question:string, screen:string) {
   if (!/\b(?:how (?:do|can|to)|where (?:can|do|is|are)|show me (?:how|where)|take me to)\b/i.test(question)) return;
   const target = requestedDestination(question);
   const namedTab = target !== question && /^(?:the )?(?:home|overview|chats|threads|coordinate|inbox|plan|work|branches|health|ask|settings|connected tools)\b/i.test(target);
-  const productFeature = /\b(?:nethos|crossover|agent guide|shared context|share (?:a )?decision|ask a thread|guide and ask|copy decisions|local handbook|widgets?|handbook|tutorials?|walkthrough|project loop|thread loops?|overnight loops?|loop activity|loop rules?|collect answers|how replies work|auto[ -]?answer|reply by rule|jira updates?|notifications?|subscription (?:usage|allowance)|(?:claude|codex) (?:usage|limits?|balance)|review both branches|merge order|merge requests?|MRs?|merge train|post-merge pipeline|base CI|context and notes|connected tools|info icon|sprint tracking|follow (?:the |my |our )?(?:active |current )?(?:jira )?sprints?|filter (?:our |the |my )?(?:jira |sprint )issues)\b/i.test(question);
+  const productFeature = /\b(?:nethos|crossover|agent guide|(?:daily|automatic) summar(?:y|ies)|shared context|share (?:a )?decision|ask a thread|guide and ask|copy decisions|local handbook|widgets?|handbook|tutorials?|walkthrough|project loop|thread loops?|overnight loops?|loop activity|loop rules?|collect answers|how replies work|auto[ -]?answer|reply by rule|jira updates?|notifications?|subscription (?:usage|allowance)|(?:claude|codex) (?:usage|limits?|balance)|review both branches|merge order|merge requests?|MRs?|merge train|post-merge pipeline|base CI|context and notes|connected tools|info icon|sprint tracking|follow (?:the |my |our )?(?:active |current )?(?:jira )?sprints?|filter (?:our |the |my )?(?:jira |sprint )issues)\b/i.test(question);
   if (namedTab || productFeature) return handbookAnswer(question,screen);
 }
 

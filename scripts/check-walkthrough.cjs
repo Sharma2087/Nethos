@@ -109,6 +109,7 @@ app.whenReady().then(async () => {
   };
   const scene = label=>has('.tour-nav [aria-current]',label);
   assert.ok(await run(()=>matchMedia('(prefers-color-scheme: dark)').matches));
+  assert.equal(await run(()=>document.documentElement.dataset.scheme),'light','First launch stays light on a dark system');
   await scene('Threads');
   await has('.tour-detail','feature/api-compat');
   const question=await run(()=>document.querySelector('.tour-detail p').textContent);
@@ -199,6 +200,9 @@ app.whenReady().then(async () => {
   await scene('Jira');
   await button('Finish tour','.tour-top');
   await until(()=>!document.querySelector('.welcome-tour[open]'));
+  await visible('.side-look [aria-label="Light"][aria-pressed="true"]');
+  await click('.side-look [aria-label="Match the system"]');
+  await until(()=>document.documentElement.dataset.scheme==='dark');
   await click('.guide-launch');
   await button('Take a walkthrough','.guide-choices');
   await scene('Threads');
@@ -387,15 +391,24 @@ app.whenReady().then(async () => {
   await visible('.home-toolbar');
   await wait(500);
   assert.equal(await run(()=>!!document.querySelector('.welcome-tour[open]')),false,'Tour should stay dismissed');
+  await visible('.side-look [aria-label="Match the system"][aria-pressed="true"]');
   console.log('Guide replay and persistence passed');
   const layout = () => run(() => {
     const rect = s => document.querySelector(s).getBoundingClientRect();
     const btn = rect('.side-toggle');
+    // DOM hit testing alone misses a native title-bar drag rectangle. Check
+    // the entire button in the hidden, preview and pinned layouts.
+    const clear = [...document.querySelectorAll('.sidebar-top.drag, .main > .header.drag')].every(el=>{
+      const r=el.getBoundingClientRect();
+      return !r.width || r.left>=btn.right || r.right<=btn.left || r.bottom<=btn.top || r.top>=btn.bottom;
+    });
     return {x:btn.x, y:btn.y, left:rect('.main').left, width:rect('.sidebar').width,
       pinned:localStorage.getItem('nethos-side') === '0',
+      clear,
       reachable:!!document.elementFromPoint(btn.x+12,btn.y+12)?.closest('.side-toggle')};
   });
   const pinned = await layout();
+  assert.ok(pinned.clear,'Window drag regions must leave the sidebar button clear');
   assert.ok(pinned.x>=76 && pinned.reachable && pinned.width===pinned.left && pinned.pinned);
   const point = (x,y) => web.sendInputEvent({type:'mouseMove', x, y});
   const preview = async () => {
@@ -414,6 +427,12 @@ app.whenReady().then(async () => {
   point(1,200);
   await wait(180);
   assert.deepEqual(await layout(),hidden,'The screen edge should stay clear');
+  await pressToggle();
+  assert.deepEqual(await layout(),pinned,'Clicking without waiting for a preview should pin the sidebar');
+  await pressToggle();
+  assert.deepEqual(await layout(),hidden);
+  point(1,200);
+  await until(()=>!document.querySelector('.side-toggle').matches(':hover'));
   await preview();
   point(90,165);
   await wait(190);
@@ -458,9 +477,33 @@ app.whenReady().then(async () => {
   await until(()=>document.activeElement.matches('.project-library input'));
   await click('[aria-label="Close projects"]');
   point(540,310);
-  await win.loadURL(server.url);
+  // Reproduce a blocked checkout at launch without changing macOS permissions.
+  const snapshot = await server.engine.current();
+  snapshot.accessIssues = [{path:path.join(dir,'Documents','Harbor','.git'),code:'EPERM',operation:'read'}];
+  win.setContentSize(440,700);
+  // Reopening only the token fragment can keep the same document and overview.
+  await new Promise(resolve=>{
+    web.once('did-finish-load',resolve);
+    web.reload();
+  });
   await visible('.home-toolbar');
   assert.deepEqual(await layout(),hidden,'Pin choice should survive a reload');
+  await visible('.folder-access-compact');
+  assert.ok(await run(()=>{
+    const rect = selector=>document.querySelector(selector).getBoundingClientRect();
+    const notice = rect('.folder-access-compact');
+    return notice.top >= Math.max(rect('.home-toolbar').bottom,rect('.side-toggle').bottom) &&
+      notice.left >= 0 && notice.right <= innerWidth;
+  }), 'Folder access stays below the title bar and inside the narrow window');
+  web.setZoomFactor(0.8);
+  await until(()=>document.querySelector('.side-toggle').getBoundingClientRect().left * 0.8 >= 76);
+  assert.ok((await layout()).clear,'The zoomed-out title bar must leave the toggle clickable');
+  web.setZoomFactor(1);
+  await until(x=>document.querySelector('.side-toggle').getBoundingClientRect().left===x,hidden.x);
+  await click('.folder-access-compact > summary');
+  await button('Check access again','.folder-access-compact');
+  await until(()=>!document.querySelector('.folder-access-compact'));
+  win.setContentSize(1160,830);
   await run(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'\\',metaKey:true,cancelable:true})));
   await visible('.sidebar [data-guide="tools"]');
   assert.deepEqual(await layout(),pinned);

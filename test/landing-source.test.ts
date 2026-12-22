@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { codexOptions, healthRoutes, type Access } from '../src/core/health/routes';
+import { codexOptions, HealthRoutes, healthRoutes, type Access } from '../src/core/health/routes';
 import { observeGitLab } from '../src/core/landing/gitlab';
 import { landingBrief, landingFile } from '../src/core/landing/memory';
 import { gitLabToolReader, type ReadTool } from '../src/core/landing/mcp';
@@ -104,14 +104,22 @@ test('older history outside a page can neither block verified active MRs nor cer
   assert.match(compactOnly.gates[0].issue!, /omitted the source project/);
 });
 
+const codexTool = (tool: string, properties: string[]): CheckTool => ({
+  server: 'codex_apps', tool, origin: '', fingerprint: tool,
+  schema: { type: 'object', properties: Object.fromEntries(properties.map(k => [k, {}])) },
+});
+const ci = codexTool('gitlab.list_pipelines', ['id', 'ref', 'per_page']);
+const lookup = codexTool('gitlab.get_project', ['project_id']);
+const list = codexTool('gitlab.list_merge_requests', ['project_id', 'state', 'first']);
+
 test('Codex can only use read tools from the saved GitLab server and host', async () => {
-  const make = (tool: string, properties: string[], server = 'codex_apps'): CheckTool => ({
-    server, tool, origin: '', fingerprint: tool, schema: { type: 'object', properties: Object.fromEntries(properties.map(k => [k, {}])) },
-  });
-  const ci = make('gitlab.list_pipelines', ['id', 'ref', 'per_page']);
-  const lookup = make('gitlab.get_project', ['project_id']);
-  const list = make('gitlab.list_merge_requests', ['project_id', 'state', 'first']);
   const route = codexOptions(target, base, [ci])[0].option;
+  assert.equal(route.mergeRequests, false);
+  const combined = codexOptions(target, base, [lookup, ci, list]);
+  assert.equal(combined.length, 1);
+  assert.equal(combined[0].option.id, route.id);
+  assert.equal(combined[0].option.mergeRequests, true);
+  assert.equal(combined[0].option.noPipelines, undefined);
   const use = (catalog: CheckTool[]) => codexGitLabRead(project, target, route, catalog,
     (tool, args) => tools(tool.tool.slice(7) as Parameters<ReadTool>[0], args));
   assert.equal((await discover(use([ci, lookup, list]))).rows[0].match, 'exact');
@@ -119,6 +127,91 @@ test('Codex can only use read tools from the saved GitLab server and host', asyn
     await assert.rejects(discover(use([ci, lookup, { ...list, ...changed }])), /cannot read/);
   }
   assert.throws(() => use([{ ...ci, fingerprint: 'changed' }, lookup, list]), /Reconnect/);
+});
+
+test('GitLab Issues can use a Codex reader with no pipeline or MR tool', async () => {
+  const issues = codexTool('gitlab_list_work_items', ['project_id','types','state','first']);
+  const [reader] = codexOptions(target, base, [lookup, issues]);
+  assert.equal(reader.option.issues, true);
+  assert.equal(reader.option.noPipelines, true);
+  assert.equal(reader.option.mergeRequests, false);
+  const read = codexGitLabRead(project, target, reader.option, [lookup, issues], async (tool, args) => {
+    assert.equal(tool, issues);
+    assert.equal(args.project_id, target.project);
+    return [];
+  });
+  assert.deepEqual(await read('list_work_items', {project_id:target.project, types:['ISSUE'], state:'all', first:100}), []);
+  assert.throws(() => read('list_merge_requests', {}), /cannot read/);
+});
+
+test('MR setup verifies the selected source once without CI, retains the old choice on failure and rejects stale evidence', async t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'gitlab-mr-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'preferences.json');
+  const option = codexOptions(target, base, [lookup, list])[0].option;
+  const ciRead = t.mock.fn(async () => { throw Error('Unexpected pipeline access'); });
+  const routes = new HealthRoutes(file, ciRead, async () => [{target, options:[option]}]);
+  await routes.choose(project, target, 'local');
+  await routes.catalog(project, 'codex');
+  const choose = (read: (candidate: Access) => Promise<void>) =>
+    routes.choose(project, target, option.id, 'codex', false, {purpose:'requests', read});
+  await assert.rejects(choose(async () => { throw Error('Denied'); }), /Denied/);
+  await assert.rejects(choose(async () => { routes.invalidate(project); }), /changed/);
+  assert.equal(routes.route(project, target).via, 'local');
+  const check = t.mock.fn(async (candidate: Access) => {
+    assert.equal(candidate.id, option.id);
+    assert.equal(routes.route(project, target).via, 'local');
+  });
+  await choose(check);
+  assert.equal(check.mock.callCount(), 1);
+  assert.equal(ciRead.mock.callCount(), 0);
+  assert.equal(routes.requestsVerified(project, target, option), true);
+  assert.equal(new HealthRoutes(file).route(project,target).noPipelines, true);
+  assert.equal(new HealthRoutes(file).requestsVerified(project,target,option), false);
+  await assert.rejects(routes.checkBranch(project, target, branch, sha, option.id), /pipelines/);
+  await routes.choose(project, target, 'direct');
+  assert.equal(routes.requestsVerified(project, target, option), false);
+});
+
+test('a Codex project and MR list can be verified independently of pipeline access', async () => {
+  const requests = codexTool('gitlab_list_merge_requests', ['id', 'state', 'per_page']);
+  const [reader] = codexOptions(target, base, [requests, lookup]);
+  assert.equal(reader.option.state, 'available');
+  assert.equal(reader.option.noPipelines, true);
+  assert.equal(reader.option.mergeRequests, true);
+  assert.equal(reader.tool, lookup);
+  const use = (catalog: CheckTool[]) => codexGitLabRead(project, target, reader.option, catalog,
+    (tool, args) => {
+      if (tool === requests) assert.deepEqual(args, { id: target.project, state: 'opened', per_page: 100 });
+      return tools(tool.tool.slice(7) as Parameters<ReadTool>[0], args);
+    });
+  assert.equal((await discover(use([lookup, requests]))).rows[0].match, 'exact');
+  for (const catalog of [[lookup], [lookup, { ...requests, fingerprint: 'changed' }], [requests, lookup, list]]) {
+    assert.throws(() => use(catalog), /Reconnect/);
+  }
+  for (const candidate of [
+    { ...requests, origin: 'https://elsewhere.invalid' }, { ...requests, server: 'other' },
+    { ...requests, schema: { ...requests.schema, required: ['additional'] } },
+  ]) {
+    const option = codexOptions(target, base, [lookup, candidate])[0].option;
+    assert.equal(option.state, 'metadata');
+    assert.equal(option.mergeRequests, false);
+  }
+});
+
+test('the same Codex pipeline alias and schema apply to Health and a landing check', async () => {
+  const alias = codexTool('gitlab.list_project_pipelines', ['project_id', 'ref']);
+  const [reader] = codexOptions(target, base, [alias]);
+  const read = codexGitLabRead(project, target, reader.option, [alias], async (tool, args) => {
+    assert.equal(tool, alias);
+    assert.deepEqual(args, { project_id: target.project, ref: base });
+    assert.deepEqual(args, reader.args);
+    return [pipeline];
+  });
+  assert.deepEqual(await read('list_pipelines', { id: target.project, ref: base, per_page: 100 }), [pipeline]);
+  for (const catalog of [[ci, alias], [alias, ci]]) {
+    assert.deepEqual(codexOptions(target, base, catalog).map(x => x.tool), [ci]);
+  }
 });
 
 test('a changed or local route blocks stale UI requests, saved schedules, and direct fallback', async t => {
@@ -158,8 +251,54 @@ test('Direct distinguishes project and MR lookup failures without including resp
   const token = process.env.GITLAB_TOKEN;
   process.env.GITLAB_TOKEN = 'fixture';
   t.after(() => { if (token === undefined) delete process.env.GITLAB_TOKEN; else process.env.GITLAB_TOKEN = token; });
-  t.mock.method(globalThis, 'fetch', async () => new Response('private provider error', { status: 404 }));
+  let status = 404;
+  const sent: boolean[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init?: RequestInit) => {
+    sent.push(new Headers(init?.headers).has('PRIVATE-TOKEN'));
+    return new Response('private provider error', { status });
+  });
   const read = await gitlabReader(target);
-  await assert.rejects(read(''), /Direct couldn’t read group\/example \(404\).*Connected tools/);
-  await assert.rejects(read('/merge_requests?state=opened'), /read merge requests for group\/example \(404\)/);
+  await assert.rejects(read(''), /project.*404.*token/);
+  await assert.rejects(read('/merge_requests?state=opened'), /merge requests.*404.*read_api/);
+  for (const [code, pattern] of [[401, /rejected.*401/], [403, /403.*read_api/], [429, /429.*rate limit/]] as const) {
+    status = code;
+    await assert.rejects(read(''), error => error instanceof Error && pattern.test(error.message) &&
+      !error.message.includes('private provider error'));
+  }
+  assert.ok(sent.every(Boolean));
+  const previous = process.env.NETHOS_NO_SECRETS;
+  process.env.NETHOS_NO_SECRETS = '1';
+  t.after(() => { if (previous === undefined) delete process.env.NETHOS_NO_SECRETS; else process.env.NETHOS_NO_SECRETS = previous; });
+  sent.length = 0;
+  status = 404;
+  const anonymous = await gitlabReader(target);
+  await assert.rejects(discoverRequests(target, base, new Map(), anonymous), /project.*404.*no token/);
+  assert.deepEqual(sent, [false]);
+});
+
+test('Direct only lists MRs for the verified repository and the same connection generation', async t => {
+  const token = process.env.GITLAB_TOKEN;
+  process.env.GITLAB_TOKEN = 'fixture';
+  t.after(() => { if (token === undefined) delete process.env.GITLAB_TOKEN; else process.env.GITLAB_TOKEN = token; });
+  const route = { via: 'direct', id: 'direct' } as const;
+  t.mock.method(healthRoutes, 'route', () => route);
+  let path = target.project, replace = false, lists = 0;
+  t.mock.method(globalThis, 'fetch', async (url: unknown) => {
+    if (String(url).includes('/merge_requests?')) {
+      lists++;
+      return Response.json([{ iid: 12, source_project_id: 5, target_project_id: 5, state: 'opened',
+        source_branch: branch, target_branch: base, sha }]);
+    }
+    if (replace) healthRoutes.invalidate(project);
+    return Response.json({ id: 5, path_with_namespace: path });
+  });
+  const lookup = () => withGitLabSource(project, target, route, get =>
+    discoverRequests(target, base, new Map([[branch, sha]]), get));
+  assert.equal((await lookup()).rows[0].match, 'exact');
+  path = 'other/example';
+  await assert.rejects(lookup(), /different or incomplete project/);
+  path = target.project;
+  replace = true;
+  await assert.rejects(lookup(), /connection changed/);
+  assert.equal(lists, 1);
 });

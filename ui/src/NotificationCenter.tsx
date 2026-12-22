@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { AppNotice, NoticeAction, NoticeList } from '../../src/core/notifications';
+import type { AppNotice, NoticeAction, NoticeList, PossibleQuestion } from '../../src/core/notifications';
 import { api, subscribe } from './api';
 import { since } from './format';
 import { Icon } from './icons';
@@ -15,6 +15,38 @@ interface Props {
   openPreview: (id:string) => Promise<void>;
   openThread: (id: string) => void;
 }
+
+function NoticeRow({notice:n, reveal}: {notice:AppNotice | PossibleQuestion; reveal:() => void}) {
+  const preview = 'kind' in n && n.kind === 'widget-preview';
+  const action = preview ? n.choose ? 'Choose a field' : n.retry ? 'Review and retry' : 'Review preview' : 'Open thread';
+  const unread = 'read' in n && !n.read;
+  const cleared = 'active' in n && !n.active;
+  const time = since(n.at);
+  const label = [action,n.title,!('kind' in n) && 'Possible question',cleared && 'Cleared',n.detail,unread && 'Unread',time].filter(Boolean).join(' · ');
+  const parts = preview ? [n.detail] : n.detail.split(' · ');
+  return <li><button className="notice-row" aria-label={label} onClick={reveal}>
+    <span className="notice-heading">
+      <strong>{n.title}</strong>
+      <span className="notice-meta">
+        {preview ? time : <span className="notice-when">
+          <span>{time}</span>
+          <span className="notice-open">{action}</span>
+        </span>}
+        {unread && <i/>}
+      </span>
+    </span>
+    <span className="notice-detail">
+      <small>
+        {cleared && <span>Cleared</span>}
+        {parts.map((part,i) => i === parts.length - 1 && part === n.branch
+          ? <bdi key={i}>{part}</bdi> : <span key={i}>{part}</span>)}
+      </small>
+      <Icon name="chevronRight" size={14}/>
+    </span>
+    {preview && <span className="notice-open">{action}</span>}
+  </button></li>;
+}
+
 export function NotificationCenter({dock,viewing,openThread,openPreview}: Props) {
   const [list,setList] = useState<NoticeList>();
   const [opened,setOpened] = useState(false);
@@ -110,15 +142,19 @@ export function NotificationCenter({dock,viewing,openThread,openPreview}: Props)
     if (opened) { setToast([]); dialog.current?.showModal(); }
     else dialog.current?.close();
   },[opened]);
-  const close = () => { setOpened(false); button.current?.focus(); };
-  const reveal = (n: AppNotice) => {
-    if (n.kind === 'widget-preview') {
+  const close = () => {
+    dialog.current?.close();
+    setOpened(false);
+    button.current?.focus({preventScroll:true});
+  };
+  const reveal = (n: AppNotice | PossibleQuestion) => {
+    if ('kind' in n && n.kind === 'widget-preview') {
       void openPreview(n.draft).then(() => {setToast([]);setOpened(false);},e => setFailure((e as Error).message));
       return;
     }
-    if (!n.read) void read([n.id]);
+    if ('read' in n && !n.read) void read([n.id]);
     setToast([]); setSettings(false);
-    setOpened(false);
+    if (opened) close();
     openThread(n.thread);
   };
   useEffect(() => {
@@ -133,6 +169,9 @@ export function NotificationCenter({dock,viewing,openThread,openPreview}: Props)
     try { await refresh(action); } finally { setSaving(undefined); }
   };
   const unread = list?.items.filter(n => !n.read) ?? [];
+  const possible = list?.possible ?? [];
+  const rows = (items:AppNotice[]) => items.length > 0 && <ul className="notice-rows">{items.map(n =>
+    <NoticeRow key={n.id} notice={n} reveal={() => reveal(n)}/>)}</ul>;
   const banners = list && (saving?.popups ?? list.popups) ? list.items.filter(n => toast.includes(n.id) && n.active && !n.read && (!n.thread || n.thread !== viewing)) : [];
   const showList = () => { setSettings(false); setOpened(true); void refresh(); };
   const name = unread.length ? 'Notifications, ' + unread.length + ' unread' : 'Notifications';
@@ -153,11 +192,15 @@ export function NotificationCenter({dock,viewing,openThread,openPreview}: Props)
         <button className="btn small" onClick={() => setSettings(false)}>Back to notifications</button>
       </section> : <>
         <div className="notice-toolbar"><span>{list ? unread.length + ' unread' : 'Loading…'}</span>{!!unread.length && <button className="btn small ghost" onClick={() => void read(unread.map(n => n.id))}>Mark all as read</button>}</div>
-        {list && (list.items.length ? <ul className="notice-rows">{list.items.map(n => <li key={n.id}><button className="notice-row" title={n.kind === 'widget-preview' ? 'Open widget preview' : 'Open thread'} onClick={() => reveal(n)}>
-          <span className="notice-kind"><Icon name="message" size={16}/></span>
-          <span className="notice-copy"><strong>{n.title}</strong><small>{n.detail}</small><span className="notice-meta"><span>{!n.active && 'Cleared · '}{since(n.at)}</span><span className="notice-open">{n.kind === 'widget-preview' ? n.choose ? 'Choose a field' : n.retry ? 'Review and retry' : 'Review preview' : 'Open thread'} <Icon name="chevronRight" size={11}/></span></span></span>
-          {!n.read && <i aria-label="Unread"/>}
-        </button></li>)}</ul> : <div className="notice-empty"><Icon name="check" size={24}/><p>You’re all caught up.</p></div>)}
+        {!!possible.length && <details className="notice-possible">
+          <summary>Possible questions <span>({possible.length})</span></summary>
+          <p>Inferred from replies. Open a thread to check.</p>
+          <ul className="notice-rows">{possible.map(n =>
+            <NoticeRow key={n.thread} notice={n} reveal={() => reveal(n)}/>)}</ul>
+        </details>}
+        {list && rows(possible.length ? list.items.filter(n => n.active) : list.items)}
+        {list && !!possible.length && rows(list.items.filter(n => !n.active))}
+        {list && !list.items.length && !possible.length && <div className="notice-empty"><Icon name="check" size={24}/><p>You’re all caught up.</p></div>}
       </>}
     </dialog>
     {!opened && focused && !!banners.length && <aside className="notice-toast" key={banners.map(n => n.id).join()}>

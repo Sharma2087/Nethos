@@ -87,7 +87,7 @@ export function WidgetCard({r,scope,nav,onReveal,home,...actions}: Props) {
       </div>
       <WidgetHead {...actions} compact={compact} r={r} scope={scope} edit={() => {leaveDisplay(); actions.edit();}}
         importUpdate={actions.importUpdate && (() => {back(); actions.importUpdate!();})}/>
-      {expanded && r.spec.kind!=='snapshot' && <button ref={chatButton} className={'btn small widget-chat-toggle '+(chat?'':'tonal')} aria-expanded={chat}
+      {expanded && r.spec.kind!=='snapshot' && !r.spec.activity && <button ref={chatButton} className={'btn small widget-chat-toggle '+(chat?'':'tonal')} aria-expanded={chat}
         onClick={()=>setChat(v=>!v)}><Icon name="message"/> Chat</button>}
       {expanded && document.fullscreenEnabled && !displayMode && !document.fullscreenElement && <button className="btn small ghost widget-display" title="Use the whole display" onClick={async () => {
         try { native.current=true; entering.current=page.current!.requestFullscreen(); await entering.current; }
@@ -116,9 +116,9 @@ export function WidgetCard({r,scope,nav,onReveal,home,...actions}: Props) {
             </div>;
           })}
         </div> : <WidgetBody r={r} nav={{project:(...args) => { back(); nav.project(...args); },thread:id => {back(); nav.thread(id);}}} asTable={actions.asTable}/>}
-      {r.note && (r.spec.kind === 'query' || r.data?.kind !== 'stat') && (compact && !r.error && !r.running && r.spec.kind!=='connector' ? <details className="home-data-note"><summary>About this data</summary>{r.note}</details> : <div className="wg-note muted">{r.note}</div>)}
+      {r.note && (r.spec.kind === 'query' || r.spec.activity || r.data?.kind !== 'stat') && (compact && !r.error && !r.running && r.spec.kind!=='connector' && !r.spec.activity ? <details className="home-data-note"><summary>About this data</summary>{r.note}</details> : <div className="wg-note muted">{r.note}</div>)}
     </div>
-    {expanded && r.spec.kind!=='snapshot' && <WidgetStudio key={JSON.stringify(r.spec)} r={r} visible={chat} open={()=>setChat(true)} close={()=>{setChat(false);chatButton.current?.focus();}}
+    {expanded && r.spec.kind!=='snapshot' && !r.spec.activity && <WidgetStudio key={JSON.stringify(r.spec)} r={r} visible={chat} open={()=>setChat(true)} close={()=>{setChat(false);chatButton.current?.focus();}}
       applied={()=>{if (actions.asTable) actions.toggleTable();actions.notify('Widget saved. Open Versions to undo.');}}/>}
     </div></div>
   </dialog>;

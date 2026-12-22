@@ -1,0 +1,43 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+.folder-access { color:var(--ink-2); font-size:14px; line-height:1.55; overflow-wrap:anywhere; }
+.folder-access h2 { color:var(--ink); font-size:18px; line-height:1.35; margin:20px 0 12px; font-weight:600; }
+.folder-access p { margin:10px 0; }
+.folder-access strong { color:var(--ink); font-weight:600; }
+.folder-access-details { margin-block:12px; text-align:left; }
+.folder-access-details summary { cursor:pointer; }
+.folder-access-details ul { padding-left:20px; margin:8px 0; }
+.folder-access-details li + li { margin-top:6px; }
+.folder-access-details code { font-size:12px; white-space:normal; }
+.folder-access-actions { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:8px; margin-top:18px; }
+.folder-access-actions .btn { max-width:100%; white-space:normal; }
+.folder-access-feedback { font-size:13px; }
+.folder-access [role="alert"] { color:var(--ink); }
+.folder-access-compact {
+  flex:none;
+  min-width:0;
+  margin-inline:24px;
+  border-bottom:1px solid var(--line);
+  font-size:13px;
+}
+/* A loading project has no title bar yet. */
+.side-collapsed .main > .folder-access-compact:first-child { margin-block-start:var(--title-height); }
+.home-toolbar + .folder-access-compact { margin-inline:max(24px, (100% - 1160px)/2); }
+.folder-access-compact > summary {
+  cursor:pointer;
+  color:var(--ink);
+  font-weight:500;
+  width:fit-content;
+  max-width:100%;
+  padding-block:8px;
+}
+.folder-access-compact > summary span { display:inline-block; margin-inline-start:6px; color:var(--ink-2); font-weight:400; }
+.folder-access-compact > summary:is(:hover,:focus-visible) { color:var(--accent); }
+.folder-access-compact > summary:focus-visible { outline-offset:2px; }
+.folder-access-recovery { max-height:38dvh; overflow:auto; padding:0 4px 14px; }
+.folder-access-recovery p:first-child { margin-top:0; }
+.folder-access-compact .folder-access-actions { justify-content:flex-start; }
+@media (max-width:560px) {
+  .folder-access-actions { align-items:stretch; }
+  .folder-access-actions .btn { flex:1 1 100%; }
+}

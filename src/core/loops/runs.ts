@@ -6,13 +6,13 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 import type { LoopBoard } from './board';
 import type { LoopResources } from './resources';
-import { prepare, ruleHold, type Reading } from './run-policy';
+import { prepare, ruleHold, topicHold, type Reading } from './run-policy';
 import { choiceSnapshot, reviewInstructions, routeReview, verificationInstructions, verifyGoal } from './run-review';
 import { AnswerRules } from './answer-rules';
 import type { RunAction, RunDraft, RunEvent, RunLog, RunView } from './run-types';
 import { runSummaries, threadStatus } from './thread-status';
 
-type Receipt = { turn: string; thread: string; at: number; answer: string; confirmed?: boolean; superseded?: boolean };
+type Receipt = { turn: string; thread: string; at: number; answer: string; confirmed?: boolean; messageAt?: number; superseded?: boolean };
 type Stored = RunLog & { receipts: Receipt[] };
 type Event = Omit<RunEvent,'at'|'id'>;
 interface Services {
@@ -25,6 +25,10 @@ interface Services {
   ask(provider:RunDraft['reviewer'], system:string, packet:string, signal:AbortSignal):Promise<{output:string;model?:string}>;
   deliver(reading:Reading, answer:string, guard:()=>void):Promise<'requested'|'queued'>;
 }
+
+// Only these local explanations may be shown. Provider errors can include
+// private input or connection details.
+class ReviewStopped extends Error {}
 
 const projects = (run: RunLog) => new Set(run.members.map(m => m.project));
 const phases:Record<string,string> = {
@@ -107,6 +111,9 @@ export class LoopRuns {
     return thread ? threadStatus(this.runs,project,thread,this.io.now(),this.io.sending(),()=>this.io.current()) :
       runSummaries(this.runs,project,this.io.now(),this.io.sending());
   }
+
+  /** Read-only history for local activity reports. Avoid evaluating live candidates and delivery on each poll. */
+  recorded(): RunLog[] { return this.runs; }
 
   view():RunView {
     if (this.broken) throw Error('Loop history is unavailable. Check storage before starting a new run.');
@@ -197,9 +204,10 @@ export class LoopRuns {
         const pending = run.receipts.findLast(r=>r.thread===m.id && !r.confirmed && !r.superseded);
         if (pending && o.lastAskAt && o.lastAskAt >= pending.at && o.lastAskAt <= now + 5000 &&
             o.lastAsk?.trim() && o.turn !== pending.turn) {
-          const prior={turn:pending.turn,question:run.events.find(e=>e.turn===pending.turn && e.question)?.question};
+          const prior={turn:pending.turn,question:run.events.find(e=>e.thread===m.id && e.turn===pending.turn && e.question)?.question};
           if (o.lastAsk.trim()===pending.answer) {
             pending.confirmed=true;
+            pending.messageAt=o.lastAskAt;
             event({...prior,kind:'confirmed',title:'Reply visible in thread',
               detail:'The transcript contains the matching message.',answer:pending.answer});
           } else {
@@ -234,8 +242,10 @@ export class LoopRuns {
           event({kind:'owner',title:'Review limit reached',detail:'Review this question yourself or start another run.'});
           continue;
         }
-        const task=this.review(run,o).catch(()=>{
-          if (!this.broken && run.state==='running') event({kind:'error',title:'Review incomplete',detail:'Check the reviewer and latest thread state. No automatic retry.',question:o.member.question});
+        const task=this.review(run,o).catch(error=>{
+          const detail=error instanceof ReviewStopped ? error.message :
+            'The review could not finish. Check the reviewer and the latest question before trying again.';
+          if (!this.broken && run.state==='running') event({kind:'error',title:'Review incomplete',detail,question:o.member.question});
         }).finally(()=>{
           this.active.delete(m.id);
           this.tick();
@@ -258,35 +268,52 @@ export class LoopRuns {
       this.checkTime();
       if (this.closed || this.broken || run.state!=='running' ||
           this.io.current().find(r=>r.member.id===thread)?.input!==input)
-        throw Error('The reviewed thread changed.');
+        throw new ReviewStopped('The thread or checkout changed during review. Open the latest question before replying.');
     };
     const literal=draft.rules.find(r=>r.question===question);
     if (draft.mode==='auto') {
-      const hold=(o.contextual || o.listed || !question.endsWith('?')) && draft.match!=='meaning' ? 'Review this question in context before replying.' :
-        literal ? ruleHold(literal,o) : o.hold;
+      const hold=topicHold(draft.alwaysAsk,question,o.context,...o.options,...(o.descriptions ?? []),literal?.answer)
+        ?? ((o.contextual || o.listed || !question.endsWith('?')) && draft.match!=='meaning' ? 'Review this question in context before replying.' :
+        literal ? ruleHold(literal,o) : o.hold);
       if (hold) {
         event({kind:'owner',title:'Review before replying',detail:hold,
           decision:{...choiceSnapshot(draft,o),outcome:'held'}});
         return;
       }
     }
+    // Only carry the decision behind the current user message. The same text
+    // pasted later, or sent on a sibling thread, is a different exchange.
+    const last=run.receipts.findLast(r=>r.thread===thread);
+    const prior=last?.confirmed && last.messageAt && last.messageAt===o.lastAskAt &&
+      last.answer===o.lastAsk?.trim() && last.turn!==o.turn
+      ? run.events.find(e=>e.thread===thread && e.turn===last.turn && e.decision?.outcome==='verified') : undefined;
     const packet = {goal:draft.goal, question, approvedAnswer:literal?.answer, options:o.options,
+      previousDecision:prior && {question:prior.question,reason:prior.detail,head:prior.head},
       descriptions:o.descriptions, recommended:o.recommended, branch, head,
+      ...(draft.alwaysAsk?.length ? {alwaysAsk:draft.alwaysAsk} : {}),
       ...(draft.match==='meaning' ? {rules:draft.rules.map(({question,answer,test},id)=>({id,question,answer,test}))} : {}),
       previousRequest:o.lastAsk, lastReply:o.context};
     const ask=async(system:string, body:object, title:string, progress:Partial<Event>={})=>{
       guard();
       run.reviews++;
       event({kind:'review',title,detail:'Reviewing the goal and latest exchange with '+draft.reviewer+'.',...progress});
+      const timeout=AbortSignal.timeout(90_000);
       const response=await this.io.ask(draft.reviewer,system,JSON.stringify(body),
-        AbortSignal.any([signal,AbortSignal.timeout(90_000)]));
+        AbortSignal.any([signal,timeout])).catch(()=>{
+          throw new ReviewStopped(timeout.aborted ? 'The reviewer took longer than 90 seconds. No reply sent.' :
+            'The reviewer did not return a decision. Check the connection or answer in the thread.');
+        });
+      if (timeout.aborted) throw new ReviewStopped('The reviewer took longer than 90 seconds. No reply sent.');
       guard();
       return response;
     };
     const response=await ask(reviewInstructions(draft),packet,'Checking the question');
-    const result=routeReview(draft,o,response.output);
+    let result:ReturnType<typeof routeReview>;
+    try { result=routeReview(draft,o,response.output); }
+    catch { throw new ReviewStopped('The reviewer returned an invalid decision or answered a different question. No reply sent.'); }
     const {reply:rule, info}=result;
     const decision=info.decision;
+    if (prior) decision.previousTurn=prior.turn;
     const held=()=>({...info, suggestion:undefined, decision:{...decision,outcome:'held' as const}});
     let evidence=response.model || draft.reviewer;
     if (draft.mode!=='auto' || !rule || !head || run.sends>=6 ||
@@ -306,11 +333,15 @@ export class LoopRuns {
       // For a menu, ask for a fresh choice without disclosing the first pick.
       // For free text the second pass must verify the exact proposed sentence.
       const independent=o.options.length>0;
+      decision.firstConfidence=info.confidence;
       const verification=await ask(verificationInstructions,independent ? packet : {...packet,proposedReply:rule.answer},
         independent ? 'Comparing the options again' : 'Checking the proposed reply',
-        {basis:'goal',decision:{...decision},detail:result.reason});
-      const second=verifyGoal(verification.output,rule,decision,draft.rules.length>0);
+        {basis:'goal',decision:{...decision},detail:result.reason,confidence:info.confidence,evidence});
+      let second:ReturnType<typeof verifyGoal>;
+      try { second=verifyGoal(verification.output,rule,decision,draft.rules.length>0,draft.alwaysAsk); }
+      catch { throw new ReviewStopped('The second review did not verify the same question. No reply sent.'); }
       evidence+=' · '+(verification.model || draft.reviewer);
+      decision.secondConfidence=second.confidence;
       if (!second.ok) {
         event({...held(),kind:'owner',title:'Check the proposed step',detail:second.reason,
           confidence:second.confidence,evidence});
@@ -331,8 +362,10 @@ export class LoopRuns {
         },
       });
       if (signal.aborted) return;
-      const passed=check.phase==='passed' && check.exitCode===0 && check.head===head && check.thread===thread && check.project===project;
+      const matches=check.head===head && check.thread===thread && check.project===project;
+      const passed=matches && check.phase==='passed' && check.exitCode===0;
       event({...(!passed ? held() : {}),kind:passed?'test':'owner',title:passed?'Command exited successfully':'Check needs attention',detail:check.detail,
+        docker:matches ? (passed ? 'passed' : 'attention') : undefined,
         evidence:draft.test.image+' · '+JSON.stringify(draft.test.argv)+' · '+check.run});
       if (draft.share) this.io.board.post(project,run.id,thread,'Isolated check · '+check.phase+'. '+check.detail.slice(0,180));
       if (!passed) return;

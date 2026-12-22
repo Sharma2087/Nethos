@@ -1,17 +1,18 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api, type Project, type TrackerConfig, type TrackerScopePreview, type TrackerSetupOptions, type WorkView } from '../api';
 import { Spinner } from '../bits';
 
-export function suggestedProject(list:TrackerSetupOptions, name:string) {
+export function suggestedProject(list:TrackerSetupOptions, name:string, automatic = false) {
   if (!list.complete) return '';
   const inbox = list.jiraDirectory?.inboxProject;
   if (inbox !== undefined) return inbox && list.projects.some(p=>p.key===inbox) ? inbox : '';
   const normalized = name.trim().toLowerCase();
   const matches = list.projects.filter(p => [p.key, p.label].some(s => s?.trim().toLowerCase() === normalized));
-  const only = list.projects.length === 1 ? list.projects[0] : matches.length === 1 ? matches[0] : undefined;
+  // A sole visible project is not evidence that it belongs to this repository.
+  const only = !automatic && list.projects.length === 1 ? list.projects[0] : matches.length === 1 ? matches[0] : undefined;
   return only?.key ?? '';
 }
 
@@ -30,8 +31,9 @@ export function JiraBoardPicker({boards=[], value, disabled, change}:{
 }
 
 type Preview = {config:TrackerConfig; result:TrackerScopePreview};
-export function CodexSprintSetup({project, saved, done, direct}:{
+export function CodexSprintSetup({project, saved, done, direct, automatic = false, inbox}:{
   project: Project; saved:TrackerConfig; done:(work:WorkView)=>void; direct:()=>void;
+  automatic?:boolean; inbox?:ReactNode;
 }) {
   const [choices, setChoices] = useState<TrackerSetupOptions>();
   const [key, setKey] = useState('');
@@ -62,26 +64,26 @@ export function CodexSprintSetup({project, saved, done, direct}:{
     finally { setBusy(''); }
   }
 
-  async function find(site='', cancelled=()=>false) {
+  async function find(site='', cancelled=()=>false, autoJira=false) {
     setBusy('Finding Jira projects…'); setError(''); setPreview(undefined); setChoices(undefined); setKey(''); setBoards(undefined); setBoard('');
     try {
-      const list = await api.discoverTracker(project.id,'jira',{jiraSource:'codex',site,projects:'',jiraBoard:''});
+      const list = await api.discoverTracker(project.id,'jira',{jiraSource:'codex',site,projects:'',jiraBoard:'',autoJira});
       if (cancelled()) return;
       if (!list.jiraDirectory) throw new Error(list.diagnostics[0]?.message || 'Jira is unavailable in Codex.');
       setChoices(list);
       const sameSite = prior?.site === list.jiraDirectory.site;
       const previous = prior && sameSite && list.projects.find(p=>p.id===prior.jiraProjectId && p.key===prior.projects);
-      const selected = previous ? previous.key : prior ? '' : suggestedProject(list,project.name);
+      const selected = previous ? previous.key : prior ? '' : suggestedProject(list,project.name,true);
       if (selected) return check(list,selected,previous ? String(prior?.jiraBoard || '') : '');
       if (prior && list.jiraDirectory.site) setError('The saved Jira project is unavailable here. Check access or choose another project.');
       setBusy('');
     } catch(e) { if (!cancelled()) { setError((e as Error).message); setBusy(''); } }
   }
 
-  // Mounted only by an explicit setup action. Never query Jira from the source list.
+  // Mounted only by an explicit setup action. Do not double-read in Strict Mode.
   useEffect(()=>{
     let cancelled=false;
-    void find(String(prior?.site || ''),()=>cancelled);
+    queueMicrotask(()=>{ if (!cancelled) void find(String(prior?.site || ''),()=>cancelled,automatic); });
     return ()=>{cancelled=true;};
   },[]);
 
@@ -123,8 +125,9 @@ export function CodexSprintSetup({project, saved, done, direct}:{
     {error && <span role="alert" className="warn-text">{error}</span>}
     <div className="tw-actions">
       {preview && <button className="btn small primary" disabled={!!busy} onClick={apply}>Follow active sprints</button>}
-      {error && <button className="btn small" disabled={!!busy} onClick={()=>void find()}>Find projects again</button>}
+      {error && <button className="btn small" disabled={!!busy} onClick={()=>void find()}>Find projects in Codex</button>}
       <button className="btn small ghost" disabled={!!busy} onClick={direct}>Use Jira API</button>
+      {!busy && inbox}
     </div>
   </section>;
 }

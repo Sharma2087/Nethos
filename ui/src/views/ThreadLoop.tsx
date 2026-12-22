@@ -10,22 +10,24 @@ import { RunWindow } from './RunLoop';
 import './thread-loop.css';
 
 const descriptions: Record<ThreadLoopStatus['state'],[string,string]> = {
-  off: ['Loop off','Set up a loop for this thread, branches or project.'],
-  paused: ['Loop paused','Review the paused loop or start a new one.'],
-  expired: ['Loop ended','Review the finished loop or start a new one.'],
-  observe: ['Monitoring','Records questions for you. No automatic replies.'],
-  assist: ['Collecting answers','See suggested replies in the timeline. You decide what to send.'],
-  auto: ['Loop on','Auto-answer is on. See what this loop can answer and what needs you.'],
+  off: ['Loop','Set up a loop for this thread, branches or project.'],
+  paused: ['Loop paused','View this thread’s timeline or start a new loop.'],
+  expired: ['Loop ended','View this thread’s timeline or start a new loop.'],
+  observe: ['Monitoring','View recorded questions in this thread’s timeline. No automatic replies.'],
+  assist: ['Collecting answers','View drafts in this thread’s timeline. You decide what to send.'],
+  auto: ['Loop on','Auto-answer is on. Open this thread’s timeline to see replies and decisions that need you.'],
+  pending: ['Loop · Pending','Waiting for the reply to appear in this thread.'],
   check: ['Check loop','Open loops to check this thread.'],
   limit: ['Loop limit','Review the loop before continuing.'],
 };
 
-type Props = {
-  project:string; thread:string; branch?:string; compact?:boolean;
+type Props = LoopTarget & {
+  project:string; historyOnly?:boolean;
   openThread?:(id:string)=>void;
 };
 
-export function ThreadLoop({project,thread,branch,compact,openThread}:Props) {
+export function ThreadLoop({project,openThread,historyOnly,...scope}:Props) {
+  const {thread,branch} = scope;
   const [target,setTarget] = useState<LoopTarget>();
   const [status,setStatus] = useState<ThreadLoopStatus>();
   useEffect(()=>{
@@ -50,6 +52,7 @@ export function ThreadLoop({project,thread,branch,compact,openThread}:Props) {
       if (next.until && next.until<=Date.now()) next = {state:'expired',run:next.run};
       active = !!next.until;
       setStatus(next);
+      if (historyOnly && !active) return;
       const expires = next.until ? Math.max(0,next.until-Date.now()) : Infinity;
       timer = window.setTimeout(()=>{
         if (next.until && next.until<=Date.now()) setStatus({state:'expired',run:next.run});
@@ -71,7 +74,8 @@ export function ThreadLoop({project,thread,branch,compact,openThread}:Props) {
       window.removeEventListener('nethos-runs-changed',refresh);
       document.removeEventListener('visibilitychange',refresh);
     };
-  },[project,thread]);
+  },[project,thread,historyOnly]);
+  if (historyOnly && !status?.run && !target) return null;
   const moved = status?.branch!==undefined && branch!==undefined && branch!==status.branch;
   const state = moved ? 'check' : status?.state;
   const [label,hint] = state ? descriptions[state] : ['Loop…','Checking loop status.'];
@@ -80,10 +84,12 @@ export function ThreadLoop({project,thread,branch,compact,openThread}:Props) {
   const title = until ? reason+' Ends at '+until+'.' : reason;
   return <>
     <button type="button" className="btn small ghost thread-loop" data-state={state} aria-haspopup="dialog"
-      title={title} onClick={()=>setTarget({thread,branch})}>
-      {!compact && <Icon name="activity" size={15}/>}<span>{label}</span>
+      aria-label={state === 'off' && !historyOnly ? 'Set up loop for this thread' : undefined}
+      title={historyOnly ? 'Review earlier loop decisions for this thread.' : title}
+      onClick={()=>setTarget(scope)}>
+      <Icon name="activity" size={15}/><span>{historyOnly ? 'Loop history' : label}</span>
     </button>
-    {target && <RunWindow project={project} target={target} openThread={openThread}
+    {target && <RunWindow project={project} target={target} openThread={openThread} historyOnly={historyOnly}
       notice={status?.run && (state==='check' || state==='limit') ? {run:status.run,text:reason} : undefined}
       close={()=>setTarget(undefined)}/>}
   </>;

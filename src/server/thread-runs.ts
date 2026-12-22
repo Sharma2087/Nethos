@@ -68,7 +68,7 @@ export function threadRuns(dir:string, engine:Engine, coord:Coordinator, board:L
           return 'queued';
         }
         if (!detail.deliver.send.ok) throw Error('The thread is unavailable.');
-        await coord.send(o.member.project,item.id,answer,{},verify);
+        await coord.send(o.member.project,item.id,answer,{},verify,'Loop continuation');
         return 'requested';
       });
     },

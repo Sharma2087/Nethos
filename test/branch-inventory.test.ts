@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { before, test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { commitStatus } from '../src/core/commit-status';
@@ -12,7 +12,20 @@ import { DEFAULT_SETTINGS } from '../src/core/settings';
 import type { Branch, Project, Session, WorktreeStatus } from '../src/core/types';
 import { buildView, DEFAULT_FILTERS, inventoryRows } from '../ui/src/model';
 import { askBranchChoices } from '../ui/src/askChoices';
-import { BranchesView } from '../ui/src/views/Branches';
+import { conflictDigest, reviewGroups } from '../ui/src/branchReview';
+import type { RecordOverlap, RecordPacket } from '../ui/src/api';
+
+let BranchesView:typeof import('../ui/src/views/Branches').BranchesView;
+let BranchReview:typeof import('../ui/src/views/BranchReview').BranchReview;
+let BranchRiskList:typeof import('../ui/src/views/BranchComparison').BranchRiskList;
+before(async()=>{
+  Object.defineProperty(globalThis,'location',{value:new URL('http://localhost/'),configurable:true});
+  try {
+    ({BranchesView}=await import('../ui/src/views/Branches'));
+    ({BranchReview}=await import('../ui/src/views/BranchReview'));
+    ({BranchRiskList}=await import('../ui/src/views/BranchComparison'));
+  } finally { Reflect.deleteProperty(globalThis,'location'); }
+});
 
 const now = Date.UTC(2026, 11, 15);
 const branch = (name: string, overrides: Partial<Branch> = {}): Branch => ({
@@ -41,6 +54,57 @@ function inventory(project: Project, show: 'open' | 'done' | 'included', q = '')
   const rows = inventoryRows(project,v.byId,{...DEFAULT_FILTERS,show,q});
   return renderToStaticMarkup(createElement(BranchesView,{v:{...v,rows},open(){},track(){}}));
 }
+
+function collision(name:string, paths:string[], active=true):RecordOverlap {
+  return {
+    a:{branch:'billing',head:'a'.repeat(40),threads:['a'],tools:['codex']},
+    b:{branch:name,head:'b'.repeat(40),threads:active?['b']:[],tools:[]},
+    files:[],fileCount:90,merge:'conflict',severity:'conflict',firstSeenAt:now,
+    conflictFiles:paths,conflictFileCount:paths.length,crossTool:false,
+  };
+}
+
+test('the inventory count is a disclosure for distinct current pairs, including when the selected branch is second',()=>{
+  const a=collision('api',['schema.ts']), b=collision('relay',['schema.ts']);
+  const project=repo(branch('billing',{ahead:1}),...[a,b].map(p=>branch(p.b.branch,{ahead:2,head:p.b.head})));
+  project.signals=[a,{...a,a:a.b,b:a.a},{...b,a:b.b,b:b.a}, {...b,b:{...b.b,head:'old'}}]
+    .map((overlap,i)=>({id:String(i),title:'pair',rule:'overlap',detail:'',severity:'risk',overlap}));
+  const html=inventory(project,'open','billing');
+  assert.match(html,/<button[^>]+aria-expanded="false"[^>]*>Conflicts with 2 branches/);
+  assert.doesNotMatch(html,/schema\.ts|cf-browser/);
+  project.branches.find(b=>b.name==='api')!.head='changed';
+  assert.match(inventory(project,'open','billing'),/Conflicts with 1 branch</);
+});
+
+test('four active conflicts stay separate from twelve idle comparisons and the base check',()=>{
+  const active = Array.from({length:4},(_,i)=>collision('active-'+i,['common.ts','local'+i+'.ts']));
+  const idle = Array.from({length:12},(_,i)=>collision('idle-'+i,['idle.ts'],false));
+  const overlaps=[...active,...idle];
+  const groups=reviewGroups(overlaps,'billing');
+  assert.deepEqual(groups.conflicts,active);
+  assert.deepEqual(groups.other,idle);
+  const packet={branch:'billing',base:'main',says:{},mismatches:[],evidence:{overlaps,readiness:{
+    verdict:'not-ready',checks:[{id:'merges',state:'fail',reason:'conflict',conflictingPaths:{paths:['base.ts'],total:1}},
+      {id:'collisions',state:'fail',reason:'collisions'}]}}} as unknown as RecordPacket;
+  const html=renderToStaticMarkup(createElement(BranchReview,{packet,project:repo(),at:now,copy:async()=>true,signals:null}));
+  assert.equal(html.match(/class="risk-row"/g)?.length,4);
+  assert.match(html,/Merge into main/);
+  assert.match(html,/5 distinct files across 4 pairs/);
+  assert.doesNotMatch(html,/idle-0|idle\.ts|base\.ts/);
+  assert.equal(html.match(/class="peer-action" hidden/g)?.length,4);
+  assert.match(html,/Other branch comparisons.*>12</);
+});
+
+test('summary uses recorded paths, deduplicates pairs and distinguishes truncated lists and concurrent editing',()=>{
+  const a=collision('api',['common.ts','src/a.ts']);
+  const b=collision('relay',['common.ts','src/b.ts']);
+  const editing:RecordOverlap={...collision('edit',[]),merge:'clean',severity:'both-editing'};
+  const list=[a,{...a,a:a.b,b:a.a},{...b,conflictFileCount:99},editing];
+  assert.deepEqual(conflictDigest(list),{pairs:2,files:3,partial:true,repeated:[['common.ts',2]]});
+  assert.deepEqual(reviewGroups(list,'billing').editing,[editing]);
+  const empty=collision('absent',[]);
+  assert.doesNotMatch(renderToStaticMarkup(createElement(BranchRiskList,{repo:repo(),items:[empty],current:'billing'})),/undefined/);
+});
 
 test('Ask finds older open branches without including closed, merged, missing or target branches', () => {
   const recent = Array.from({length:14}, (_,i) => branch('feature/' + i, {lastActivityAt:now + i}));
@@ -125,4 +189,39 @@ test('cleanup notes require a checked, clean, separate checkout at the recorded 
   const signals = scan(project);
   assert.deepEqual(signals.filter(s=>s.rule==='merged-leftover').map(s=>s.branch),['clean']);
   assert.deepEqual(signals.filter(s=>s.rule==='stale-dirty').map(s=>s.branch),['conflict']);
+});
+
+test('automated checks stay visible with blockers, showing only local results on the reviewed revision',async()=>{
+  const {pipelineReview}=await import('../src/core/record/pipeline');
+  const target={provider:'gitlab',host:'gitlab.com',project:'example/app',remote:'origin'};
+  const head='a'.repeat(40);
+  const {check,ci}=pipelineReview(head,[{target,skip:'access'}]);
+  ci.docker={at:now,outcome:'passed'};
+  function render(branch:string,revision:string) {
+    const packet={branch:'billing',base:'main',head,says:{report:{branch,head:revision,
+      checks:[{result:'pass',command:'sensitive command'},{result:'not-run',command:'another command'}]}},
+      mismatches:[],evidence:{overlaps:[],ci,readiness:{verdict:'not-ready',checks:[
+        {id:'merges',state:'fail',reason:'base conflict'},check]}}} as unknown as RecordPacket;
+    return renderToStaticMarkup(createElement(BranchReview,{packet,project:repo(),at:now,copy:async()=>true,refresh:async()=>{},signals:null}));
+  }
+  const html=render('billing',head);
+  assert.match(html,/class="br-check unknown"/);
+  assert.equal(html.match(/br-pipeline-heading/g)?.length,1);
+  assert.match(html,/GitLab/);
+  assert.match(html,/Change source/);
+  assert.match(html,/Docker/);
+  assert.match(html,/Agent reported 1 passed/);
+  assert.doesNotMatch(html,/sensitive command|another command|<details|no CI token/);
+  assert.doesNotMatch(render('other',head),/Agent reported/);
+  assert.doesNotMatch(render('billing','c'.repeat(40)),/Agent reported/);
+  for (const via of ['claude','codex'] as const) {
+    const {ci: pending}=pipelineReview(head,[{target,skip:'agent',agent:{via,target,id:'fixture'}}]);
+    ci.sources=pending.sources;
+    const html=render('billing',head);
+    assert.match(html,via === 'claude' ? /Check with Claude · 1 turn/ : /Check with Codex/);
+    assert.doesNotMatch(html,/Change source|Direct|Refresh automated checks/);
+  }
+  ci.sources=pipelineReview(head,[{target,skip:'choose'}]).ci.sources;
+  assert.match(render('billing',head),/Choose source/);
+  assert.doesNotMatch(render('billing',head),/Refresh automated checks|Direct/);
 });

@@ -131,11 +131,11 @@ function Chart({ d }: { d: Extract<WidgetData, { kind: 'series' }> }) {
       </div>
       {d.axis === 'day' ? (
         <div className="wg-axis muted">
-          <span>{dayLabel(d.x[0])}</span>
+          <span>{n > 1 && dayLabel(d.x[0])}</span>
           <span>
             {d.total} {d.unit} · most in a day {Math.max(...totals)}
           </span>
-          <span>today</span>
+          <span>{new Date(Number(d.x.at(-1))).toDateString() === new Date().toDateString() ? 'today' : dayLabel(d.x.at(-1)!)}</span>
         </div>
       ) : (
         <div className="wg-cats muted">
@@ -222,7 +222,7 @@ export function WidgetBody({ r, nav, asTable, onPlotReady, onCanvasLayout }: { o
     return {...design,colors:[a.start,a.end],overrides,layers:design.layers.map((l,i)=>({...l,opacity:a.opacity/100,...(!l.color?{fill:i%2?a.end:a.start}:{})}))};
   },[r.spec]);
   const [tableOpen,setTableOpen] = useState(false);
-  if (r.spec.kind === 'connector' && r.error && r.data) return <>
+  if ((r.spec.kind === 'connector' || r.spec.kind === 'activity') && r.error && r.data) return <>
     <div className="wg-error" role="status" title={r.attemptedAt ? 'Refresh attempted ' + new Date(r.attemptedAt).toLocaleString() : undefined}>Showing the last successful read{r.at ? ' from ' + new Date(r.at).toLocaleString() : ''}. {r.error}</div>
     <WidgetBody r={{ ...r, error: undefined }} nav={nav} asTable={asTable} />
   </>;
@@ -235,7 +235,7 @@ export function WidgetBody({ r, nav, asTable, onPlotReady, onCanvasLayout }: { o
       </div>
     );
   const linked=linkedLayout(r.spec);
-  if ((r.spec.html || linked) && !asTable) return <>
+  if ((r.spec.html || linked) && !r.layoutUnavailable && !asTable) return <>
     {linked?<LinkedView key={JSON.stringify([r.spec.id,r.spec.query,r.spec.projects,r.spec.appearance?.initial])} spec={r.spec} data={d} at={r.at} ready={onPlotReady}/>
       :<WidgetHtml key={JSON.stringify([r.spec.id,r.spec.html,r.spec.query,r.spec.projects])} spec={r.spec} data={d} onPlotReady={onPlotReady} onCanvasLayout={onCanvasLayout}/>}
     <details className="wm-options" onToggle={e => setTableOpen(e.currentTarget.open)}>
@@ -267,7 +267,7 @@ export function WidgetBody({ r, nav, asTable, onPlotReady, onCanvasLayout }: { o
   if (d.kind === 'series') {
     if (asTable) return <Table d={seriesTable(d)} nav={nav} />;
     // A sum of zero (for example, commits behind base) can be a valid measured result.
-    if (!d.x.length || (d.total === 0 && r.spec.kind !== 'query' && r.spec.kind !== 'connector')) return <div className="empty small">Nothing in this window yet.</div>;
+    if (!d.x.length || (d.total === 0 && r.spec.kind !== 'query' && r.spec.kind !== 'connector' && r.spec.kind !== 'activity')) return <div className="empty small">Nothing in this window yet.</div>;
     return <Chart d={d} />;
   }
   if (!asTable && d.kind==='table' && r.spec.metric==='waiting_on_you' && r.spec.appearance?.checklist)
@@ -283,11 +283,11 @@ export function WidgetBody({ r, nav, asTable, onPlotReady, onCanvasLayout }: { o
 
 /** The same controls in Home's section title and a project's widget card. */
 export function WidgetHead({ r, compact, scope, asTable, refreshing, toggleTable, refresh, edit, importUpdate, notify }: { r: WidgetResult; compact?:boolean; scope?: string; asTable?: boolean; refreshing?: boolean; toggleTable: () => void; refresh: () => void; edit: () => void; importUpdate?: () => void; notify: (m: string) => void }) {
-  const chart = !r.spec.html && r.data?.kind === 'series';
+  const chart = (!r.spec.html || r.layoutUnavailable) && r.data?.kind === 'series';
   return (
     <span className="wg-head">
       <span className="muted wg-asof" title={r.spec.kind==='snapshot'||r.spec.connector?.mode === 'snapshot' ? 'Time of the last import' : `Refreshes ${refreshLabel(r.spec.refreshMin)}${r.spec.ask ? ` · you asked: ${r.spec.ask}` : ''}`}>
-        {r.running ? (r.spec.kind === 'connector' ? 'refreshing…' : 'writing…') : r.at ? (r.spec.kind === 'connector'
+        {r.running ? ((r.spec.kind === 'connector' || r.spec.kind === 'activity') ? 'refreshing…' : 'writing…') : r.at ? ((r.spec.kind === 'connector' || r.spec.kind === 'activity')
           ? <time title={new Date(r.at).toLocaleString()}>{since(r.at)}</time> : since(r.at)) : ''}
       </span>
       {chart && (
@@ -295,13 +295,13 @@ export function WidgetHead({ r, compact, scope, asTable, refreshing, toggleTable
           {asTable ? 'Chart' : 'Table'}
         </button>
       )}
-      {r.data && (!r.spec.html || linkedLayout(r.spec)) && <CopyImage title={r.spec.title} context={scope} />}
+      {r.data && (!r.spec.html || r.layoutUnavailable || linkedLayout(r.spec)) && <CopyImage title={r.spec.title} context={scope} />}
       {r.data?.kind === 'brief' && (
         <button className="btn ghost small" onClick={() => navigator.clipboard.writeText(r.data?.kind === 'brief' ? r.data.text : '').then(() => notify('Copied'), () => notify('Couldn’t reach the clipboard'))}>
           Copy text
         </button>
       )}
-      {r.spec.kind==='snapshot' ? <span className="muted">Snapshot</span> : r.spec.connector?.mode === 'snapshot' ? <button className="btn ghost small" onClick={importUpdate ?? edit} title="Preview a new JSON result for this snapshot">Import update</button> : <button className="btn ghost small" disabled={refreshing || r.running} onClick={refresh} title={r.spec.kind === 'brief' ? 'Write it again now' : r.spec.kind === 'connector' ? 'Read the connected tool now' : 'Work it out again now'}>
+      {r.spec.kind==='snapshot' ? <span className="muted">Snapshot</span> : r.spec.connector?.mode === 'snapshot' ? <button className="btn ghost small" onClick={importUpdate ?? edit} title="Preview a new JSON result for this snapshot">Import update</button> : <button className="btn ghost small" disabled={refreshing || r.running} onClick={refresh} title={r.spec.kind === 'brief' ? 'Write it again now' : (r.spec.kind === 'connector' || r.spec.kind === 'activity') ? 'Read the connected tool now' : 'Work it out again now'}>
         {refreshing || r.running ? <Spinner /> : compact ? <><Icon name="refresh" size={15}/><span className="snapshot-sr">Refresh</span></> : 'Refresh'}
       </button>}
       <button className="btn ghost small" onClick={edit} title="Change what it shows or how often it refreshes">

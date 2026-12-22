@@ -3,6 +3,7 @@
 
 import type { BaseHealth } from '../api';
 import type { HistoryEntry } from '../../../src/core/health/history';
+import { OVERVIEW_DAYS, HEALTH_DAYS } from '../../../src/core/health/history-window';
 import { Icon } from '../icons';
 
 function HistoryRows({ entries, project }: { entries: HistoryEntry[]; project?: string }) {
@@ -21,14 +22,19 @@ function HistoryRows({ entries, project }: { entries: HistoryEntry[]; project?: 
   </ol>;
 }
 
-export function TargetHistory({ health: h, localDetails = false }: { health: BaseHealth; localDetails?: boolean }) {
+export function TargetHistory({ health: h, localDetails = false, historyRef }: {
+  health: BaseHealth; localDetails?: boolean; historyRef?: React.Ref<HTMLDetailsElement>;
+}) {
   const history = h.history;
   if (!history) return null;
-  const { ref, remote, head, issue, entries } = history;
+  const { ref, remote, head, issue } = history;
+  // The server cuts both calendar windows from one checked target. Keep
+  // the count and the expanded evidence on the same window, even at midnight.
+  const days = localDetails ? HEALTH_DAYS : OVERVIEW_DAYS;
+  const entries = issue ? [] : localDetails ? history.entries : h.landings;
   const mr = history.kind === 'gitlab';
   const target = mr && remote && h.ci?.find(c => c.target.provider === 'gitlab' && c.target.remote === remote)?.target;
   const project = target ? 'https://' + target.host + '/' + target.project : undefined;
-  const source = remote ? 'Saved ' + (mr ? 'GitLab' : remote) : 'Local';
   const sync = remote && h.sync.find(s => s.remote === remote);
   const count = entries.length;
   const unit = mr ? 'merged MR' : 'merge commit';
@@ -36,22 +42,19 @@ export function TargetHistory({ health: h, localDetails = false }: { health: Bas
     sync.ahead && sync.ahead.toLocaleString() + (sync.ahead === 1 ? ' commit ahead' : ' commits ahead'),
     sync.behind && sync.behind.toLocaleString() + (sync.behind === 1 ? ' commit behind' : ' commits behind'),
   ].filter(Boolean).join(' · ');
-  return <details className="target-history">
+  return <details className="target-history" ref={historyRef}>
     <summary>
       <Icon name="merge" size={15}/>
       <strong>{issue || (count ? count + ' ' + unit + (count === 1 ? '' : 's') :
         mr ? 'No matching MR records' : 'No merge commits')}</strong>
-      <span>{!issue && '10 days · '}{source} history</span>
+      <span>{!issue && `Last ${days} days · `}Local Git history</span>
       {!localDetails && gap && <span className="target-gap">Local {gap}</span>}
       <span className="target-expand"><span>View history</span><span>Hide history</span> <Icon name="chevronRight" size={14}/></span>
     </summary>
     <div className="target-evidence">
-      <div>
-        <code>{ref}{head && ' · ' + head.slice(0, 8)}</code>
-        {!issue && <> · {h.landings.length} in the last 7 days</>}
-      </div>
+      <div><code>{ref}{head && ' · ' + head.slice(0, 8)}</code></div>
       <p>{issue ? 'Check that the target is available locally and refresh Health.' :
-        mr ? 'Based on Git commits naming this target and a project MR. Squashes and custom messages may be missing.' :
+        mr ? 'Counts local merge commits that name this target and a GitLab MR. Squashes and custom messages may be missing.' :
         'Counts first-parent merge commits. These can include syncs and omit fast-forwards and squashes.'}</p>
       {!!count && <HistoryRows entries={entries} project={project}/>}
       {localDetails && h.head && <>

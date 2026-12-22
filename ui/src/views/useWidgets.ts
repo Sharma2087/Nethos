@@ -34,7 +34,7 @@ export function useWidgets(place: string, notify: (m: string) => void) {
           const next: Record<string, WidgetResult> = {};
           for (const r of v.widgets) {
             const old = prev[r.spec.id];
-            const due = !old || r.spec.onChange || r.spec.kind === 'brief' || r.spec.kind === 'connector' || forced.has(r.spec.id) || forced.has('*') || JSON.stringify(old.spec) !== JSON.stringify(r.spec) || (r.spec.refreshMin > 0 && r.at - old.at >= r.spec.refreshMin * 60_000);
+            const due = !old || r.spec.onChange || r.spec.kind === 'brief' || (r.spec.kind === 'connector' || r.spec.kind === 'activity') || forced.has(r.spec.id) || forced.has('*') || JSON.stringify(old.spec) !== JSON.stringify(r.spec) || (r.spec.refreshMin > 0 && r.at - old.at >= r.spec.refreshMin * 60_000);
             next[r.spec.id] = due ? r : old;
           }
           return next;
@@ -58,7 +58,7 @@ export function useWidgets(place: string, notify: (m: string) => void) {
     const off = subscribe((e) => {
       if (e.type === 'widgets') loadWidgets();
       if ((e.type === 'updated' || e.type === 'project-git' && (!place || e.project === place)) && hasLive.current && !debounce) debounce=setTimeout(() => {debounce=undefined;void loadWidgets();},250);
-    });
+    },()=>{void loadWidgets();});
     return () => {
       generation.current++;
       latestRead.current++;
@@ -78,10 +78,10 @@ export function useWidgets(place: string, notify: (m: string) => void) {
     const scope = generation.current;
     setRefreshing(r.spec.id);
     try {
-      if (r.spec.kind === 'brief' || r.spec.kind === 'connector') await api.widgetRun(r.spec.id);
+      if (r.spec.kind === 'brief' || (r.spec.kind === 'connector' || r.spec.kind === 'activity')) await api.widgetRun(r.spec.id);
       if (currentPlace.current === place && generation.current === scope) await loadWidgets(r.spec.id);
     } catch (e) {
-      if (r.spec.kind === 'connector' && currentPlace.current === place && generation.current === scope) await loadWidgets(r.spec.id);
+      if ((r.spec.kind === 'connector' || r.spec.kind === 'activity') && currentPlace.current === place && generation.current === scope) await loadWidgets(r.spec.id);
       notify((e as Error).message);
     } finally {
       if (currentPlace.current === place && generation.current === scope) setRefreshing(id => id === r.spec.id ? undefined : id);

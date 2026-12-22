@@ -4,12 +4,14 @@
 import type { CiTarget } from '../health/ci';
 import { object } from '../widget-sources/provider-schema';
 import { commitId } from './git';
-import { GitLabReadError, type Get } from './requests';
+import { gitLabAccount, GitLabReadError, type Get } from './requests';
 
 type Fields = Record<string, unknown>;
-export type Operation = 'get_project' | 'list_branches' | 'list_merge_requests' | 'get_merge_request' |
+export type Operation = 'get_project' | 'get_current_user' | 'list_branches' | 'list_merge_requests' | 'get_merge_request' |
   'list_pipelines' | 'get_pipeline' | 'list_work_items';
-export type ReadTool = (name: Operation, args: Fields) => Promise<unknown>;
+type HistoryWindow = { event: 'created' | 'merged'; since: string; author?: string; authorId?: number; signal: AbortSignal };
+export type ReadTool = (name: Operation, args: Fields, history?: HistoryWindow) => Promise<unknown>;
+export type HistoryGet = Get & { <T>(endpoint: '/merge_requests/history', history: HistoryWindow): Promise<T> };
 
 function invalid(): never {
   throw new GitLabReadError('GitLab returned incomplete or mismatched records. Verify the project in Connected tools.');
@@ -64,13 +66,14 @@ function page(raw: unknown, ...fields: string[]) {
 }
 
 /** Adapt only repository reads. The URL is an internal operation key, never forwarded. */
-export function gitLabToolReader(target: CiTarget, call: ReadTool, paginateIssues = false): Get {
+export function gitLabToolReader(target: CiTarget, call: ReadTool, paginate = false): HistoryGet {
   const path = target.project;
   const origin = 'https://' + target.host + '/' + path;
   let project: number | undefined;
+  let currentUser: unknown;
   const requests = new Map<string, Promise<ReturnType<typeof page>>>();
 
-  function request(row: Fields, expected?: number) {
+  function requestIdentity(row: Fields, expected?: number) {
     const iid = numberId(row.iid);
     const url = row.web_url ?? row.webUrl;
     const targetId = row.target_project_id ?? row.targetProjectId ?? (object(row.targetProject) ? row.targetProject.id : undefined);
@@ -78,6 +81,10 @@ export function gitLabToolReader(target: CiTarget, call: ReadTool, paginateIssue
       url !== undefined && url !== origin + '/-/merge_requests/' + iid ||
       targetId !== undefined && numberId(targetId, 'Project') !== project ||
       url === undefined && targetId === undefined) invalid();
+    return iid;
+  }
+  function request(row: Fields, expected?: number) {
+    const iid = requestIdentity(row, expected);
     const source = object(row.sourceProject) ? row.sourceProject : {};
     const identity = row.source_project_id ?? row.sourceProjectId ?? source.id;
     const sourceId = numberId(identity, 'Project');
@@ -119,20 +126,31 @@ export function gitLabToolReader(target: CiTarget, call: ReadTool, paginateIssue
     }
     return data;
   }
-  async function read(endpoint: string) {
-    if (endpoint === '/issues') {
+  async function read(endpoint: string, history?: HistoryWindow) {
+    if (endpoint === '/issues' || history) {
+      if (history && (!project || endpoint !== '/merge_requests/history')) invalid();
       // One explicit Claude invocation. Codex can page on the same read-only tool connection.
       const items: Fields[] = [];
       const cursors = new Set<string>();
       let after: string | undefined;
       do {
-        const raw = await call('list_work_items', {
-          project_id: path, types: ['ISSUE'], state: 'all', first: 100, ...(after && { after }),
-        });
-        const {rows, limited, cursor} = page(raw, 'workItems', 'work_items', 'project');
-        items.push(...rows);
+        history?.signal.throwIfAborted();
+        const args = { project_id: path, state: 'all', first: 100, ...(after && { after }) };
+        const {rows, limited, cursor} = history
+          ? page(await call('list_merge_requests', args, history), 'mergeRequests', 'merge_requests', 'project')
+          : page(await call('list_work_items', { ...args, types: ['ISSUE'] }), 'workItems', 'work_items', 'project');
+        history?.signal.throwIfAborted();
+        // A chart needs exact target identity and timestamps, never branch,
+        // pipeline or per-MR detail calls. Leave plan discovery unchanged.
+        if (history) items.push(...rows.map(row => ({
+          iid: requestIdentity(row), target_project_id: project, state: row.state,
+          created_at: row.created_at ?? row.createdAt, merged_at: row.merged_at ?? row.mergedAt,
+          author: object(row.author) ? { username: row.author.username,
+            ...(row.author.id !== undefined && { id: numberId(row.author.id, 'User') ?? null }) } : undefined,
+        })));
+        else items.push(...rows);
         get.limited = limited;
-        if (!get.limited || !paginateIssues || cursors.size >= 9) break;
+        if (!get.limited || !paginate || cursors.size >= 9) break;
         if (typeof cursor !== 'string' || !cursor || cursor.length > 2048 || cursors.has(cursor)) break;
         cursors.add(cursor);
         after = cursor;
@@ -148,9 +166,22 @@ export function gitLabToolReader(target: CiTarget, call: ReadTool, paginateIssue
       if (!id || fullPath === undefined && url === undefined || fullPath !== undefined && fullPath !== path ||
         url !== undefined && url !== origin) invalid();
       project = id;
+      // Only an explicit sibling of the verified project can identify the viewer.
+      // Repository owner, permissions, and authors do not establish identity.
+      const data = object(raw) && object(raw.data) ? raw.data : raw;
+      currentUser = object(data) && data.project === row ? data.currentUser ?? data.current_user : undefined;
       return { id };
     }
     if (!project) invalid();
+    if (endpoint === '/user') {
+      if (currentUser === undefined) {
+        const profile = await call('get_current_user', {});
+        try { currentUser = unwrap(profile, ['currentUser', 'current_user', 'user']); }
+        catch { return; }
+      }
+      if (!object(currentUser)) return;
+      return gitLabAccount({ ...currentUser, id: numberId(currentUser.id, 'User') });
+    }
     const [resource, params] = endpoint.split('?');
     const query = new URLSearchParams(params);
     if (resource.startsWith('/repository/branches/')) {
@@ -210,6 +241,6 @@ export function gitLabToolReader(target: CiTarget, call: ReadTool, paginateIssue
     // Merge train and deployment metadata are optional and unavailable on this route.
     throw new GitLabReadError('This GitLab connection does not expose that check.');
   }
-  const get: Get = <T>(endpoint: string) => read(endpoint) as Promise<T>;
+  const get: HistoryGet = <T>(endpoint: string, history?: HistoryWindow) => read(endpoint, history) as Promise<T>;
   return get;
 }

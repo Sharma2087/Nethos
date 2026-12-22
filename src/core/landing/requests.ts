@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import { readCiToken, type CiTarget } from '../health/ci';
+import { gitLabUsername } from '../widget-sources/gitlab-intent';
+import { object } from '../widget-sources/provider-schema';
 import { commitId } from './git';
 
 export type Get = { <T>(endpoint: string): Promise<T>; limited?: boolean };
@@ -66,13 +68,37 @@ const url = (target: CiTarget, iid: number) =>
 
 // Keep raw provider response bodies and transport errors out of saved evidence and agent context.
 export class GitLabReadError extends Error {}
+
+/** Retain only the authenticated account's stable identity, never profile data. */
+export function gitLabAccount(raw: unknown) {
+  if (!object(raw) || raw.error || raw.errors || raw.isError || raw.ok === false || raw.bot === true ||
+      raw.state !== undefined && raw.state !== 'active' ||
+      typeof raw.id !== 'number' || !positive(raw.id) ||
+      typeof raw.username !== 'string' || !gitLabUsername.test(raw.username)) return;
+  return { id: raw.id, username: raw.username };
+}
+
+function directAccessIssue(status: number, resource: string, hasToken: boolean) {
+  if (!hasToken) return 'GitLab couldn’t show ' + resource + ' (' + status +
+    '). Direct sent no token. Check the path or change source.';
+  if (status === 401) return 'GitLab rejected the Direct token (401). Check the account and token expiration.';
+  if (status === 404 && resource === 'this project')
+    return 'GitLab couldn’t find this project or allow access (404). Verify the path and the Direct token’s project access.';
+  return 'GitLab couldn’t show ' + resource + ' (' + status + '). Check the account’s project access and read_api scope.';
+}
+
 export async function gitlabReader(target: CiTarget): Promise<Get> {
   const { token } = await readCiToken(target).catch(() => {
     throw new GitLabReadError('Check direct GitLab access in Connected tools.');
   });
-  const api = 'https://' + target.host + '/api/v4/projects/' + encodeURIComponent(target.project);
+  const api = 'https://' + target.host + '/api/v4';
+  const project = api + '/projects/' + encodeURIComponent(target.project);
+  let verified = false;
   return async <T>(endpoint: string) => {
-    const response = await fetch(api + endpoint, {
+    // A single same-host profile read, only after verifying the selected project.
+    const self = endpoint === '/user';
+    if (self && (!verified || !token)) return undefined as T;
+    const response = await fetch(self ? api + '/user' : project + endpoint, {
       headers: token ? { 'PRIVATE-TOKEN': token } : {},
       redirect: 'error',
       signal: AbortSignal.timeout(7000),
@@ -80,25 +106,46 @@ export async function gitlabReader(target: CiTarget): Promise<Get> {
       throw new GitLabReadError('Could not reach GitLab. Check your connection and try again.');
     });
     if (!response.ok) {
-      const resource = endpoint.startsWith('/merge_requests') ? 'merge requests for ' :
-        endpoint.startsWith('/repository/branches/') ? 'branches for ' : '';
-      const help = [401, 403, 404].includes(response.status)
-        ? 'Check the project path and read access in Connected tools.'
-        : response.status === 429
-          ? 'Wait for the rate limit to reset before checking again.'
-          : 'Try again later.';
-      throw new GitLabReadError('Direct couldn’t read ' + resource + target.project + ' (' + response.status + '). ' + help);
+      if (self && [401, 403, 404].includes(response.status)) return undefined as T;
+      const resource = endpoint.startsWith('/merge_requests') ? 'merge requests' :
+        endpoint.startsWith('/repository/branches/') ? 'branches' : endpoint.startsWith('/pipelines') ? 'pipelines' :
+        endpoint ? 'this result' : 'this project';
+      if ([401, 403, 404].includes(response.status))
+        throw new GitLabReadError(directAccessIssue(response.status, resource, !!token));
+      const help = response.status === 429 ? 'Wait for the rate limit to reset.' : 'Try again later.';
+      throw new GitLabReadError('GitLab couldn’t show ' + resource + ' (' + response.status + '). ' + help);
     }
+    let data: unknown;
     try {
-      return (await response.json()) as T;
+      data = await response.json();
     } catch {
       throw new GitLabReadError('GitLab returned an unreadable response. Try again.');
     }
+    if (self) return gitLabAccount(data) as T;
+    if (!endpoint) {
+      const path = (data as { path_with_namespace?: unknown } | null)?.path_with_namespace;
+      if (typeof path !== 'string' || path.toLowerCase() !== target.project.toLowerCase())
+        throw new GitLabReadError('GitLab returned a different or incomplete project. Check the selected repository.');
+      verified = true;
+    }
+    return data as T;
   };
 }
 
-// Only an explicit discovery request enumerates other branches. The periodic
-// check reads selected branches and never stores unrelated MR descriptions.
+// Keep revision evidence server-side. The renderer needs only eligibility.
+const revisions = new WeakMap<Discovery['rows'][number], string>();
+export function recheckLocalMatches(list: Discovery, heads: Map<string,string>): Discovery {
+  return {...list, rows:list.rows.map(row => {
+    if (row.match === 'ambiguous' || row.match === 'fork' || row.match === 'unverified') return row;
+    const head = revisions.get(row);
+    const updated: Discovery['rows'][number] = {...row, match: !head ? 'unverified' : !heads.has(row.branch) ? 'missing' :
+      heads.get(row.branch) === head ? 'exact' : 'different'};
+    if (head) revisions.set(updated,head);
+    return updated;
+  })};
+}
+
+// Only the bounded project overview and MR picker enumerate other branches.
 export async function discoverRequests(
   target: CiTarget,
   base: string,
@@ -139,13 +186,15 @@ export async function discoverRequests(
       const branch = m.source_branch;
       const match = !positive(m.source_project_id) ? 'unverified'
         : m.source_project_id !== id ? 'fork'
-        : !heads.has(branch) ? 'missing'
         : !commitId.test(m.sha) ? 'unverified'
         : valid.some(other => other !== m && other.source_branch === branch &&
           (other.source_project_id === id || !positive(other.source_project_id))) ? 'ambiguous'
+        : !heads.has(branch) ? 'missing'
         : heads.get(branch) === m.sha ? 'exact'
         : 'different';
-      return { branch, request: m.iid, url: url(target, m.iid), draft: m.draft === true, match };
+      const row: Discovery['rows'][number] = {branch, request:m.iid, url:url(target,m.iid), draft:m.draft===true,match};
+      if (commitId.test(m.sha)) revisions.set(row,m.sha);
+      return row;
     }),
   };
 }

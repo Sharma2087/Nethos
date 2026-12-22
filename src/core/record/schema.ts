@@ -4,6 +4,7 @@
 import type { Branch, BranchState, Project, Session, SessionKind } from '../types';
 import type { Phase, ThreadView } from '../coord/types';
 import type { Landed } from '../landed';
+import type { CiTarget } from '../health/ci';
 import { clip } from '../util';
 
 /**
@@ -260,6 +261,24 @@ export interface RecordReport {
   open: string[];
 }
 
+export interface PipelineAgent {
+  id: string;
+  via: 'codex' | 'claude';
+  target: CiTarget;
+  pushOnly?: boolean;
+  checkedAt?: number;
+}
+
+export interface PipelineEvidence {
+  verdict: string;
+  url?: string;
+  newFailures: string[];
+  pushed: boolean;
+  sources?: { label: string; detail: string; address?: string; setup?: boolean; implicit?: boolean; url?: string; agent?: PipelineAgent }[];
+  /** The most recent matching loop check. Never contributes to hosted CI. */
+  docker?: { at: number; outcome: 'passed' | 'attention' };
+}
+
 export interface RecordPacket {
   branch: string;
   base: string;
@@ -272,7 +291,7 @@ export interface RecordPacket {
     readiness: RecordReadiness;
     size?: { files: number; insertions: number; deletions: number; top: string[] };
     commits: { count: number; newest: { sha: string; subject: string; at: number }[] };
-    ci?: { verdict: string; url?: string; newFailures: string[]; pushed: boolean };
+    ci?: PipelineEvidence;
     overlaps: RecordOverlap[];
     /** Potential overlaps with active peers omitted by the project comparison limit. */
     uncheckedPeers?: number;

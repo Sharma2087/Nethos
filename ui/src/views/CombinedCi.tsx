@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 import type { DeskView } from '../../../src/core/integration/desk';
+import { connectionLabels as labels } from '../../../src/core/repository-choice';
 
 export type CiSource = DeskView['sources'][number];
-const labels = { claude: 'Claude', codex: 'Codex', direct: 'Direct', local: 'Local only' };
 
 /** One explicit read, always through the project connection shown on the button. */
 export function CombinedCiAction({ source, branch, disabled, onCheck }: {
@@ -14,6 +14,7 @@ export function CombinedCiAction({ source, branch, disabled, onCheck }: {
   onCheck: () => void;
 }) {
   if (source.via === 'local') return <small>Local only. Enable CI in Connected tools.</small>;
+  if (source.setup) return <small>Choose a source with pipeline access in Connected tools.</small>;
   if (!branch && source.via !== 'direct')
     return <small>{labels[source.via]} needs a named branch to check CI.</small>;
   const detail = source.via === 'direct'

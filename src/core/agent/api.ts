@@ -154,6 +154,7 @@ export const anthropicApiProvider: AgentProvider = {
       }
       inputTokens += (message.usage.input_tokens ?? 0) + (message.usage.cache_read_input_tokens ?? 0) + (message.usage.cache_creation_input_tokens ?? 0);
       outputTokens += message.usage.output_tokens ?? 0;
+      input.reportUsage?.(message.model,{inputTokens,outputTokens});
 
       if (message.stop_reason === 'refusal') return emit({ type: 'error', message: 'The model declined to answer this question.' });
       if (message.stop_reason === 'pause_turn') {

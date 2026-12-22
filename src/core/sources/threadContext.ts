@@ -203,14 +203,23 @@ async function readTail(file: string, bytes: number): Promise<{ text: string; si
   return { text: tail || head, size };
 }
 
-const cache = new Map<string, { key: string; value: ThreadContext }>();
-function cached(file: string, key: string): ThreadContext | undefined {
-  const hit = cache.get(file);
-  return hit?.key === key ? hit.value : undefined;
+const cache = new Map<string, { id: string; key: string; value: ThreadContext }>();
+export function threadContextCached(session: Session, release = false): boolean {
+  const file = session.transcriptPath;
+  if (!file || cache.get(file)?.id !== session.id) return false;
+  return !release || cache.delete(file);
 }
-function remember(file: string, key: string, value: ThreadContext): ThreadContext {
-  if (cache.size > 60) cache.delete(cache.keys().next().value!);
-  cache.set(file, { key, value });
+function cached(file: string, id: string, key: string): ThreadContext | undefined {
+  const hit = cache.get(file);
+  if (!hit || hit.id !== id || hit.key !== key) return;
+  cache.delete(file);
+  cache.set(file, hit);
+  return hit.value;
+}
+function remember(file: string, id: string, key: string, value: ThreadContext): ThreadContext {
+  cache.delete(file);
+  if (cache.size >= 60) cache.delete(cache.keys().next().value!);
+  cache.set(file, { id, key, value });
   return value;
 }
 
@@ -219,23 +228,24 @@ export async function claudeThreadContext(s: Session): Promise<ThreadContext | u
   if (!file || !existsSync(file)) return;
   const st = await fsp.stat(file);
   const key = `${st.size}:${st.mtimeMs}:${s.model ?? ''}`;
-  const hit = cached(file, key);
+  const hit = cached(file, s.id, key);
   if (hit) return hit;
   // The start lists the session's tools; the end has the latest request. Reach further back only
   // while the end holds no request at all (long runs of request dumps can fill several megabytes).
-  const head = st.size > 4 * MB ? (await readHeadTail(file, 2 * MB, 0)).head : '';
   let recs: Record<string, unknown>[] = [];
   let read = 0;
   for (const mb of [4, 16, 48]) {
     read = Math.min(st.size, mb * MB);
     const { text } = await readTail(file, read);
-    recs = parseJsonLines(text.split('\n').filter((l) => worth(l, CLAUDE_MARKS)).join('\n'));
-    if (read >= st.size || recs.some((r) => r.type === 'assistant' && (r.message as { usage?: unknown } | undefined)?.usage && r.isSidechain !== true)) break;
+    recs = parseJsonLines(text, line => worth(line, CLAUDE_MARKS));
+    if (read >= st.size || mb === 48 || recs.some((r) => r.type === 'assistant' && (r.message as { usage?: unknown } | undefined)?.usage && r.isSidechain !== true)) break;
+    recs = []; // Let the previous parsed records go before widening the read.
   }
-  const first = head ? parseJsonLines(head.split('\n').filter((l) => worth(l, LISTING)).join('\n')) : [];
   const whole = read >= st.size;
+  const head = whole ? '' : (await readHeadTail(file, 2 * MB, 0)).head;
+  const first = head ? parseJsonLines(head, line => worth(line, LISTING)) : [];
   const coverage = whole ? 'the whole transcript' : `the start and the last ${Math.round(read / MB)} MB of a ${Math.round(st.size / MB)} MB transcript`;
-  return remember(file, key, claudeContext([...first, ...recs], s, coverage));
+  return remember(file, s.id, key, claudeContext(first.length ? first.concat(recs) : recs, s, coverage));
 }
 
 // ---- Codex ----
@@ -310,14 +320,16 @@ export async function codexThreadContext(s: Session, home = productEnv('CODEX_HO
   if (!file || !existsSync(file)) return;
   const st = await fsp.stat(file);
   const key = `${st.size}:${st.mtimeMs}`;
-  const hit = cached(file, key);
+  const hit = cached(file, s.id, key);
   if (hit) return hit;
-  const tailBytes = Math.min(st.size, 8 * MB);
-  const { head, tail } = await readHeadTail(file, Math.min(st.size, 256 * 1024), st.size > 256 * 1024 ? tailBytes : 0);
+  const tailBytes = 8 * MB;
+  const whole = st.size <= 256 * 1024 + tailBytes;
+  const { head, tail } = await readHeadTail(file, whole ? st.size : 256 * 1024, whole ? 0 : tailBytes);
   // The first line holds the session's start; later ones are kept only when they carry counts, settings or calls.
   const keep = (l: string) => /"type":"(session_meta|turn_context|compacted)"|"token_count"|"context_compacted"|"(function_call|custom_tool_call)"/.test(l.slice(0, 600));
-  const recs = parseJsonLines([head.split('\n')[0] ?? '', ...(tail || head).split('\n').filter(keep)].join('\n'));
-  const whole = st.size <= 256 * 1024 + tailBytes;
+  const first = head.split('\n', 1)[0];
+  const recs = parseJsonLines(whole ? head.slice(first.length + 1) : tail, keep);
+  recs.unshift(...parseJsonLines(first));
   const value = codexContext(recs, s, whole ? 'the whole session file' : `the last ${Math.round(tailBytes / MB)} MB of a ${Math.round(st.size / MB)} MB session file`);
   try {
     const configured = codexConfigured(readFileSync(path.join(home, 'config.toml'), 'utf8'));
@@ -325,7 +337,7 @@ export async function codexThreadContext(s: Session, home = productEnv('CODEX_HO
   } catch {
     /* no config, or unreadable: the list is simply left out */
   }
-  return remember(file, key, value);
+  return remember(file, s.id, key, value);
 }
 
 // ---- Cursor ----

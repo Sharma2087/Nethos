@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { RunAction, RunDraft, RunLog, RunMember, RunRule, RunView, SavedRunRule } from '../../../src/core/loops/run-types';
 import { GOAL_CONFIDENCE } from '../../../src/core/loops/run-types';
-import { GoalExample, RunTimeline } from './RunTimeline';
+import { ExampleRun, RunTimeline } from './RunTimeline';
 import { api } from '../api';
 import { ToolTag, toolLabel } from '../bits';
 import { Icon } from '../icons';
@@ -18,6 +18,7 @@ const stamp = (ms: number) => new Date(ms).toLocaleDateString(undefined, {month:
 const count = (n: number) => n + (n === 1 ? ' thread' : ' threads');
 const duration = (min: number) => min % 60 ? min + ' minutes' : min === 60 ? '1 hour' : min/60 + ' hours';
 const modes = { observe: 'Monitor', assist: 'Collect answers', auto: 'Auto-answer' };
+const runStates = { running:'Running', paused:'Paused', expired:'Ended' };
 const productionGuidance = 'Preserve existing behavior and SOC 2 controls. Fix root causes with maintainable code and focused tests. Record audit evidence. Ask the owner about changes to security, data handling or production.';
 
 function Members({ members, review }: { members: RunMember[]; review?:RunDraft['mode'] }) {
@@ -137,6 +138,7 @@ function Rules({ draft, update, members, saved, onForget }: {
   const test = draft.test ?? {image:'',argv:[]};
   const meaning = draft.match==='meaning';
   const tested = rules.some(r=>r.test);
+  const topicCount = draft.alwaysAsk?.filter(s=>s.trim()).length;
   const addButton = useRef<HTMLButtonElement>(null);
   const lastRule = useRef<HTMLTextAreaElement>(null);
   const priorCount = useRef(rules.length);
@@ -178,10 +180,10 @@ function Rules({ draft, update, members, saved, onForget }: {
     </section>)}
     {tested && <section className="rl-rule">
       <strong>Isolated branch test</strong>
+      {meaning && <small>Requiring a test turns off goal replies for this loop.</small>}
       <p>All checked rules use the same local image and command. Each test runs on a committed snapshot without network access.</p>
       <label>Local image with digest<input className="field" placeholder="repository@sha256:…" value={test.image} onChange={e=>update({test:{...test,image:e.target.value}})}/></label>
       <label>Executable and arguments, one per line<textarea rows={3} className="field rl-command" placeholder={'/usr/bin/npm\ntest'} value={test.argv.join('\n')} onChange={e=>update({test:{...test,argv:e.target.value.split('\n')}})}/></label>
-      {meaning && <small>Test rules turn off replies based on the goal alone.</small>}
     </section>}
     {meaning && !tested && <label className="rl-option">
       <input type="checkbox" checked={!!draft.allowGoal} onChange={e=>update({allowGoal:e.target.checked})}/>
@@ -189,47 +191,53 @@ function Rules({ draft, update, members, saved, onForget }: {
         <small>If no rule applies, {toolLabel(draft.reviewer)} can choose a local step your goal clearly supports. Two reviews must agree at {GOAL_CONFIDENCE}% or higher.</small>
       </span>
     </label>}
+    <details className="rl-limits">
+      <summary>Always ask me{topicCount ? ' · '+topicCount : ''}</summary>
+      <label className="rl-label">Topics to leave with you
+        <textarea rows={2} className="field" value={draft.alwaysAsk?.join('\n') ?? ''}
+          placeholder={'Changes to log retention periods\nChanges to the public API'}
+          onChange={e=>update({alwaysAsk:e.target.value.split('\n')})}/>
+        <small>Name a specific decision per line, up to six. A match stops automatic replies. Agent permissions stay the same.</small>
+      </label>
+    </details>
   </section>;
 }
 
 function ReplyRoute({draft}:{draft:RunDraft}) {
+  const [example,showExample]=useState<string>();
   const auto = draft.mode==='auto';
   const semantic = draft.match==='meaning';
-  const reviewer = toolLabel(draft.reviewer);
-  const [example,showExample]=useState(false);
-  const button=useRef<HTMLButtonElement>(null);
-  const goal=auto && semantic && draft.allowGoal;
-  return <details className="rl-route" data-example={!!(goal && example) || undefined} onToggle={e=>{
-    if (e.currentTarget.open) e.currentTarget.scrollIntoView({block:'nearest'});
-    else showExample(false);
-  }}>
-    <summary>How replies work</summary>
-    {goal && example ? <GoalExample reviewer={draft.reviewer} back={()=>{
-      showExample(false);
-      requestAnimationFrame(()=>button.current?.focus());
-    }}/> : <div className="rl-route-flow">
-      <div><Icon name="message"/><strong>A selected thread asks a question</strong></div>
-      {draft.mode==='observe' ? <div><Icon name="activity"/>Save it locally for your review.</div> : <>
-        <div><Icon name="document"/><span>{reviewer} compares the options and recent messages with your goal.</span></div>
-        {auto && (!!draft.rules.length || !goal) && <div className="rl-route-branch">
-          <Icon name="check"/><span><strong>{semantic ? 'Same intent' : 'Exact question'}</strong>
-            <small>Send your written reply if {semantic ? 'one rule fits at '+(draft.confidence ?? 90)+'% confidence or higher' : 'the wording matches'} and the reply fits the goal.</small>
-            {draft.rules.some(r=>r.test) && <small>Tested rules also need a passing check on this commit.</small>}
-          </span>
-        </div>}
-        {goal && <div className="rl-route-branch">
-          <Icon name="compose"/><span><strong>{draft.rules.length ? 'No rule applies' : 'Your goal settles the question'}</strong>
-            <small>Send a choice only when two independent reviews agree. For a written reply, the second review checks the exact text.</small>
-            <button type="button" ref={button} className="link-quiet" onClick={()=>showExample(true)}>See an example decision</button>
-          </span>
-        </div>}
-        <div className="rl-route-branch"><Icon name="pause"/>
-          <span>{auto ? <><strong>Needs you</strong><small>Unclear or risky choices stay with you. Answer live prompts and permissions in the original app.</small></> :
-            <><strong>Collect answers</strong><small>Keep the question and suggested reply together. You decide what to send.</small></>}</span>
-        </div>
-      </>}
-    </div>}
-  </details>;
+  const tested = draft.rules.some(rule=>rule.test);
+  const goal = auto && semantic && draft.allowGoal && !tested;
+  const setup = draft.mode==='observe' ? 'Records questions only. No model calls or replies.' :
+    draft.mode==='assist' ? toolLabel(draft.reviewer)+' drafts replies. You decide what to send.' :
+    [toolLabel(draft.reviewer),draft.rules.length ? (semantic ? 'By meaning · '+(draft.confidence ?? 90)+'%' : 'Exact words only') : 'No rules',
+      goal ? 'Goal replies on' : 'Goal replies off'].join(' · ');
+  return <div className="rl-main rl-route" role="region" aria-label="How loops work">
+    {!example && <>
+      <div className="rl-intro">
+        <h3>Keep agents working while you’re away</h3>
+        <p>Choose <strong>Auto-answer</strong> during a meeting or overnight. When an agent stops to ask a question, Nethos checks your goal and rules. Each follow-up gets a fresh review.</p>
+      </div>
+      <div className="rl-route-flow">
+        <div><Icon name="message"/><span><strong>One rule fits</strong>
+          <small>{auto && !semantic ? 'The wording must match exactly and your goal must allow the reply.' :
+            'If the intent matches and your goal allows it, Nethos sends your saved reply.'}</small></span></div>
+        <div><Icon name="compose"/><span><strong>No rule fits</strong>
+          <small>With goal replies on, two reviews must agree on a step your goal supports.</small></span></div>
+        <div className="rl-hold"><Icon name="pause"/><span><strong>Needs you</strong>
+          <small>Permissions, unclear choices and “Always ask me” topics wait for you.</small></span></div>
+      </div>
+      <details className="rl-current">
+        <summary><strong>Your setup · {modes[draft.mode]} · {duration(draft.minutes)}</strong><span>{setup}</span></summary>
+        <p>Keep Nethos open and your Mac awake. Review the threads and duration before starting. Live permission prompts stay in the original tool.</p>
+        <p>Choose <b>By meaning</b> to match paraphrases. Goal replies require two reviews at {GOAL_CONFIDENCE}% confidence or higher. A loop allows up to 6 reply attempts and 12 reviews.</p>
+        {auto && tested && <p>Checked rules require a passing test on this commit. Test rules turn off goal replies.</p>}
+        <p>A confirmed reply appeared in the conversation. Open the thread to check what the agent did next.</p>
+      </details>
+    </>}
+    <ExampleRun reviewer={draft.reviewer} selected={example} select={showExample}/>
+  </div>;
 }
 
 function Summary({draft, members, review=false}: {draft:RunDraft; members: RunMember[]; review?:boolean}) {
@@ -242,10 +250,11 @@ function Summary({draft, members, review=false}: {draft:RunDraft; members: RunMe
       <Members members={members} review={review ? draft.mode : undefined}/>
     </details>
     {draft.mode==='observe' ? <p>Questions stay on this Mac. No model calls or replies.</p> :
-      <p>{reviewer} reviews your goal, branch, latest exchange{draft.mode==='auto' && ' and rules'}. Up to 12 reviews use your account.</p>}
+      <p>{reviewer} reviews your goal, branch, latest exchange{draft.mode==='auto' && ', rules and the last confirmed decision in that thread'}. Up to 12 reviews use your account.</p>}
     {draft.mode==='assist' && <p>You decide which suggestions to send or save as rules.</p>}
     {draft.mode==='auto' && <>
       <p>Up to 6 replies can resume work after a turn ends, including questions already waiting. Agents keep their existing permissions.</p>
+      {!!draft.alwaysAsk?.length && <div><strong>Always ask me</strong><p>{draft.alwaysAsk.join(' · ')}</p></div>}
       {!!draft.rules.length && <strong>{draft.match==='meaning' ? 'Rule matching · '+(draft.confidence ?? 90)+'% or higher' : 'Exact words only'}</strong>}
       {draft.rules.map((r,i)=><div className="rl-rule" key={i}>
         <small>{draft.match==='meaning' ? 'When asked about the same decision' : 'When asked'}</small><p>{r.question}</p>
@@ -256,13 +265,50 @@ function Summary({draft, members, review=false}: {draft:RunDraft; members: RunMe
       {review && <small>Pausing stops new replies. Codex can still pick up a reply already in its queue.</small>}
     </>}
     {draft.share && <p>Enrolled threads can share short updates within their own project via Nethos MCP.</p>}
-    <ReplyRoute draft={draft}/>
   </div>;
 }
 
+// Mounted only for an empty goal on the original thread. Editing the goal,
+// changing scope or closing setup cancels the request and discards late text.
+function GoalSuggestion({project,target,field,apply}: {
+  project:string; target:LoopTarget; field:React.RefObject<HTMLTextAreaElement>; apply:(goal:string)=>void;
+}) {
+  const hint = useId();
+  const request = useRef<AbortController>();
+  const [pending,setPending] = useState(false);
+  const [error,setError] = useState('');
+  useEffect(()=>()=>request.current?.abort(),[]);
+  const provider = target.suggestionProvider;
+  if (!provider || !target.identity || target.updatedAt===undefined) return null;
+  const suggest = async (button:HTMLButtonElement) => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(true);
+    setError('');
+    try {
+      const {goal} = await api.suggestLoopGoal(project,target,controller.signal);
+      if (controller.signal.aborted || !button.isConnected || !field.current || field.current.value) return;
+      if (document.activeElement===button) field.current.focus({preventScroll:true});
+      apply(goal);
+    } catch (e) {
+      if (!controller.signal.aborted) setError(e instanceof Error && e.message ? e.message : 'Couldn’t suggest a goal. Try again or enter your own.');
+    } finally {
+      request.current = undefined;
+      if (!controller.signal.aborted) setPending(false);
+    }
+  };
+  return <>
+    <button type="button" className="link-quiet rl-suggest-goal" aria-disabled={pending} aria-describedby={hint}
+      onClick={e=>void suggest(e.currentTarget)}>{pending ? 'Suggesting…' : 'Suggest goal'}</button>
+    <small id={hint}>Suggestions share excerpts with {provider.shortLabel || provider.label}.</small>
+    {error && <small role="alert">{error}</small>}
+  </>;
+}
+
 type Template = { run: RunLog };
-function Editor({project, initial, template, busy, stale, back, start, review, setReview, target, onForget}: {
-  project?:string; initial:RunView; template?:Template; busy:boolean; stale:boolean; back:()=>void; start:(request:RunAction)=>void;
+function Editor({help,project, initial, template, busy, stale, back, start, review, setReview, target, onForget}: {
+  help:boolean; project?:string; initial:RunView; template?:Template; busy:boolean; stale:boolean; back:()=>void; start:(request:RunAction)=>void;
   review:boolean; setReview:(review:boolean)=>void; target?:LoopTarget; onForget?:(rule:SavedRunRule)=>void;
 }) {
   // The editor freezes the exact recipients. A later scan must never expand a broad selection.
@@ -303,38 +349,47 @@ function Editor({project, initial, template, busy, stale, back, start, review, s
   const rules = auto ? draft.rules.map(r=>({...r,question:r.question.trim(),answer:r.answer.trim()})) : [];
   const test = rules.some(r=>r.test) ? draft.test : undefined;
   const allowGoal = semantic && !!draft.allowGoal && !rules.some(r=>r.test);
+  const topics = auto ? draft.alwaysAsk?.map(topic=>topic.trim()).filter(Boolean) : undefined;
   const overlap = initial.runs.some(run=>run.state==='running' && run.draft.ids.some(id=>selected.has(id)));
   const problem = stale ? 'Refresh and check the recipients again.' :
     !members.length ? 'Choose at least one thread.' : overlap ? 'Choose threads outside running loops, or pause the current loop first.' :
     !draft.goal.trim() ? 'Enter a goal.' :
     auto && !initial.sending ? 'Enable Send replies from Nethos in Coordinate → Rules → Reply settings.' :
+    topics && (topics.length>6 || topics.some(topic=>topic.length>120 || !/[\p{L}\p{N}+#]/u.test(topic))) ?
+      'Use up to six topics of 120 characters each in Always ask me.' :
     auto && !rules.length && !allowGoal ? (semantic ? 'Add a rule or allow replies based on the goal.' : 'Add a rule for an exact question.') :
     rules.some(r=>r.sourceProject && r.sourceProject!==single) ? 'Saved rules apply to one project. Change the selection or remove the rule.' :
     rules.some(r=>!r.question || !r.answer) ? 'Complete each question and reply.' :
     !semantic && rules.some(r=>!r.question.endsWith('?')) ? 'The exact question must end with a question mark.' :
     new Set(rules.map(r=>semantic ? r.question.toLowerCase().replace(/\s+/g,' ') : r.question)).size !== rules.length ? 'Use one reply per question.' :
     rules.some(r=>r.test) && (!test?.image.match(/@sha256:[\da-f]{64}$/) || !test.argv[0]?.startsWith('/')) ? 'Enter an image digest and an absolute executable path.' : '';
-  const ready:RunDraft = {...draft, goal:draft.goal.trim(), rules, test, ids:members.map(m=>m.id), allowGoal,
+  const ready:RunDraft = {...draft, alwaysAsk:topics?.length ? topics : undefined, goal:draft.goal.trim(), rules, test, ids:members.map(m=>m.id), allowGoal,
     match:auto ? draft.match : undefined,confidence:semantic ? draft.confidence ?? 90 : undefined};
   const goalId = useId();
   const goalField = useRef<HTMLTextAreaElement>(null);
   const area = useRef<HTMLDivElement>(null);
+  const thisThread = project && target && !template && picker==='thread' && draft.scope==='selected' &&
+    members.length===1 && loopRecipients(members,target).length===1;
   const withGuidance = draft.goal.trimEnd()+'\n\n'+productionGuidance;
   useEffect(()=>{
     area.current?.scrollTo(0,0);
     (review ? area.current : goalField.current)?.focus({preventScroll:true});
   },[review]);
   return <>
-    <div className="rl-main" tabIndex={-1} ref={area} role={review ? 'region' : undefined} aria-label={review ? 'Review loop' : undefined}>
+    {help && <ReplyRoute draft={ready}/>}
+    <div className="rl-main" hidden={help} tabIndex={-1} ref={area} role={review ? 'region' : undefined} aria-label={review ? 'Review loop' : undefined}>
       {review ? <Summary draft={ready} members={members} review/> : <fieldset disabled={busy} className="rl-setup">
         <div>
           <div className="rl-line rl-goal-label">
             <label htmlFor={goalId} className="rl-label">Goal</label>
+            {thisThread && !draft.goal && !stale && !overlap &&
+              <GoalSuggestion project={project} target={target} field={goalField} apply={goal=>update({goal})}/>}
             {draft.goal.trim() && !draft.goal.includes(productionGuidance) && withGuidance.length<=1600 &&
               <button className="link-quiet" onClick={()=>update({goal:withGuidance})}>Add production guidelines</button>}
           </div>
           <textarea ref={goalField} id={goalId} className="field" rows={draft.goal.includes(productionGuidance) ? 5 : 2} maxLength={1600} value={draft.goal}
-            placeholder="Finish the billing tests using local fixtures. Keep the API unchanged." onChange={e=>update({goal:e.target.value})}/>
+            placeholder={thisThread ? 'What should this thread accomplish?' : 'Finish the billing tests using local fixtures. Keep the API unchanged.'}
+            onChange={e=>update({goal:e.target.value})}/>
         </div>
         <Scope draft={draft} candidates={candidates} projectId={project} update={update} target={target} picker={picker} setPicker={setPicker}/>
         <div className="rl-pair">
@@ -352,7 +407,7 @@ function Editor({project, initial, template, busy, stale, back, start, review, s
             </select>
           </label>
         </div>
-        {draft.mode==='observe' ? <p>Record questions locally. No model calls or replies.</p> : <>
+        {draft.mode==='observe' ? <p>Monitor records questions locally without calling a model. Choose Auto-answer to let agents continue while you’re away.</p> : <>
           <div className={auto ? 'rl-pair' : undefined}>
             <label className="rl-label">Reviewer
               <select className="field" value={draft.reviewer} onChange={e=>update({reviewer:e.target.value as RunDraft['reviewer']})}>
@@ -380,10 +435,9 @@ function Editor({project, initial, template, busy, stale, back, start, review, s
           }}/>Keep this Mac awake during the run</label>
           <label className="rl-option"><input type="checkbox" checked={draft.share} onChange={e=>update({share:e.target.checked})}/>Share temporary updates within each project via Nethos MCP</label>
         </div>
-        {draft.mode!=='observe' && <ReplyRoute draft={draft}/>}
       </fieldset>}
     </div>
-    <footer>
+    <footer hidden={help}>
       <small>{problem || (review ? (draft.keepAwake ? 'Keep Nethos open and the lid raised.' : 'Keep Nethos open and your Mac awake.') : 'Ends at ' + time(Date.now()+draft.minutes*60000))}</small>
       <button className="btn ghost" disabled={busy} onClick={back}>{review?'Edit':'Cancel'}</button>
       <button className="btn primary" disabled={busy || !!problem} onClick={()=>review ? start({action:'start',draft:ready,identities:members.map(m=>m.identity)}) : setReview(true)}>
@@ -393,34 +447,38 @@ function Editor({project, initial, template, busy, stale, back, start, review, s
   </>;
 }
 
-function Log({run, data, edit, busy, change, openThread, stale}: {
-  stale:boolean;
+function Log({help,run, data, edit, busy, change, openThread, stale, thread, historyOnly}: {
+  help:boolean; stale:boolean; thread?:string; historyOnly?:boolean;
   run:RunLog; data:RunView; edit:(t?:Template)=>void; busy:boolean; change:(a:RunAction)=>void; openThread?:Props['openThread'];
 }) {
   const members = new Set(run.members.map(m=>m.id));
   const projectCount = new Set(run.members.map(m=>m.project)).size;
   const active = run.state==='running';
+  const stop=run.state==='paused' ? run.events.find(e=>e.kind==='end') : undefined;
   const statuses = active ? data.statuses.filter(s=>members.has(s.id)) : [];
   return <>
-    <div className="rl-main">
+    {help && <ReplyRoute draft={run.draft}/>}
+    <div className="rl-main" hidden={help}>
       <div className="rl-line">
-        <strong>{active ? stale ? 'Current status unavailable' : 'Running until ' + stamp(run.until) : run.state==='paused' ? 'Paused' : 'Ended ' + stamp(run.until)}</strong>
-        {active && <button className="btn small" disabled={busy} onClick={()=>change({action:'pause',id:run.id})}><Icon name="pause" size={14}/>{projectCount>1 ? 'Pause across '+projectCount+' projects' : 'Pause loop'}</button>}
+        <strong>{active ? stale ? 'Current status unavailable' : 'Running until ' + stamp(run.until) : run.state==='paused' ? 'Paused'+(stop ? ' '+stamp(stop.at) : '') : 'Ended ' + stamp(run.until)}</strong>
+        {active && !historyOnly && <button className="btn small" disabled={busy} onClick={()=>change({action:'pause',id:run.id})}><Icon name="pause" size={14}/>{projectCount>1 ? 'Pause across '+projectCount+' projects' : run.members.length>1 ? 'Pause entire loop' : 'Pause loop'}</button>}
       </div>
+      {stop && <p>{stop.detail}</p>}
       {active && !stale && run.draft.keepAwake && <small role="status">{run.awake ? 'Keeping this Mac awake' : 'Keep-awake unavailable. Keep your Mac awake manually.'}</small>}
       <p className="rl-goal">{run.draft.goal}</p>
-      <details className="rl-fold"><summary>{modes[run.draft.mode]} · {count(run.members.length)}{run.draft.mode!=='observe' && ' · ' + run.reviews + '/12 reviews'}{run.draft.mode==='auto' && ' · ' + run.sends + '/6 reply attempts'}</summary>
+      <details className="rl-fold"><summary>{modes[run.draft.mode]} · {count(run.members.length)} · Loop settings</summary>
+        {run.draft.mode!=='observe' && <p>Entire loop · {run.reviews}/12 reviews{run.draft.mode==='auto' && ' · ' + run.sends + '/6 reply attempts'}</p>}
         <Summary draft={run.draft} members={run.members}/>
       </details>
-      {active && run.draft.share && <details className="rl-fold">
-        <summary>Shared updates · {statuses.length}</summary>
+      {active && !historyOnly && run.draft.share && <details className="rl-fold">
+        <summary>Shared updates for this loop · {statuses.length}</summary>
         {!statuses.length && <p>No temporary updates from connected agents.</p>}
         {statuses.map(s=><div className="rl-post" key={s.id}><small>{s.title} · {stamp(s.at)}{s.finished && ' · Finished'}</small><p>{s.text}</p></div>)}
         {statuses.some(s=>s.finished) && <button className="btn small" disabled={busy} onClick={()=>change({action:'clean',id:run.id})}>Clear finished updates</button>}
       </details>}
-      <RunTimeline run={run} data={data} change={change} busy={busy} openThread={openThread}/>
+      <RunTimeline run={run} thread={thread} data={data} change={change} busy={busy} openThread={openThread} historyOnly={historyOnly}/>
     </div>
-    <footer>
+    <footer hidden={help || historyOnly}>
       <small>Started {stamp(run.started)}</small>
       <button className="btn small" disabled={busy} onClick={()=>edit({run})}>Use as template</button>
       <button className="btn primary" disabled={busy} onClick={()=>edit()}>New loop</button>
@@ -428,8 +486,9 @@ function Log({run, data, edit, busy, change, openThread, stale}: {
   </>;
 }
 
-export function RunWindow({project, openThread, close, initialRun, initialNew, target, notice}:Props & {
+export function RunWindow({project, openThread, close, initialRun, initialNew, target, notice, historyOnly}:Props & {
   close:()=>void; initialRun?:string; initialNew?:boolean; target?:LoopTarget;
+  historyOnly?:boolean;
   notice?:{run:string;text:string};
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -438,17 +497,24 @@ export function RunWindow({project, openThread, close, initialRun, initialNew, t
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
   const [active,setActive] = useState(initialRun);
+  // The picker can intentionally start a loop for different threads.
+  const [created,setCreated] = useState<string>();
   const [editing,setEditing] = useState(false);
+  const [help,setHelp] = useState(false);
+  const helpButton = useRef<HTMLButtonElement>(null);
   const [review,setReview] = useState(false);
   const [template,setTemplate] = useState<Template>();
   const request = useRef(0);
   const pending = useRef(false);
   const relevant = (v:RunView) => v.runs.filter(r=>r.members.some(m=>
-    (!project || m.project===project) && (!target || m.id===target.thread || r.id===active)));
+    (!project || m.project===project) && (!target || m.id===target.thread || r.id===created)));
   const logs = data ? relevant(data) : [];
   const run = active ? logs.find(r=>r.id===active) : logs.find(r=>r.state==='running') ?? logs[0];
   const back = () => {
-    if (editing && review) setReview(false);
+    if (help) {
+      setHelp(false);
+      requestAnimationFrame(()=>helpButton.current?.focus({preventScroll:true}));
+    } else if (editing && review) setReview(false);
     else if (editing && run && (!initialNew || active)) {setEditing(false);setError('');}
     else close();
   };
@@ -462,13 +528,13 @@ export function RunWindow({project, openThread, close, initialRun, initialNew, t
       if (action) window.dispatchEvent(new Event('nethos-runs-changed'));
       if (request.current!==seq) return;
       const matches = relevant(next);
-      if (!action && active && !matches.some(r=>r.id===active)) {
+      if ((historyOnly && !matches.length) || (!action && active && !matches.some(r=>r.id===active))) {
         setData(undefined);
         setError('This loop is no longer available. Reopen loops to see what changed.');
         return;
       }
       setData(next); setError('');
-      if (action?.action==='start') {setActive(next.runs[0]?.id);setEditing(false);}
+      if (action?.action==='start') {setCreated(next.runs[0]?.id);setActive(next.runs[0]?.id);setEditing(false);}
       else if (action?.action==='forget-rule') return;
       else if (action) setActive(action.id);
       else if (!matches.length || (!data && initialNew)) setEditing(true);
@@ -495,22 +561,37 @@ export function RunWindow({project, openThread, close, initialRun, initialNew, t
     return ()=>clearTimeout(timer);
   },[editing,data,error,active]);
   return createPortal(<dialog ref={ref} className="rl-window" aria-labelledby={title}
-    onKeyDown={e=>{if (e.key==='Escape') e.stopPropagation();}}
+    onKeyDown={e=>{
+      if (e.key!=='Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return;
+      // A native cancel can close both this dialog and its thread. Go back one step.
+      e.preventDefault();
+      e.stopPropagation();
+      if (!busy) back();
+    }}
     onCancel={e=>{e.preventDefault();if (!busy) back();}}>
     <header>
-      <h2 id={title}>{editing ? review ? 'Review loop' : 'New loop' : 'Thread loops'}</h2>
-      {!editing && logs.length>1 && <select aria-label="View another run" className="field" value={run?.id} onChange={e=>setActive(e.target.value)}>
-        {logs.map(r=><option key={r.id} value={r.id}>{stamp(r.started)} · {r.state} · {r.draft.goal.slice(0,42)}</option>)}
+      <h2 id={title}>{help ? 'How loops work' : editing ? review ? 'Review loop' : 'New loop' : 'Thread loops'}</h2>
+      {!help && !editing && logs.length>1 && <select aria-label="View another run" title={run?.draft.goal} className="field" value={run?.id} onChange={e=>setActive(e.target.value)}>
+        {logs.map(r=><option key={r.id} value={r.id}>{stamp(r.started)} · {runStates[r.state]}{r.id!==run?.id && ' · '+r.draft.goal.slice(0,42)}</option>)}
       </select>}
+      {data && (editing || run) && <button className="btn small ghost rl-help" ref={helpButton} disabled={busy}
+        onClick={e=>{
+          if (help) return back();
+          e.currentTarget.focus({preventScroll:true});
+          setHelp(true);
+        }}>
+        <Icon name={help ? 'chevronLeft' : 'branch'} size={15}/>{help ? 'Back' : 'How loops work'}
+      </button>}
       <button aria-label="Close loops" className="btn ghost" disabled={busy} onClick={close}><Icon name="close"/></button>
     </header>
     {error && <div className="rl-error" role="alert">{error} <button className="link-quiet" onClick={()=>void load()}>Refresh</button></div>}
     {!editing && !error && notice && run?.state==='running' && notice.run===run.id &&
       <div className="rl-error" role="status">{notice.text}</div>}
     {!data && !error && <div className="rl-main" role="status">Checking available threads…</div>}
-    {data && editing ? <Editor initial={data} onForget={rule=>void load({action:'forget-rule',id:rule.id,updatedAt:rule.updatedAt})} project={project} template={template} busy={busy} stale={!!error} review={review} setReview={setReview} target={target}
+    {data && editing && !historyOnly ? <Editor help={help} initial={data} onForget={rule=>void load({action:'forget-rule',id:rule.id,updatedAt:rule.updatedAt})} project={project} template={template} busy={busy} stale={!!error} review={review} setReview={setReview} target={target}
       back={back} start={a=>void load(a)}/> :
-      data && run && <Log key={run.id} run={run} data={data} edit={edit} change={a=>void load(a)} busy={busy} stale={!!error}
+      data && run && <Log help={help} key={run.id} run={run} data={data} edit={edit} change={a=>void load(a)} busy={busy} stale={!!error} historyOnly={historyOnly}
+        thread={target && run.members.some(m=>m.id===target.thread && (!project || project===m.project)) ? target.thread : undefined}
         openThread={openThread && (id=>{close();openThread(id);})}/>}
   </dialog>,document.body);
 }

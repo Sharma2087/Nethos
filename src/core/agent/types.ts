@@ -1,17 +1,23 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
+import type { UsagePurpose } from './usage';
+
+export interface ModelReport { inputTokens?: number; outputTokens?: number; costUsd?: number }
 export type AgentEvent =
   | { type: 'note-proposal'; revision:string }
   | { type: 'provider'; id: string }
   | { type: 'text'; text: string }
   | { type: 'status'; text: string }
-  | { type: 'done'; usage?: { inputTokens?: number; outputTokens?: number; costUsd?: number } }
+  | { type: 'done'; usage?: ModelReport }
   | { type: 'error'; message: string };
 
 export interface PromptImage { mediaType: 'image/png' | 'image/jpeg'; data: string }
 
 export interface AskInput {
+  /** App-only accounting metadata, never included in the model's input. */
+  purpose?: UsagePurpose;
+  reportUsage?: (model: string | undefined, cumulative?: ModelReport) => void;
   /** Stable instructions (role, rules). */
   system: string;
   /** The project digest; large but stable between questions, so it is cached where the provider allows. */
@@ -32,6 +38,8 @@ export interface AskInput {
   quick?: boolean;
   /** Exact-thread context. The provider must not load repository tools or resume a session. */
   transcriptOnly?: boolean;
+  /** Local scratch accounting only. Never send this ID to the CLI or model. */
+  scratchThreadId?: string;
   /** Generate a widget definition or its brief in a fresh, isolated run. */
   widgetOnly?: boolean;
   /** Additional folders for a cross-project Deep ask. Present (even empty) means no connected tool servers. */

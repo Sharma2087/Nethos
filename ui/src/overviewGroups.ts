@@ -26,7 +26,7 @@ export function overviewGroups(focus: Focus, scope: string, days?: number) {
       rows.push({ entry, status: activityStatus(entry, focus.now) });
     }
   }
-  const group = ({entry, status}: Row) => activityGroup(entry, status.kind, focus.now, days ?? 3);
+  const group = ({entry, status}: Row) => activityGroup(entry, status.kind, focus.now, days ?? 3, !focus.coordinated);
   const recent = ({entry: {session: s}}: Row) =>
     s.tracking === 'kept' || (s.updatedAt > 0 && focus.now - s.updatedAt < (days ?? 3) * 86_400_000);
   const active = (row: Row) => ['Needs you', 'Working', 'Paused'].includes(group(row));

@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 import { comparePriority, type Priority } from '../../src/core/coord/priority';
-import { activityCopy, activityGroup, activityStatus, sessionActivity, type Activity } from './overviewFocus';
+import { activityCopy, activityGroup, activityStatus, plain, sessionActivity, type Activity } from './overviewFocus';
 import type { Session, CoordView, Project } from './api';
+import type { ReaderActivity } from './codexDisplay';
 import { sessionHierarchy } from '../../src/core/session-hierarchy';
 import { conflictFileLabel } from '../../src/core/record/overlap-format';
 import type { ConflictPair } from '../../src/core/record/conflict-review';
@@ -12,6 +13,7 @@ import { recordedClient } from '../../src/core/sources/recorded-client';
 export interface SessionRow {
   session: Session;
   entry: Activity;
+  live?: ReaderActivity;
   client?: string;
   status: string;
   group: 'Needs you' | 'Working' | 'Paused' | 'Kept' | 'Recent';
@@ -24,7 +26,24 @@ export function sessionClient(session: Session) {
   return recordedClient(tool, tool === 'claude' ? meta?.entrypoint : meta?.originator, meta?.desktopRecord);
 }
 
-function sessionRows(sessions: Session[], coord: CoordView | undefined, term: string, now: number, matches?: Set<string>): SessionRow[] {
+// The open reader can observe a reply before the next project scan. Its
+// evidence belongs to one exchange and must never cover a fresh approval.
+function currentReader(entry: Activity, reader?: ReaderActivity) {
+  const { session, thread, request, pending } = entry;
+  if (!reader || reader.id !== session.id || session.waiting || thread?.phase === 'approval') return;
+  if (thread?.claudeDelivery && thread.claudeDelivery.at > (reader.at ?? 0)) return;
+  if (reader.at && (thread?.lastAskAt ?? 0) > reader.at) return;
+  if (request || pending) {
+    if (request?.id && reader.item !== request.id) return;
+    if (reader.previousAskAt !== undefined && thread?.lastAskAt !== undefined &&
+        reader.previousAskAt !== thread.lastAskAt) return;
+    if (!request && (reader.previousAskAt === undefined || reader.previousAskAt !== thread?.lastAskAt)) return;
+    if (!reader.at || (request?.at ?? thread?.since ?? 0) > reader.at || (thread?.replyAt ?? 0) > reader.at) return;
+  }
+  return reader;
+}
+
+function sessionRows(sessions: Session[], coord: CoordView | undefined, term: string, now: number, matches?: Set<string>, reader?: ReaderActivity): SessionRow[] {
   const byId = sessionActivity(sessions, coord, now);
   const words = term.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const rows: SessionRow[] = [];
@@ -33,10 +52,14 @@ function sessionRows(sessions: Session[], coord: CoordView | undefined, term: st
     const session = entry.session;
     if (session.closed || (!matches && !words.length && session.kind !== 'main')) continue;
     const { thread } = entry;
-    const evidence = activityStatus(entry, now);
+    const reading = currentReader(entry, reader);
+    const evidence = reading ?? activityStatus(entry, now);
     const days = coord?.settings?.lookbackDays || 3;
-    const group = activityGroup(entry, evidence.kind, now, days);
-    const status = group === 'Needs you' ? (entry.request?.kind ?? entry.pending) === 'asked' ? 'Question' : 'Approval'
+    const group = activityGroup(entry, evidence.kind, now, days, !coord);
+    const live = reading ?? (thread?.claudeDelivery && group !== 'Needs you'
+      ? { id:session.id, label:evidence.label, kind:evidence.kind, at:thread.claudeDelivery.at } : undefined);
+    const status = live ? live.label
+      : group === 'Needs you' ? (entry.request?.kind ?? entry.pending) === 'asked' ? 'Question' : 'Approval'
       : group === 'Paused' ? evidence.kind === 'stopped' ? 'Interrupted' : evidence.label
       : evidence.kind === 'unknown' ? '' : evidence.label;
     const client = sessionClient(session);
@@ -46,7 +69,7 @@ function sessionRows(sessions: Session[], coord: CoordView | undefined, term: st
       if (words.every(word => haystack.includes(word))) matches?.add(session.id);
       else if (!matches) continue;
     }
-    const row: SessionRow = { session, entry, client, group, status, location };
+    const row: SessionRow = { session, entry, client, group, status, location, live };
     rows.push(row);
     const key = JSON.stringify([session.title, session.tool, client, group, status, location]);
     const siblings = similar.get(key);
@@ -82,9 +105,9 @@ const rank = (group: SessionRow['group']) => threadGroups.indexOf(group);
 
 /** Group by recorded ancestry, never by title or branch. A parent's section
  * reflects the most urgent descendant, but its own status and recipient stay local. */
-export function projectSessionTree(sessions: Session[], coord: CoordView | undefined, term: string, now: number, selected?: string, recentDays?: number) {
+export function projectSessionTree(sessions: Session[], coord: CoordView | undefined, term: string, now: number, selected?: string, recentDays?: number, needsOnly = false, reader?: ReaderActivity) {
   const matches = new Set<string>();
-  const rows = sessionRows(sessions, coord, term, now, matches);
+  const rows = sessionRows(sessions, coord, term, now, matches, reader?.id === selected ? reader : undefined);
   const searching = !!term.trim();
   const byId = new Map(rows.map(row => [row.session.id, row]));
   const { children, nested } = sessionHierarchy(new Map(rows.map(({session}) => [session.id, session])), byId);
@@ -110,9 +133,13 @@ export function projectSessionTree(sessions: Session[], coord: CoordView | undef
     const lanes = (children.get(session.id) ?? []).map(s => build(s)).filter((n): n is ThreadNode => !!n);
     const prior = (history.get(session.id) ?? []).map(s => build(s, true)).filter((n): n is ThreadNode => !!n);
     const related = lanes.sort(priorityFirst).concat(prior.sort(priorityFirst));
+    // Keep each recipient's ancestors and the conversation just answered.
+    // Only rows still waiting for input contribute to the request count.
+    const following = session.id === selected && (row.live || row.entry.thread?.awaitingReceipt);
+    if (needsOnly && !following && (!coord || row.group !== 'Needs you') && !related.length) return;
     if (searching && !matches.has(session.id) && !related.length) return;
     visible.add(session.id);
-    let section = row.group, latest = session.updatedAt;
+    let section = row.group, latest = Math.max(session.updatedAt, row.live?.at ?? 0);
     let reviewPriority = row.group === 'Needs you' && row.entry.priority?.tier ? row.entry.priority : undefined;
     for (const node of related) {
       if (node.reviewPriority && (!reviewPriority || comparePriority(node.reviewPriority, reviewPriority) < 0))
@@ -143,7 +170,7 @@ export function projectSessionTree(sessions: Session[], coord: CoordView | undef
     return (y?.tier ?? 0) - (x?.tier ?? 0);
   });
   // A new background log is useful inside its conversation, never as a reply target.
-  const next = searching ? results[0] : waiting[0] ?? threadGroups.map(group => results.find(row =>
+  const next = needsOnly ? waiting[0] : searching ? results[0] : waiting[0] ?? threadGroups.map(group => results.find(row =>
     row.group === group && row.session.kind === 'main' && !row.session.meta?.previousFor)).find(Boolean);
   const parent = next && nested.has(next.session.id) && next.session.parentId
     ? byId.get(next.session.parentId)?.session : undefined;
@@ -155,10 +182,12 @@ export function projectSessionTree(sessions: Session[], coord: CoordView | undef
 export function threadPreview(row: SessionRow) {
   const {entry, session, group, status} = row;
   const copy = activityCopy(entry);
-  const prompt = group === 'Needs you' && entry.request && !entry.possible;
-  const title = prompt ? copy.headline : copy.title;
+  const prompt = group === 'Needs you' && (entry.request || entry.pending) && !entry.possible;
+  const pendingQuestion = entry.pending === 'asked' && plain(entry.thread?.question?.text);
+  const title = prompt ? pendingQuestion || copy.headline : copy.title;
   const line = prompt && entry.request?.kind === 'approval' ? 'Waiting for ' + copy.question
-    : !prompt && copy.source === 'Agent reply' && copy.line !== title ? copy.line : undefined;
+    : !prompt && (!row.live || entry.thread?.claudeDelivery?.state === 'completed') &&
+      copy.source === 'Agent reply' && copy.line !== title ? copy.line : undefined;
   const label = session.kind === 'subagent' ? 'Subagent log' : session.kind === 'side' ? 'Side chat'
     : session.kind === 'review' ? 'Review' : session.meta?.previousFor ? 'Earlier transcript'
     : group === 'Working' ? 'Working' : status || 'Recent thread';

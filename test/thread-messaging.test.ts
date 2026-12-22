@@ -222,6 +222,38 @@ test('Something else restores the typed answer per recipient and never rebinds a
   assert.equal(drafts.get('claude:child').text, '');
 });
 
+test('Claude keeps message acknowledgement separate from activity, delayed pickup and newer requests', async () => {
+  const {claudeFeedback,replacedClaudeReply,replyRoute}=await import('../ui/src/threadMessaging');
+  const now=200_000;
+  const pending={attempt:'first',started:now-1000,kind:'claude' as const,item:'old',text:'Use cache',revision:1};
+  const d={session:{tool:'claude',kind:'main',live:true},phase:'asked',item:{id:'old'},
+    deliver:{claudeReceipt:{attempt:'first',recorded:false},queue:{ok:true}}} as import('../ui/src/api').ThreadDetail;
+  assert.equal(claudeFeedback(d,now,pending)?.kind,'paused');
+  assert.equal(claudeFeedback(d,now+90_000,pending)?.kind,'unknown');
+  assert.equal(claudeFeedback(d,now,pending,true)?.kind,'unknown');
+  d.claudeDelivery={state:'active',at:now};
+  d.claudeThreadActivity={state:'working',at:now,activity:'reading'};
+  assert.equal(claudeFeedback(d,now,pending)?.kind,'running');
+  assert.ok(claudeFeedback(d,now,pending)?.inline);
+  assert.equal(recordedReply(d,pending),false);
+  d.item=undefined;
+  d.phase='working';
+  d.claudeProgress={state:'working',at:now,activity:'reading'};
+  assert.equal(claudeFeedback(d,now)?.kind,'running');
+  assert.ok(claudeFeedback(d,now)?.inline);
+  assert.equal(claudeFeedback(d,now+121_000)?.kind,'unknown');
+  d.phase='asked';
+  d.claudeSuperseded=true;
+  d.claudeProgress={state:'completed',at:now};
+  assert.equal(replacedClaudeReply(d,pending),true);
+  assert.equal(claudeFeedback(d,now,pending),undefined);
+  d.claudeNativePrompt=true;
+  assert.equal(replyRoute(d),'native');
+  d.session.updatedAt=now-100;
+  d.claudePromptAt=now;
+  assert.equal(claudeFeedback(d,now,pending)?.kind,'waiting');
+});
+
 test('an open Claude conversation gives a concrete next step and never sends a live approval', async () => {
   const { replyRoute } = await import('../ui/src/threadMessaging');
   const d = {session:{tool:'claude',kind:'main',live:true}, phase:'finished',

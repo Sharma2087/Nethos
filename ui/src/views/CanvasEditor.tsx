@@ -62,7 +62,11 @@ export function CanvasEditor({data,spec,disabled,apply,onDirty}:{onDirty:(dirty:
   try {current=spec.html?renderWidgetHtml(spec.html,spec.title,data).grid?.design:undefined;} catch { /* Allow correction */ }
   function tryLayout(html:string) {
     try {
-      if(html.trim())renderWidgetHtml(html,spec.title,data);
+      if(html.trim()) {
+        const layout=renderWidgetHtml(html,spec.title,data);
+        if(spec.activity?.filter.service==='tools' && !layout.showsMeasure)
+          throw Error('Show a result value in this layout or use the original view.');
+      }
       apply(html.trim()||undefined);set(html.trim());fail('');
     } catch(e) {fail((e as Error).message);}
   }

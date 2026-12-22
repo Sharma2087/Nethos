@@ -5,6 +5,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { run } from '../util';
 import { object } from '../widget-sources/provider-schema';
+import type { ActivityEvent } from '../widget-sources/activity';
 import { HubError, type Account, type Choice, type Connection, type Draft, type Discovery } from './types';
 
 const gmailScope = 'https://www.googleapis.com/auth/gmail.metadata';
@@ -145,6 +146,74 @@ export function nativeServices(http: typeof fetch = fetch, authorize = gmailLogi
       throw new HubError('Google did not identify this mailbox.');
     return { id: emailAddress.toLowerCase(), display: emailAddress };
   }
+  async function mailbox(c: Connection, secret: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const { client_id, client_secret, refresh_token } = JSON.parse(secret);
+    const { access } = await token(
+      { client_id, client_secret, refresh_token, grant_type: 'refresh_token' },
+      signal,
+    );
+    if ((await profile(access, signal)).id !== c.account?.id)
+      throw new HubError('The signed-in account changed. Reconnect before reading.');
+    return access;
+  }
+  async function inbox(access: string, signal: AbortSignal, max: number, cursor?: string) {
+    const page = await gmail(
+      'messages?' + new URLSearchParams({
+        labelIds: 'INBOX',
+        maxResults: String(max),
+        fields: 'nextPageToken,messages(id)',
+        ...(cursor ? { pageToken: cursor } : {}),
+      }),
+      access,
+      signal,
+    );
+    const messages = page.messages ?? [];
+    if (!Array.isArray(messages) || messages.length > max)
+      throw new HubError('Gmail did not return a message list.');
+    const ids = messages.map((m): string => {
+      if (!nonempty(m?.id) || !/^[\w-]+$/.test(m.id))
+        throw new HubError('Gmail returned an incomplete message.');
+      return m.id;
+    });
+    return { ids, next: page.nextPageToken };
+  }
+  // gmail.metadata cannot search with q. Limit work to one inbox page, never
+  // infer completeness from ordering, and apply the time window locally.
+  async function activity(c: Connection, secret: string, signal: AbortSignal, since: number) {
+    if (c.provider !== 'gmail' || c.tool !== 'inbox_metadata' || !Number.isFinite(since))
+      throw new HubError('Choose a Gmail inbox connection for this chart.');
+    const access = await mailbox(c, secret, signal);
+    const { ids, next } = await inbox(access, signal, 100);
+    if (new Set(ids).size !== ids.length)
+      throw new HubError('The inbox changed while reading. Refresh again.');
+    const events: ActivityEvent[] = [];
+    for (let i = 0; i < ids.length; i += 8) {
+      signal.throwIfAborted();
+      const batch = await Promise.all(ids.slice(i, i + 8).map(async (id) => {
+        const m = await gmail(
+          'messages/' + id + '?format=metadata&metadataHeaders=From&metadataHeaders=To' +
+            '&metadataHeaders=Subject&fields=internalDate,payload(headers)',
+          access,
+          signal,
+        );
+        if (typeof m.internalDate !== 'string' || !/^\d{1,15}$/.test(m.internalDate))
+          throw new HubError('Gmail did not return a message date.');
+        const event: ActivityEvent = { id, at: Number(m.internalDate) };
+        if (event.at < since) return;
+        const headers = object(m.payload) && Array.isArray(m.payload.headers) ? m.payload.headers : [];
+        for (const h of headers) {
+          if (!nonempty(h?.name) || typeof h.value !== 'string') continue;
+          const key: string = h.name.toLowerCase();
+          if (key === 'from' || key === 'to' || key === 'subject')
+            event[key] = event[key] ? event[key] + ', ' + h.value : h.value;
+        }
+        return event;
+      }));
+      for (const event of batch) if (event) events.push(event);
+    }
+    return { events, complete: next == null || next === '' };
+  }
   async function linear(key: string, query: string, variables: Record<string, unknown>, signal: AbortSignal) {
     const { errors, data } = await send('https://api.linear.app/graphql', signal, {
       method: 'POST',
@@ -202,7 +271,7 @@ export function nativeServices(http: typeof fetch = fetch, authorize = gmailLogi
       choices: [
         fixed(
           'inbox_metadata',
-          'Inbox labels and read status. Manual preview includes sender and subject only.',
+          'Inbox labels and read status. Preview includes sender and subject. Activity charts read dates, senders, recipients and subjects for up to 100 inbox messages.',
           'Gmail',
         ),
       ],
@@ -221,33 +290,11 @@ export function nativeServices(http: typeof fetch = fetch, authorize = gmailLogi
       return value;
     };
     if (c.provider === 'gmail') {
-      const { client_id, client_secret, refresh_token } = JSON.parse(secret);
-      const { access } = await token(
-        { client_id, client_secret, refresh_token, grant_type: 'refresh_token' },
-        signal,
-      );
-      if ((await profile(access, signal)).id !== c.account?.id) throw mismatch;
+      const access = await mailbox(c, secret, signal);
       do {
-        const page = await gmail(
-          'messages?' +
-            new URLSearchParams({
-              labelIds: 'INBOX',
-              maxResults: preview ? '8' : '500',
-              fields: 'nextPageToken,messages(id)',
-              ...(cursor ? { pageToken: cursor } : {}),
-            }),
-          access,
-          signal,
-        );
-        const messages = page.messages ?? [];
-        if (!Array.isArray(messages) || messages.length > 500)
-          throw new HubError('Gmail did not return a message list.');
-        for (const m of messages) {
-          if (!nonempty(m?.id) || !/^[\w-]+$/.test(m.id))
-            throw new HubError('Gmail returned an incomplete message.');
-          rows.push({ id: m.id, project: 'INBOX', status: 'read' });
-        }
-        cursor = more(page.nextPageToken);
+        const { ids, next } = await inbox(access, signal, preview ? 8 : 500, cursor);
+        for (const id of ids) rows.push({ id, project: 'INBOX', status: 'read' });
+        cursor = more(next);
       } while (cursor && !preview && seen.size < 10);
       if (cursor && !preview) throw new HubError('This inbox exceeds 5,000 messages. Use a narrower tool source.');
       if (preview) {
@@ -336,5 +383,5 @@ export function nativeServices(http: typeof fetch = fetch, authorize = gmailLogi
     }
     return { items: rows, ...(!preview ? { total: rows.length } : {}) };
   }
-  return { discover, read };
+  return { discover, read, activity };
 }

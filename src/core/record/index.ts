@@ -13,7 +13,7 @@ import { sentDecisions } from '../coord/store';
 import type { Branch, Project, Session, Snapshot } from '../types';
 import { commitsBetween, comparisonInputs, diffStat } from '../git';
 import { readCiToken, type CiTarget } from '../health/ci';
-import { branchCi, ciTargetKey, directBranchTargets, type BranchCi, type VerifiedTips } from '../health/branches';
+import { branchCi, branchTargets, ciTargetKey, directBranchAccess, type BranchCi, type VerifiedTips } from '../health/branches';
 import { ciTargets, healthRoutes } from '../health/routes';
 import { knownHealth } from '../health';
 import { isOpen, isReady } from '../lifecycle';
@@ -22,6 +22,7 @@ import { DAY, MINUTE, clipEnds, git, pool } from '../util';
 import { activeClaims, claimExpiry, computeOverlaps, gather, overlapsFor, pairKey, touching, type BranchWork } from './overlap';
 import { ciCheck, collisionCheck, committedCheck, judgeReady, mergeCheck, threadCheck } from './ready';
 import { heldFor, mergeNotice } from '../merge-priority';
+import { pipelineReview, type PipelineReview } from './pipeline';
 import { mismatches } from './packet';
 import { agentsMdSection, cleanNote, cleanReport, fromDecision, fromNote, latestReport, mayAddNote, plain, searchDecisions } from './notes';
 import { rankNeeds } from './needs';
@@ -436,13 +437,13 @@ export class WorkRecord {
    * CI is only asked where you have connected it: a saved token for the forge, or a base health
    * check that already reads it. A private repository with no token gets no request at all.
    */
-  private async ciAllowed(project: Project, t: CiTarget): Promise<boolean> {
-    if (healthRoutes.route(project,t).via!=='direct') return false;
+  private async ciAllowed(project: Project, t: CiTarget, refresh: boolean): Promise<boolean> {
+    if (!directBranchAccess(t,healthRoutes.route(project,t))) return false;
     if (knownHealth(project)?.ci.some(c => ciTargetKey(c.target)===ciTargetKey(t) &&
         c.access?.via==='direct' && c.connected && !c.error)) return true;
     const key=JSON.stringify([project.id,ciTargetKey(t),healthRoutes.version(project)]);
     let hit = this.tokens.get(key);
-    if (!hit || Date.now() - hit.at > 10 * MINUTE) {
+    if (refresh || !hit || Date.now() - hit.at > (hit.has ? 10 * MINUTE : MINUTE)) {
       hit = { at: Date.now(), has: !!(await readCiToken(t).catch(() => ({ token: undefined }))).token };
       if (this.tokens.size>=256) this.tokens.clear();
       this.tokens.set(key, hit);
@@ -450,45 +451,70 @@ export class WorkRecord {
     return hit.has;
   }
 
-  private async ci(project: Project, names: string[]): Promise<Map<string, { rows?: BranchCi[]; skipped?: string }>> {
-    const out = new Map<string, { rows?: BranchCi[]; skipped?: string }>();
-    const version=healthRoutes.version(project);
-    const targets = directBranchTargets(project);
+  private async ci(project: Project, names: string[], refresh = false): Promise<Map<string, PipelineReview>> {
+    const out = new Map<string, PipelineReview>();
+    const version = healthRoutes.version(project);
+    const targets = branchTargets(project);
     if (!targets.length) {
-      const configured=ciTargets(project);
-      const skipped = !configured.length ? 'no CI for this repository' :
-        configured.every(t=>healthRoutes.route(project,t).via==='local') ? 'local only' : 'automatic branch checks require Direct';
-      for (const n of names) out.set(n, { skipped });
+      const configured = ciTargets(project);
+      const target = configured.find(t => healthRoutes.route(project,t).primary) ??
+        configured.find(t => !healthRoutes.route(project,t).implicit) ?? configured[0];
+      const skip = !target ? 'unsupported' : 'local';
+      for (const name of names) out.set(name, pipelineReview(undefined, [{target, skip}]));
       return out;
     }
-    const heads = new Map(project.branches.map((b) => [b.name, b.head]));
-    const pushed: string[] = [];
-    const verified:VerifiedTips = new Map();
-    await pool(names, 4, async (n) => {
-      const head = heads.get(n);
-      let on = false;
-      for (const t of targets) if (head && (await git(project.root, ['rev-parse', '--verify', '-q', `refs/remotes/${t.remote}/${n}`])).stdout.trim() === head) {
-        const key=ciTargetKey(t);
-        if (!verified.has(key)) verified.set(key,new Map());
-        verified.get(key)!.set(n,head);
-        on = true;
-      }
-      if (on) pushed.push(n);
-      else out.set(n, { skipped: 'not pushed' });
-    });
-    if (!pushed.length) return out;
-    for (const t of targets) {
-      const key=ciTargetKey(t);
-      if (verified.has(key) && !await this.ciAllowed(project,t)) verified.delete(key);
+    if (targets.every(({target,access}) => access.implicit && !directBranchAccess(target,access))) {
+      for (const name of names) out.set(name, pipelineReview(undefined, targets.map(({target})=>({target,skip:'choose'}))));
+      return out;
     }
-    const rows = verified.size && version===healthRoutes.version(project)
-      ? await branchCi(project, pushed, verified).catch(() => [] as BranchCi[]) : [];
-    for (const n of pushed) {
-      if (version!==healthRoutes.version(project)) out.set(n,{skipped:'connection changed'});
-      else if (![...verified.values()].some(tips=>tips.has(n))) out.set(n,{skipped:'no CI token'});
-      else out.set(n,{rows: rows.filter(r=>r.branch===n)});
+    const heads = new Map(project.branches.map(b => [b.name, b.head]));
+    const published: VerifiedTips = new Map();
+    await pool(names, 4, async name => {
+      const head = heads.get(name);
+      if (!head) return;
+      for (const {target:t} of targets) {
+        const ref = 'refs/remotes/' + t.remote + '/' + name;
+        if ((await git(project.root, ['rev-parse', '--verify', '-q', ref])).stdout.trim() !== head) continue;
+        const key = ciTargetKey(t);
+        if (!published.has(key)) published.set(key,new Map());
+        published.get(key)!.set(name,head);
+      }
+    });
+    const verified = new Map(published);
+    for (const {target:t, access} of targets) {
+      const key = ciTargetKey(t);
+      if (access.via === 'direct' && verified.has(key) &&
+          (!directBranchAccess(t,access) || !await this.ciAllowed(project,t,refresh))) verified.delete(key);
+    }
+    const requested = names.filter(name => [...verified.values()].some(tips => tips.has(name))).slice(0,30);
+    const rows = requested.length && version === healthRoutes.version(project)
+      ? await branchCi(project, requested, verified, refresh).catch(() => [] as BranchCi[]) : [];
+    for (const name of names) {
+      const head = heads.get(name);
+      const matching = targets.filter(({target}) => published.get(ciTargetKey(target))?.has(name));
+      if (version !== healthRoutes.version(project)) out.set(name, pipelineReview(head,[{skip:'changed'}]));
+      else if (!matching.length) out.set(name, pipelineReview(head,[{target:targets.length === 1 ? targets[0].target : undefined,skip:'unpublished'}]));
+      else out.set(name, pipelineReview(head, matching.map(({target, access}) => {
+        if (access.implicit && !directBranchAccess(target,access)) return {target, skip:'choose'};
+        if (!verified.has(ciTargetKey(target))) return {target, skip:'access'};
+        if (!requested.includes(name)) return {target, skip:'limit'};
+        const row = rows.find(r => r.branch === name && r.address === target.host + '/' + target.project);
+        if (access.via === 'claude' || access.via === 'codex') {
+          if (access.noPipelines) return {target, skip:'limited'};
+          const agent = {target, id:access.id, via:access.via, pushOnly:access.pushOnly, checkedAt:row?.checkedAt};
+          return row ? {target, row, agent} : {target, skip:'agent', agent};
+        }
+        return row ? {target,row} : {target,skip:'unavailable'};
+      })));
     }
     return out;
+  }
+
+  /** Refresh one published revision without reloading messages or running any checks. */
+  async refreshPipeline(project: Project, branch: string, head: string) {
+    const b = project.branches.find(b => b.name === branch && !b.isBase && b.head === head);
+    if (!b || !head) return;
+    return (await this.ci(project, [branch], true)).get(branch);
   }
 
   /** The phase of a branch's latest main thread, read past the board's lookback. */
@@ -503,13 +529,13 @@ export class WorkRecord {
     return { session, phase: (await this.coord.phaseNow(session).catch(() => undefined))?.phase, view };
   }
 
-  private async evidence(project: Project, sessions: Map<string, Session>, names: string[], c: Computed, includePaths = false, includeOrder = true): Promise<Map<string, RecordReadiness>> {
+  private async evidence(project: Project, sessions: Map<string, Session>, names: string[], c: Computed, includePaths = false, includeOrder = true, pipelines?: Map<string, PipelineReview>): Promise<Map<string, RecordReadiness>> {
     const out = new Map<string, RecordReadiness>();
     const branches = names.map((n) => project.branches.find((b) => b.name === n)).filter((b): b is Branch => !!b && !b.isBase);
     if (!branches.length) return out;
     const views = await this.views(project);
     const baseSha = project.branches.find((b) => b.isBase)?.head ?? '';
-    const ci = await this.ci(project, branches.map((b) => b.name));
+    const ci = pipelines ?? await this.ci(project, branches.map((b) => b.name));
     const canMerge = await mergeTreeWorks();
     const sb = canMerge && baseSha && project.commonDir ? await sandbox(project.commonDir, baseSha) : undefined;
     try {
@@ -524,7 +550,7 @@ export class WorkRecord {
             ...(hold ? [{ id:'order' as const, state:'fail' as const, reason:hold }] : []),
             threadCheck(session?.status?.strength === 'stale' || session?.status?.status === 'unknown' ? undefined : phase, !!session, b.sessionIds.some(id => { const s = sessions.get(id); return s?.kind === 'main' && !!s.live; })),
             committedCheck(b.dirty),
-            ciCheck(row?.rows, row?.skipped),
+            row?.check ?? ciCheck(undefined, 'not checked'),
             mergeCheck(merged, !canMerge ? 'git older than 2.38' : !b.head ? 'the branch has no commit' : undefined, includePaths),
             collisionCheck(c.all, b.name, c.uncheckedPeers.get(b.name)),
           ]),
@@ -587,7 +613,9 @@ export class WorkRecord {
     const b = this.branchOf(project, ref, branch);
     const views = await this.views(project);
     const c = await this.compute(project, sessions, [b.name]);
-    const readiness = (await this.evidence(project, sessions, [b.name], c, withMessage)).get(b.name) ?? judgeReady(b.name, b.head, [threadCheck(undefined, false), committedCheck(b.dirty), ciCheck(undefined, 'not checked'), mergeCheck(undefined, 'the base branch'), collisionCheck(c.all, b.name)]);
+    const pipelines = await this.ci(project, b.isBase ? [] : [b.name]);
+    const ci = pipelines.get(b.name)?.ci;
+    const readiness = (await this.evidence(project, sessions, [b.name], c, withMessage, true, pipelines)).get(b.name) ?? judgeReady(b.name, b.head, [threadCheck(undefined, false), committedCheck(b.dirty), ciCheck(undefined, 'not checked'), mergeCheck(undefined, 'the base branch'), collisionCheck(c.all, b.name)]);
     const { session, phase, view } = await this.latest(project, sessions, views, b);
     const report = latestReport(readRecord<RecordReport>(project.slug, 'reports'), b.name);
     const can = b.exists && !b.isBase && !!project.commonDir;
@@ -595,9 +623,6 @@ export class WorkRecord {
     const base = baseHead || `refs/heads/${project.baseBranch}`;
     const head = b.head || `refs/heads/${b.name}`;
     const [size, commits] = can ? await Promise.all([diffStat(project.root, base, head), commitsBetween(project.root, base, head, 10)]) : [undefined, []];
-    const rows = (await this.ci(project, [b.name])).get(b.name)?.rows ?? [];
-    const run = rows.find((r) => r.verdict !== 'none' && r.verdict !== 'unknown' && !r.stale);
-    const ci = rows.length ? { verdict: run?.verdict ?? rows[0].verdict, url: (run ?? rows[0]).url, newFailures: rows.flatMap((r) => r.newHere), pushed: rows.some((r) => r.pushed) } : undefined;
     let movedBy: number | undefined;
     if (report?.head && b.head && report.head !== b.head) {
       const n = Number((await git(project.root, ['rev-list', '--count', `${report.head}..${b.head}`])).stdout.trim());
@@ -627,7 +652,7 @@ export class WorkRecord {
         },
         decisions,
         open,
-        mismatches: mismatches({ report, phase, dirty: b.dirty, head: b.head, movedBy, ci: ci ? { verdict: ci.verdict, newFailures: ci.newFailures, hasRun: !!run } : report?.checks.some((x) => x.result !== 'not-run') ? { verdict: 'none', newFailures: [], hasRun: false } : undefined }),
+        mismatches: mismatches({ report, phase, dirty: b.dirty, head: b.head, movedBy, ci }),
       },
     };
   }

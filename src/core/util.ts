@@ -6,6 +6,7 @@ import { promises as fsp, existsSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Turn, TurnQuestion } from './types';
+import { recordFolderAccess } from './folder-access';
 
 export const HOME = os.homedir();
 
@@ -40,8 +41,14 @@ export function run(
   });
 }
 
-export function git(cwd: string, args: string[], timeoutMs = 20_000): Promise<RunResult> {
-  return run('git', ['-C', cwd, '--no-optional-locks', ...args], { timeoutMs });
+export async function git(cwd: string, args: string[], timeoutMs = 20_000): Promise<RunResult> {
+  const result = await run('git', ['-C', cwd, '--no-optional-locks', ...args], { timeoutMs });
+  // Git may reach a protected HEAD, objects or checkout after .git itself was
+  // readable. Keep this local filesystem failure distinct from an empty repo.
+  if (result.code !== 0 && /fatal:.*(?:permission denied|operation not permitted)/i.test(result.stderr) && !/publickey|authentication/i.test(result.stderr)) {
+    recordFolderAccess({ code: /operation not permitted/i.test(result.stderr) ? 'EPERM' : 'EACCES' }, cwd, 'read');
+  }
+  return result;
 }
 
 /**
@@ -111,9 +118,15 @@ export async function readHeadTail(file: string, headBytes: number, tailBytes: n
 }
 
 /** Parse JSONL text, skipping partial or malformed lines (head/tail cuts produce both). */
-export function parseJsonLines(text: string): Record<string, unknown>[] {
+export function parseJsonLines(text: string, keep?: (line: string) => boolean): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
-  for (const line of text.split('\n')) {
+  // A transcript can contain millions of lines. Filter in place without holding
+  // an array of every line or joining a second copy of the selected text.
+  for (let start = 0; start < text.length;) {
+    const end = text.indexOf('\n', start);
+    const line = text.slice(start, end === -1 ? text.length : end);
+    start = end === -1 ? text.length : end + 1;
+    if (keep && !keep(line)) continue;
     const t = line.trim();
     if (!t || t[0] !== '{') continue;
     try {
@@ -128,7 +141,8 @@ export function parseJsonLines(text: string): Record<string, unknown>[] {
 export function isDir(p: string): boolean {
   try {
     return statSync(p).isDirectory();
-  } catch {
+  } catch (error) {
+    recordFolderAccess(error, p, 'stat');
     return false;
   }
 }

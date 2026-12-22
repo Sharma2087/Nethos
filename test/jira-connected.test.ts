@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { search, type JiraClient } from '../src/core/follow/jira';
 import { connectedOptions, connectedSprint } from '../src/core/work/trackers/jira-connected';
-import { readTrackerAccess, saveTrackerSecret, updateTrackerConfig } from '../src/core/work/trackers';
+import { jiraTracker } from '../src/core/work/trackers/jira';
+import { readTrackerAccess, saveTrackerSecret, trackerSetupOptions, updateTrackerConfig } from '../src/core/work/trackers';
 import type { TrackerContext } from '../src/core/work/trackers/types';
 import { populationOf } from '../src/core/work/population';
 
@@ -113,6 +114,30 @@ test('Plan rejects drift in project identity, unreadable pages, repeated keys an
   assert.equal(trace.length,before);
 });
 
+test('Jira discovery checks host preference and read capabilities before any directory request',async()=>{
+  const {client,trace}=await sample();
+  const before=trace.length;
+  for (const unready of [{...client,supports:()=>false},{...client,pins:{...client.pins,[search]:''}}]) {
+    await assert.rejects(connectedOptions(unready,{enabled:false}));
+    assert.equal(trace.length,before);
+  }
+  const base={settings:{sources:{codex:false}},project:{}} as TrackerContext;
+  const options=await trackerSetupOptions('jira',base,undefined,{jiraSource:'codex',autoJira:true});
+  assert.equal(options.complete,false);
+  assert.equal(options.jiraDirectory,undefined);
+  assert.equal(options.diagnostics[0].code,'SETUP_READ_FAILED');
+  assert.equal(updateTrackerConfig('jira',undefined,{jiraSource:'codex',autoJira:true}).autoJira,undefined);
+});
+
+test('switching from a Codex sprint to the Jira API never borrows direct access at the same site',async t=>{
+  const {config}=await sample();
+  const accounts=t.mock.method(jiraTracker.secret!,'account',()=>undefined);
+  const options=await trackerSetupOptions('jira',{project:{}} as TrackerContext,{jira:config},
+    {jiraSource:'api',site,projects:'APP'});
+  assert.equal(options.complete,false);
+  assert.equal(accounts.mock.callCount(),0);
+});
+
 test('setup suggests only a unique match and never picks from a partial directory', async(t)=>{
   Object.defineProperty(globalThis,'location',{value:new URL('http://localhost'),configurable:true});
   t.after(()=>Reflect.deleteProperty(globalThis,'location'));
@@ -120,6 +145,8 @@ test('setup suggests only a unique match and never picks from a partial director
   const {client}=await sample();
   const list=await connectedOptions(client,{enabled:false});
   assert.equal(suggestedProject(list,'Engineering'),'APP');
+  assert.equal(suggestedProject(list,'Engineering',true),'','no automatic issue read from an unrelated project');
+  assert.equal(suggestedProject(list,'Application',true),'APP');
   list.projects.push({id:'2',key:'ENG',label:'Engineering'});
   assert.equal(suggestedProject(list,'Application'),'APP');
   assert.equal(suggestedProject(list,'Engineering'),'ENG');
@@ -129,6 +156,7 @@ test('setup suggests only a unique match and never picks from a partial director
   const same = await connectedOptions(client, {enabled:false}, inbox);
   same.projects.push({id:'2',key:'ENG',label:'Engineering'});
   assert.equal(suggestedProject(same,'Engineering'),'APP','the saved Inbox target wins over a project name match');
+  assert.equal(suggestedProject(same,'Engineering',true),'APP');
   assert.equal(suggestedProject({...same,complete:false},'Application'),'');
   for (const choice of [{...inbox,scope:{...inbox.scope,key:'GONE'}}, {ambiguous:true}]) {
     const changed = await connectedOptions(client, {enabled:false}, choice);

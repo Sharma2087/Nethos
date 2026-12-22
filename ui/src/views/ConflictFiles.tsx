@@ -13,7 +13,7 @@ import { api } from '../api';
 type Repo = Pick<Project,'id'|'root'>;
 type OpenThread = (id:string)=>void;
 
-export function ConflictFiles({repo, pair, paths, total, shared, sharedCount, openThread}: {openThread?:OpenThread;
+export function ConflictFiles({repo, pair, paths, total, shared, sharedCount, openThread, flat}: {openThread?:OpenThread;flat?:boolean;
   repo:Repo;pair?:ConflictPair;paths:string[];total?:number;shared?:string[];sharedCount?:number;
 }) {
   const [full,setFull]=useState<string[]>();
@@ -35,7 +35,13 @@ export function ConflictFiles({repo, pair, paths, total, shared, sharedCount, op
   const others=shared?.filter(p=>!confirmed.has(p)) ?? [];
   const name=repo.root.split('/').filter(Boolean).at(-1) || 'Repository';
   return <div className="cf-browser">
-    {files.length>0 && <FileTree paths={files} root={name} select={stable?setSelected:undefined}/>}
+    {files.length>0 && (flat && files.length<=60 ?
+      <ul className="conflict-paths" aria-label="Conflicting files">{files.map(path=><li key={path}>
+        {stable ? <button type="button" aria-label={'Review '+path} onClick={()=>setSelected(path)}>
+          <code>{path}</code>
+        </button> : <code>{path}</code>}
+      </li>)}</ul> :
+      <FileTree paths={files} root={name} select={stable?setSelected:undefined}/>)}
     {!files.length && !more && !shared?.length && <small>No conflicting paths were recorded.</small>}
     {!stable && files.length>0 && <small>Rescan to capture both commits for review.</small>}
     {more && !full && <small>{!error && stable && <Spinner/>}{error || (stable?'Loading the remaining conflict paths…':'Showing the recorded paths.')}{error && <button className="btn ghost small" onClick={()=>setRetry(n=>n+1)}>Retry</button>}</small>}

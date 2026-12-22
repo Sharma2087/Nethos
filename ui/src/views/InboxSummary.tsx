@@ -33,7 +33,9 @@ export function InboxSummary({project,view,open,notify}:{project:string;view?:Fo
       </select>
     </div>}
     {emptyPins.map(s => <div className="inbox-empty-pin" key={s.id}>
-      <button className="btn small ghost" onClick={() => open(s.id)} title="Open in Inbox"><BrandMark name={sourceMark(s)} size={16}/>{s.label}</button>
+      <button className="btn small ghost" onClick={() => open(s.id)} title="Open in Inbox">
+        <BrandMark name={sourceMark(s)} size={16}/>{s.label}{s.status.error && !s.status.running && ' · Review in Inbox'}
+      </button>
       <span>{routeName(s)} · {s.status.running ? 'Checking…' : s.status.error ? 'Read failed' : s.status.lastSuccessAt ? 'No open messages · Updated ' + since(s.status.lastSuccessAt) : 'Awaiting first read'}</span>
       <button className="btn small ghost" onClick={()=>toggle(s.id,false)}>Unpin</button>
     </div>)}

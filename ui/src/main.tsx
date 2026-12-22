@@ -20,7 +20,18 @@ import { applyAppearance, cachedAppearance } from './appearance';
 import { upgradePreferences } from './upgrade';
 
 try { upgradePreferences(localStorage); } catch { /* Storage may be disabled. */ }
-if (navigator.userAgent.includes('Electron')) document.documentElement.classList.add('is-electron');
+if (navigator.userAgent.includes('Electron')) {
+  const root = document.documentElement;
+  root.classList.add('is-electron');
+  // Native buttons stay the same size when the page zooms out. Recalculate
+  // on scale changes only. During a resize outerWidth can lag a frame behind.
+  const sizeTitleBar = () => {
+    const scale = window.outerWidth ? Math.max(1, window.innerWidth / window.outerWidth) : 1;
+    root.style.setProperty('--title-scale',String(scale));
+    matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change',sizeTitleBar,{once:true});
+  };
+  sizeTitleBar();
+}
 // The cached look, before the first frame, so a dark or glass window never flashes light.
 applyAppearance(cachedAppearance());
 createRoot(document.getElementById('root')!).render(<App />);

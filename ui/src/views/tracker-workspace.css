@@ -73,6 +73,9 @@
 }
 
 .tracker .tracker-status { flex-wrap: wrap; }
+.tracker .tw-repository > label { min-width: 0; max-width: 100%; }
+.tracker .tw-repository select { max-width: 100%; }
+.tracker :is(.tw-repository, .tracker-status) code { overflow-wrap: anywhere; }
 .tracker .tracker-form { grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); }
 .tracker .tracker-form:empty, .tw-focus-grid:empty { display: none; }
 .tracker .tf .field { box-sizing: border-box; min-width: 0; }

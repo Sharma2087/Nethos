@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 import { scanObservation } from '../status-scan';
+import { sessionBranches } from '../session-branches';
 import { ClaudeInbox, eligibleClaude } from './claude-inbox';
-import { claudeReceipt, observedClaudeReceipt } from './claude-receipt';
-import { claudeLiveState } from '../sources/claude';
+import { claudeReceipt } from './claude-receipt';
+import { claudeLiveState, readClaudeConversation } from '../sources/claude';
 import { readCodexConversation } from '../sources/codex';
 import { stat } from 'node:fs/promises';
-import { freshStatus } from '../status';
+import { freshStatus, STATUS_LIMITS } from '../status';
 import { threadDestinations, requestDestination } from './destinations';
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -21,11 +22,12 @@ import type { Branch, Project, Session, Snapshot, Turn } from '../types';
 import type { FeatureView, WorkView } from '../work';
 import { sourceById } from '../sources';
 import { isOpen } from '../lifecycle';
+import { uniqueThreads } from '../project-links';
 import { commitStatus, localTargetHead } from '../commit-status';
 import { DAY, HOUR, HOME, clip, clipEnds } from '../util';
 import type { CoordEvent, CoordSettings, CoordView, Decision, InboxItem, Phase, ThreadDetail, ThreadMessage, ThreadView, ThreadReviewView } from './types';
 import { asksYou, parseExcerpt, phaseOf, questionText } from './phase';
-import { canRestoreRequest } from './request-state';
+import { canRestoreRequest, requestState } from './request-state';
 import { appendDecision, coordFiles, readDecisions, sentDecisions, readGuidance, readState, writeGuidance, writeState, type CoordState } from './store';
 import { draftReply } from './draft';
 import { deliveryChoices, mailboxActivity, canSend, sendReply, codexQueueTarget, codexQueueBinary, enqueueCodex, checkReplyCheckout, replyIdentity, type ReplyChoice } from './deliver';
@@ -37,14 +39,34 @@ export type * from './types';
 /** Items stay listed this long after they close, so you can see what just happened. */
 const KEEP_CLOSED = 2 * DAY;
 const MAX_EVENTS = 500;
+const RECEIPT_WINDOW = 10 * 60_000;
+type PendingClaude = {
+  attempt: string; digest: string; at: number; recipient: string;
+  item?: string; previousAskAt?: number; receiptAt?: number; superseded?: boolean;
+  uncertain?: boolean; scannedAt?: number;
+  delivery: NonNullable<ThreadView['claudeDelivery']>;
+};
+
+// The pre-write identity includes the last write time. A receipt necessarily
+// changes that time, but must still belong to the same session and checkout.
+function receiptRecipient(s: Session) {
+  return replyIdentity({ ...s, updatedAt: 0, model: undefined, effort: undefined });
+}
 export function timelineText(line: string): string {
   const text = line.replaceAll(HOME + '/', '~/').replace(/`([^`\n]{81,})`/g, (_, code: string) => '`' + code.slice(0,79) + '…`');
   // Only command spans are shortened. A question or decision keeps its normal excerpt.
   return text.replace(/(?:^|(?<=[\s:`“]))(?:\.\/[\w./-]+|cd|git|npm|pnpm|yarn|npx|bash|sh|python3?|node|cargo|go|make|ls|rg|curl|sudo|docker|kubectl|echo|export|source|env)\s+[^\n`”]*/g,
     command => command.length > 80 ? command.slice(0, 79) + '…' : command);
 }
+const finishedText = (name: string, excerpt?: string) => excerpt ? `${name} · Agent reported “${excerpt}”` : name;
 const timelineEvent = (e: CoordEvent): CoordEvent => {
+  // Saved timelines predate the distinction. A later prompt on this thread
+  // cannot establish what the provider supplied for an earlier observation.
+  if (e.kind === 'asked' && !e.explicitQuestion) {
+    return { ...e, kind: 'possible', text: timelineText(e.text.replace(/^(“.+?”) asked: /, '$1 · ')) };
+  }
   const text = e.kind === 'answered' ? e.text.replace(/^You answered /, 'Reply seen in ')
+    : e.kind === 'finished' ? e.text.replace(/^(“.+?”) finished: (.+)$/s, (_, name, excerpt) => finishedText(name, excerpt))
     : e.kind === 'approval-handled' ? e.text.replace(/^You handled an approval in /, 'Approval prompt closed in ') : e.text;
   return { ...e, text: timelineText(text) };
 };
@@ -89,6 +111,7 @@ export class Coordinator extends EventEmitter {
   record?: WorkRecord;
   private states = new Map<string, CoordState>();
   private threads = new Map<string, ThreadView[]>();
+  private observedAt = new Map<string, number>();
   private turns = new Map<string, { updatedAt: number; turn?: Turn }>();
   private running?: Promise<void>;
   private again = false;
@@ -96,7 +119,7 @@ export class Coordinator extends EventEmitter {
   /** Drafts run one at a time. */
   private drafts: Promise<unknown> = Promise.resolve();
 
-  private pendingClaude = new Map<string,{digest:string; at:number; attempt:string; recorded:boolean}>();
+  private pendingClaude = new Map<string, PendingClaude>();
   private lastProbeScan = new Map<string, number>();
   constructor(private engine: Engine, private readonly inbox = new ClaudeInbox()) {
     super();
@@ -210,7 +233,7 @@ export class Coordinator extends EventEmitter {
     const sessions = new Map(snap.sessions.map((s) => [s.id, s]));
     const activity = mailboxActivity(readCalls(), project.id);
     const history = this.record ? await this.record.projectMessages(project.id) : [];
-    return Promise.all((this.threads.get(project.id) ?? []).filter(t => currentThread(sessions.get(t.id), t, project.id)).map(async (t) => {
+    return Promise.all(this.currentViews(project.id,sessions).map(async (t) => {
       const s = sessions.get(t.id);
       if (!s) return t;
       const deliver = await this.delivery(s, true, activity, history);
@@ -236,8 +259,14 @@ export class Coordinator extends EventEmitter {
 
   /** One look at a time per project: two at once would both think they were first. */
   observe(snap: Snapshot, p: Project): Promise<void> {
+    // A slow sweep can reach this project after a newer on-demand observation.
+    // Do not let the old turn close the newer inbox item.
+    if ((this.observedAt.get(p.id) ?? -Infinity) > snap.generatedAt) return Promise.resolve();
     const busy = this.observing.get(p.id);
-    if (busy) return busy;
+    if (busy) return busy.then(() => {
+      if (this.engine.snapshot === snap && this.observedAt.get(p.id)! < snap.generatedAt)
+        return this.observe(snap,p);
+    });
     const run = this.look(snap, p).finally(() => this.observing.delete(p.id));
     this.observing.set(p.id, run);
     return run;
@@ -250,8 +279,7 @@ export class Coordinator extends EventEmitter {
     const sessions = this.watched(snap, p, now, branches);
     const state = this.stateOf(p);
     if (!sessions.length && !state.since) {
-      this.threads.set(p.id, []);
-      this.emit('observed', snap, p, []);
+      this.publishThreads(snap, p, []);
       return;
     }
     const first = !state.since;
@@ -273,6 +301,13 @@ export class Coordinator extends EventEmitter {
         continue;
       }
       const t = await this.turnOf(s);
+      // Keep the project list in sync even if the reader was closed after Send.
+      const pending = this.claudeAttempt(s);
+      if (pending && !pending.superseded && s.updatedAt >= pending.at && pending.scannedAt !== s.updatedAt) {
+        const live = await readClaudeConversation(s,pending).catch(() => undefined);
+        if (live) pending.scannedAt = s.updatedAt;
+        this.observeClaude(s,pending,live);
+      }
       const phase = phaseOf(s, t, now, lookback);
       const prev = state.threads[s.id];
       // First sight: date it from the transcript where it can tell; otherwise from now.
@@ -281,7 +316,11 @@ export class Coordinator extends EventEmitter {
       const branch = branches.get(s.id);
       const f = branch ? featureOf.get(branch.name) : undefined;
       const feature = f && { id: f.id, title: f.title, remaining: f.counts.remaining, matchReason: f.branchMatches?.find(m => m.branch === branch?.name)?.reason, observedAt: work?.generatedAt };
-      const entry = { phase, since, logged: prev?.logged };
+      const question = t?.pending?.question ?? t?.question;
+      const explicitQuestion = phase === 'asked' ? requestState({phase, question}, now) === 'confirmed' : undefined;
+      const entry = { phase, since, logged: prev?.logged, explicitQuestion };
+      const evidence = sessionBranches(p, s);
+      const base = { at: now, threadId: s.id, tool: s.tool, ...evidence };
 
       // Close items the thread has moved past; log what you answered.
       const anchor = phase === 'asked' ? (t?.pending?.since ?? t?.endedAt ?? s.updatedAt) : since;
@@ -298,7 +337,7 @@ export class Coordinator extends EventEmitter {
         if (it.kind === 'approval') {
           it.status = 'moved-on';
           const tool = s.tool === 'claude' ? 'Claude Code' : s.tool === 'codex' ? 'Codex' : 'Cursor';
-          this.event(state, { at: now, kind: 'approval-handled', text: `Approval prompt closed in ${tool}: “${clip(s.title,70)}”`, threadId: s.id, tool: s.tool, branch: s.branch });
+          this.event(state, { ...base, kind: 'approval-handled', text: `Approval prompt closed in ${tool}: “${clip(s.title,70)}”` });
           if (answered) entry.logged = t!.lastAskAt;
         } else if (answered) {
           const dispatched = it.requestedAt && same(it.answer, t?.lastAsk);
@@ -306,7 +345,7 @@ export class Coordinator extends EventEmitter {
           it.answer = t!.lastAsk;
           this.logDecision(p, s, { at: t!.lastAskAt!, question: it.question, answer: t!.lastAsk!, via: dispatched ? 'nethos' : fromDraft ? 'draft' : 'tool', basis: fromDraft ? it.draft?.basis : undefined }, feature);
           entry.logged = t!.lastAskAt;
-          this.event(state, { at: now, kind: 'answered', text: `Reply seen in “${clip(s.title, 70)}”: ${clip(t!.lastAsk, 140)}`, threadId: s.id, tool: s.tool, branch: s.branch });
+          this.event(state, { ...base, kind: 'answered', text: `Reply seen in “${clip(s.title, 70)}”: ${clip(t!.lastAsk, 140)}` });
         } else {
           it.status = 'moved-on';
         }
@@ -328,7 +367,6 @@ export class Coordinator extends EventEmitter {
       if (phase === 'approval' || (phase === 'asked' && t)) {
         item = state.items.find((it) => it.id === itemId);
         if (!item) {
-          const q = t?.pending?.question ?? t?.question;
           item = {
             id: itemId,
             threadId: s.id,
@@ -340,7 +378,7 @@ export class Coordinator extends EventEmitter {
             question: phase === 'approval'
               ? (s.live ? s.waiting : undefined) ?? (t?.pending?.plan ? 'a plan to accept' : 'your approval')
               : questionText(t!),
-            options: q?.options ?? [],
+            options: question?.options ?? [],
             at: anchor,
             status: 'open',
           };
@@ -351,14 +389,20 @@ export class Coordinator extends EventEmitter {
 
       // Timeline: what changed since the last look.
       // A thread seen for the first time only makes news when it is waiting on you.
-      if (!first && prev?.phase !== phase && (prev || phase === 'asked' || phase === 'approval')) {
+      const changedEvidence = phase === 'asked' && prev?.explicitQuestion !== undefined && prev.explicitQuestion !== explicitQuestion;
+      if (!first && (prev?.phase !== phase || changedEvidence) && (prev || phase === 'asked' || phase === 'approval')) {
         const name = `“${clip(s.title, 70)}”`;
-        const base = { at: now, threadId: s.id, tool: s.tool, branch: s.branch };
-        if (phase === 'asked') this.event(state, { ...base, kind: 'asked', text: `${name} asked: ${clip(item?.question ?? questionText(t ?? { open: false }), 160)}` });
-        else if (phase === 'approval') this.event(state, { ...base, kind: 'approval', text: `${name} is waiting on ${item?.question ?? 'your approval'}` });
+        if (phase === 'asked' && t) {
+          const excerpt = clip(questionText(t), 160);
+          this.event(state, explicitQuestion
+            ? { ...base, kind: 'asked', explicitQuestion, text: `${name} asked: ${excerpt}` }
+            : { ...base, kind: 'possible', text: `${name} · ${excerpt}` });
+        } else if (phase === 'approval') this.event(state, { ...base, kind: 'approval', text: `${name} is waiting on ${item?.question ?? 'your approval'}` });
         else if (phase === 'working' && prev) this.event(state, { ...base, kind: 'resumed', text: `${name} is working again` });
-        else if (phase === 'finished') this.event(state, { ...base, kind: 'finished', text: `${name} finished: ${clip(questionText(t ?? { open: false }), 160)}` });
-        else if (phase === 'stopped' && prev) this.event(state, { ...base, kind: 'stopped', text: `${name} stopped mid-turn` });
+        else if (phase === 'finished') {
+          const excerpt = t && clip(questionText(t), 160);
+          this.event(state, { ...base, kind: 'finished', text: finishedText(name, excerpt) });
+        } else if (phase === 'stopped' && prev) this.event(state, { ...base, kind: 'stopped', text: `${name} stopped mid-turn` });
       }
       state.threads[s.id] = entry;
 
@@ -370,7 +414,7 @@ export class Coordinator extends EventEmitter {
         id: s.id,
         tool: s.tool,
         title: s.title,
-        branch: s.branch,
+        ...evidence,
         cwd: s.worktreePath ?? s.cwd,
         live: !!s.live,
         status: s.status,
@@ -383,7 +427,7 @@ export class Coordinator extends EventEmitter {
         reply: t?.reply,
         exchangeTruncated: t?.exchangeTruncated,
         replyAt: t?.reply && !t.open && t.endedAt ? t.endedAt : undefined,
-        question: t?.pending?.question ?? t?.question,
+        question,
         waiting: (s.live ? s.waiting : undefined) ?? (t?.pending?.plan ? 'a plan to accept' : undefined),
         running: phase === 'working' && t?.pending ? { tool: t.pending.tool, since: t.pending.since } : undefined,
         feature,
@@ -405,10 +449,15 @@ export class Coordinator extends EventEmitter {
 
     this.trackFeatures(state, work, views, first, now);
     this.trackBranches(state, p, first, now);
-    this.threads.set(p.id, views);
-    this.emit('observed', snap, p, views);
+    this.publishThreads(snap, p, views);
     writeState(p, state);
     this.emit('changed', p.id);
+  }
+
+  private publishThreads(snap: Snapshot, project: Project, views: ThreadView[]) {
+    this.threads.set(project.id, views);
+    this.observedAt.set(project.id, snap.generatedAt);
+    this.emit('observed', snap, project, views);
   }
 
   /** A feature's blockers finishing is the moment its waiting work can start. */
@@ -535,11 +584,82 @@ export class Coordinator extends EventEmitter {
     return createHash('sha256').update(JSON.stringify([source.item,scope(source),scope(target)])).digest('hex');
   }
 
+  private claudeAttempt(s?: Session) {
+    if (!s) return;
+    const row = this.pendingClaude.get(s.id);
+    if (!row || Date.now() - row.delivery.at > RECEIPT_WINDOW || row.recipient !== receiptRecipient(s)) return;
+    return row;
+  }
+
+  private observeClaude(s: Session, row: PendingClaude, live: Awaited<ReturnType<typeof readClaudeConversation>>) {
+    if (!live || row !== this.claudeAttempt(s)) return false;
+    const previous = row.delivery;
+    const superseded = row.superseded;
+    if (live.receiptAt) row.receiptAt = live.receiptAt;
+    if (live.superseded || live.nativePrompt || (live.structuredAt && live.structuredAt > row.at)) row.superseded = true;
+    if (!row.receiptAt) {
+      // Other work can be visible before a receipt. It says nothing about
+      // which message the agent picked up.
+      row.delivery = live.threadActivity ? {state:'active',at:live.threadActivity.at}
+        : {state:row.uncertain ? 'unconfirmed' : 'submitted',at:row.at};
+    } else if (!row.superseded) {
+      const progress = live.progress ?? {state:'received', at:row.receiptAt} as const;
+      if (progress.at >= row.delivery.at && (live.progress || previous.state === 'submitted' || previous.state === 'unconfirmed')) {
+        row.delivery = {state:progress.state, at:progress.at};
+        const last = live.messages.at(-1);
+        if (progress.state === 'completed' && live.currentReply && last?.who === 'thread' && asksYou(last.text)) row.superseded = true;
+      }
+    }
+    // Avoid broadcasting every individual tool call to the whole project.
+    return previous.state !== row.delivery.state || superseded !== row.superseded;
+  }
+
+  private claudeStatus(row?: PendingClaude, view?: ThreadView, s?: Session): ThreadView['claudeDelivery'] {
+    if (!row || row.superseded || view?.waiting || view?.phase === 'approval') return;
+    if (view?.item && view.item !== row.item) return;
+    if (view?.phase === 'asked' && !view.item && (view.since > row.at || view.lastAskAt !== row.previousAskAt)) return;
+    if (s?.live && s.busy && !s.waiting && s.status && !s.status.disagreement && freshStatus(s.status, Date.now()) &&
+        s.status.seenAt >= row.delivery.at && ['submitted','unconfirmed','received'].includes(row.delivery.state)) {
+      return {state:row.receiptAt ? 'working' : 'active', at:s.status.seenAt};
+    }
+    return row.delivery;
+  }
+
+  /** A project can be read long after its last scan. Revalidate the overlay
+   * so an expired inbox write cannot keep an open question hidden. */
+  private currentViews(project: string, sessions: ReadonlyMap<string,Session | undefined>) {
+    return (this.threads.get(project) ?? []).filter(t => currentThread(sessions.get(t.id), t, project)).map(t => {
+      if (!t.claudeDelivery && !this.pendingClaude.has(t.id)) return t;
+      const s = sessions.get(t.id);
+      const delivery = this.claudeStatus(this.claudeAttempt(s), t, s);
+      const handed = t.item && this.states.get(project)?.items.some(i => i.id === t.item && i.status === 'handed');
+      return {...t, claudeDelivery:delivery, awaitingReceipt:handed || (delivery && t.phase === 'asked') || undefined};
+    });
+  }
+
+  private notifyClaude(p: Project) {
+    // The socket may have already written the frame. A listener error must
+    // never invite a second send.
+    try {
+      this.applyPriorities(p, this.stateOf(p), this.threads.get(p.id) ?? []);
+      this.emit('changed', p.id);
+    } catch { console.warn('[nethos] Could not update the Claude delivery indicator.'); }
+  }
+
   private applyPriorities(p:Project,state:CoordState,threads:ThreadView[]) {
     const byId=new Map(threads.map(t=>[t.id,t]));
     for (const t of threads) {
       delete t.pinnedForReview;
       delete t.awaitingReceipt;
+      delete t.claudeDelivery;
+      if (this.pendingClaude.has(t.id)) {
+        const s = this.engine.snapshot?.sessions.find(s => s.id === t.id && s.projectId === p.id);
+        const delivery = this.claudeStatus(this.claudeAttempt(s), t, s);
+        if (delivery) {
+          t.claudeDelivery = delivery;
+          if (t.phase === 'asked') t.awaitingReceipt = true;
+        }
+      }
       delete t.requestClosed;
       for(const w of t.waitsOn) delete w.pendingItem;
     }
@@ -648,6 +768,8 @@ export class Coordinator extends EventEmitter {
     if ((session.transcriptPath && !turn) || turn?.unreadable)
       throw new Error('Could not verify the latest exchange. Review it in the original app.');
     const phase = phaseOf(session, turn, Date.now(), Infinity);
+    if (session.tool === 'claude' && turn?.pending?.tool === 'AskUserQuestion')
+      throw new Error('Answer the open question in Claude.');
     if (phase === 'approval' || turn?.pending?.plan || this.threads.get(project.id)?.some(t =>
       t.id === thread && currentThread(session,t,project.id) && t.phase === 'approval'))
       throw new Error('Review the pending approval in the original app.');
@@ -663,7 +785,7 @@ export class Coordinator extends EventEmitter {
   private recordRequest(project: Project, state: CoordState, session: Session, queued = false) {
     try {
       const action = queued ? 'Queued in Codex for' : 'Turn requested in';
-      this.event(state, { at: Date.now(), kind: queued ? 'queued' : 'sent', text: `${action} “${clip(session.title, 70)}”`, threadId: session.id, tool: session.tool, branch: session.branch });
+      this.event(state, { at: Date.now(), kind: queued ? 'queued' : 'sent', text: `${action} “${clip(session.title, 70)}”`, threadId: session.id, tool: session.tool, ...sessionBranches(project, session) });
       this.applyPriorities(project, state, this.threads.get(project.id) ?? []);
       writeState(project, state);
     } catch { console.warn('[nethos] Could not save the reply request to local history.'); }
@@ -671,7 +793,7 @@ export class Coordinator extends EventEmitter {
     catch { console.warn('[nethos] Could not notify the window of the reply request.'); }
   }
 
-  private async dispatch(project: Project, snap: Snapshot, session: Session, text: string, choice: ReplyChoice, beforeDispatch?: (snapshot: Snapshot) => void) {
+  private async dispatch(project: Project, snap: Snapshot, session: Session, text: string, choice: ReplyChoice, beforeDispatch?: (snapshot: Snapshot) => void, purpose?: 'Loop continuation') {
     beforeDispatch?.(this.engine.snapshot ?? snap);
     const allowed = canSend(session, this.settings.send);
     if (!allowed.ok) throw new Error(allowed.why);
@@ -684,11 +806,11 @@ export class Coordinator extends EventEmitter {
     if (phase === 'working') throw new Error('Check the active conversation before starting another turn.');
     const log = path.join(path.dirname(coordFiles(project).state), `send-${latest.nativeId}.log`);
     mkdirSync(path.dirname(log), { recursive: true, mode: 0o700 });
-    const result = await sendReply(latest, text, log, picked);
+    const result = await sendReply(latest, text, log, picked, purpose);
     if (!result.ok) throw new Error(result.error);
   }
 
-  async send(projectId: string, itemId: string, answer: string, choice: ReplyChoice = {}, beforeDispatch?: (snapshot: Snapshot) => void): Promise<void> {
+  async send(projectId: string, itemId: string, answer: string, choice: ReplyChoice = {}, beforeDispatch?: (snapshot: Snapshot) => void, purpose?: 'Loop continuation'): Promise<void> {
     const { snap, p, state, item, session } = await this.find(projectId, itemId);
     if (!item || !session) throw new Error('That thread is no longer tracked.');
     if (item.kind !== 'asked' || !answer.trim()) throw new Error('Only a written reply to a question can start a turn.');
@@ -696,7 +818,7 @@ export class Coordinator extends EventEmitter {
     await this.dispatch(p, snap, session, answer, choice, current => {
       beforeDispatch?.(current);
       this.checkCurrentItem(p,item);
-    });
+    },purpose);
     if (OPEN_ITEM(item)) Object.assign(item, { status: 'handed', answer, requestedAt });
     this.recordRequest(p, state, session);
   }
@@ -767,8 +889,11 @@ export class Coordinator extends EventEmitter {
     // chat history on every tick. Do not expose registry paths to the window.
     const latest = this.engine.snapshot?.sessions.find(x=>x.id===thread) ?? s;
     const inbox = live && await this.inbox.target(latest);
+    const file = latest.transcriptPath ? await stat(latest.transcriptPath).catch(() => undefined) : undefined;
+    const pending = this.claudeAttempt(latest);
     return createHash('sha256').update(JSON.stringify([replyIdentity(latest),latest.live,latest.busy,latest.waiting,
       latest.status?.status,latest.status?.disagreement?.at,freshStatus(latest.status,now),
+      file?.ino,file?.size,file?.mtimeMs,file?.ctimeMs,pending?.attempt,pending?.delivery.state,
       this.settings.send,inbox,live?.status,live?.startedAt])).digest('hex');
   }
 
@@ -777,7 +902,7 @@ export class Coordinator extends EventEmitter {
   async messageClaude(thread:string, target:string, inbox:string, text:string, attempt:string,
     beforeDispatch:(snapshot:Snapshot)=>void) {
     if (!this.settings.send || !target || !inbox || !attempt) throw Error('Review this conversation before sending.');
-    const {session,phase,snapshot} = await this.refreshRecipient(thread,target,beforeDispatch);
+    const {session,phase,snapshot,project} = await this.refreshRecipient(thread,target,beforeDispatch);
     const digest = claudeReceipt(text);
     const check = () => {
       beforeDispatch(snapshot);
@@ -789,19 +914,27 @@ export class Coordinator extends EventEmitter {
         throw Error('Already submitted. Check the conversation before sending again.');
     };
     check();
-    const receipt = {digest,attempt,at:Date.now(),recorded:false};
+    const view = this.threads.get(project.id)?.find(t => t.id === thread && currentThread(session,t,project.id));
+    const receipt: PendingClaude = {digest,attempt,at:Date.now(),recipient:receiptRecipient(session),
+      item:view?.item,previousAskAt:view?.lastAskAt,delivery:{state:'submitted',at:Date.now()}};
     try {
       await this.inbox.send(session,inbox,text,()=>{
         check();
         // Bound the receipt to the final check immediately before writing.
-        receipt.at = Date.now();
+        receipt.delivery.at = receipt.at = Date.now();
       });
     } catch (error) {
-      if (/confirm the reply/.test(String(error))) this.pendingClaude.set(thread,receipt);
+      if (/confirm the reply/.test(String(error))) {
+        receipt.uncertain = true;
+        receipt.delivery.state = 'unconfirmed';
+        this.pendingClaude.set(thread,receipt);
+        this.notifyClaude(project);
+      }
       throw error;
     }
     this.pendingClaude.set(thread,receipt);
-    for (const [id,row] of this.pendingClaude) if (Date.now()-row.at > 10*60_000) this.pendingClaude.delete(id);
+    for (const [id,row] of this.pendingClaude) if (Date.now()-row.delivery.at > RECEIPT_WINDOW) this.pendingClaude.delete(id);
+    this.notifyClaude(project);
   }
 
   /** One thread in full: where it stands, its last exchange, and whether a reply can be sent. */
@@ -815,6 +948,10 @@ export class Coordinator extends EventEmitter {
     // Read the visible conversation independently of the project's slower scan.
     const readCodex = s.tool === 'codex' && !!s.transcriptPath;
     const codex = readCodex ? await readCodexConversation(s,true).catch(() => undefined) : undefined;
+    const readClaude = s.tool === 'claude' && s.kind === 'main' && !!s.transcriptPath;
+    const pending = readClaude ? this.claudeAttempt(s) : undefined;
+    const claude = readClaude ? await readClaudeConversation(s,pending).catch(() => undefined) : undefined;
+    if (pending && this.observeClaude(s,pending,claude) && p) this.notifyClaude(p);
     const unavailable = readCodex && !codex;
     const view = !unavailable && p && cachedView && currentThread(s, cachedView, p.id) ? cachedView : undefined;
     const turn = readCodex || (view?.reply && view.lastAsk) ? undefined : await this.turnOf(s);
@@ -822,9 +959,9 @@ export class Coordinator extends EventEmitter {
     let messages: ThreadMessage[] = [];
     try {
       const source = sourceById(s.tool);
-      const history = readCodex ? codex?.messages : await source?.messages?.(s);
+      const history = readCodex ? codex?.messages : readClaude ? claude?.messages : await source?.messages?.(s);
       messages = history ? history.slice(-40).map(message => ({ ...message, text: clipEnds(message.text, 8000)! }))
-        : readCodex ? [] : parseExcerpt((await source?.excerpt?.(s, 24000)) ?? '').slice(-40);
+        : readCodex || readClaude ? [] : parseExcerpt((await source?.excerpt?.(s, 24000)) ?? '').slice(-40);
     } catch {
       /* unreadable transcript: the drawer still shows what is known */
     }
@@ -836,14 +973,26 @@ export class Coordinator extends EventEmitter {
     const previousReply = !!recorded && messages.slice(0,-1).some(m => m.who === 'thread' && m.text === recorded);
     // The rollout can advance while the project still reports yesterday's finished turn.
     // Keep the scan identity for dispatch checks, but never attach an old reply to a new prompt.
-    const progress = codex?.progress;
-    const reply = progress ? (codex.currentReply && latest?.who === 'thread' ? latest.text : undefined)
+    const structured = claude?.structuredAt && (claude.nativePrompt || claude.structuredAt >= (view?.lastAskAt ?? 0)) ? claude : undefined;
+    const delivery = !s.waiting && scannedPhase !== 'approval' ? this.claudeStatus(pending,view,s) : undefined;
+    const event = claude?.progress?.state === 'received' && delivery?.state === 'working'
+      ? {state:'working' as const,at:delivery.at} : claude?.progress;
+    const inProgress = event?.state === 'received' || event?.state === 'working';
+    const claudeProgress = !s.waiting && scannedPhase !== 'approval' && event &&
+      (!inProgress || pending?.receiptAt || Date.now() - event.at <= STATUS_LIMITS.recentWriteMs) &&
+      event.at >= Math.max(view?.lastAskAt ?? 0, view?.replyAt ?? 0) ? event : undefined;
+    const progress = codex?.progress ?? claudeProgress;
+    const reply = progress || structured ? ((codex ?? claude)?.currentReply && latest?.who === 'thread' ? latest.text : undefined)
       : !recorded || previousReply ? (latest?.who === 'thread' ? latest.text : undefined) : recorded;
-    const phase: Phase = !progress || scannedPhase === 'approval' ? scannedPhase
+    const phase: Phase = scannedPhase === 'approval' ? scannedPhase
+      : structured ? (structured.structuredQuestion ? 'asked' : 'approval')
+      : !progress ? scannedPhase
       : progress.state === 'completed' ? (asksYou(reply) ? 'asked' : 'finished')
       : progress.state === 'failed' || progress.state === 'interrupted' ? 'stopped'
       : progress.state === 'working' ? 'working' : 'quiet';
-    const currentExchange = !progress || phase === 'approval' || (phase === scannedPhase &&
+    const currentExchange = structured ? phase === scannedPhase && view?.question?.text === structured.structuredQuestion?.text &&
+      (!pending || structured.structuredAt! <= pending.at || view?.item !== pending.item)
+      : !progress || phase === 'approval' || (phase === scannedPhase &&
       !!view && view.lastAskAt === prompt?.at && same(view.reply,reply) && (view.replyAt ?? s.updatedAt) >= progress.at);
     const item = currentExchange && view?.item && p ? this.stateOf(p).items.find(it => it.id === view.item) : undefined;
     const related = snap.sessions.filter(x => x.id !== s.id && x.tool === s.tool && x.projectId === s.projectId);
@@ -869,7 +1018,7 @@ export class Coordinator extends EventEmitter {
         if (!cli) deliver.send = { ok:false, why:'The configured Codex CLI has no supported queue. Check its path in Settings.' };
         else if (this.settings.send) deliver.codexQueue = target;
         else deliver.canEnableSending = true;
-      } else if (phase !== 'working' && eligibleClaude(s)) {
+      } else if (phase !== 'working' && claudeProgress?.state !== 'received' && !structured?.nativePrompt && eligibleClaude(s)) {
         const inbox = await this.inbox.target(s);
         const resumable = canSend({...s,live:false},true,!inbox);
         if (!this.settings.send && (inbox || resumable.ok)) deliver.canEnableSending = true;
@@ -884,14 +1033,13 @@ export class Coordinator extends EventEmitter {
         else deliver.send = direct;
       }
     }
-    if (progress && (progress.state === 'working' || progress.state === 'received') && deliver.send.ok) {
-      deliver.send = {ok:false, why:'Codex has an open turn. Waiting for the next update.'};
+    if ((progress?.state === 'working' || progress?.state === 'received' || structured?.nativePrompt) && deliver.send.ok) {
+      deliver.send = {ok:false, why:structured?.nativePrompt ? 'Answer the open prompt in Claude.' :
+        (readClaude ? 'Claude' : 'Codex') + ' has an open turn. Waiting for the next update.'};
       if (deliver.best === 'send') deliver.best = 'native';
     }
-    const pending = this.pendingClaude.get(s.id);
-    if (pending && Date.now()-pending.at <= 10*60_000) {
-      if (!pending.recorded && await observedClaudeReceipt(s,pending.at,pending.digest)) pending.recorded = true;
-      deliver.claudeReceipt = {attempt:pending.attempt,recorded:pending.recorded};
+    if (pending && pending === this.claudeAttempt(s)) {
+      deliver.claudeReceipt = {attempt:pending.attempt,recorded:!!pending.receiptAt};
     }
     return {
       session: s,
@@ -901,7 +1049,15 @@ export class Coordinator extends EventEmitter {
       verifiedBranch: branch?.name,
       checkoutBranch: checkout?.exists && !checkout.detached ? checkout.branch : undefined,
       phase,
-      codexProgress: progress,
+      codexProgress: codex?.progress,
+      claudeProgress,
+      claudeThreadActivity: claude?.threadActivity,
+      claudeReceiptAt: claude?.receiptAt,
+      claudePromptAt: structured?.structuredAt,
+      claudeNativePrompt: structured?.nativePrompt,
+      claudeSuperseded: pending?.superseded,
+      claudeUnavailable: readClaude && !claude || undefined,
+      claudeDelivery: delivery,
       codexUnavailable: unavailable || undefined,
       since: currentExchange ? view?.since : undefined,
       lastAsk: unavailable ? undefined : ask || view?.lastAsk || turn?.lastAsk || s.lastPrompt || (!messages.length ? s.firstPrompt : undefined),
@@ -909,7 +1065,7 @@ export class Coordinator extends EventEmitter {
       reply,
       replyAt: progress ? (reply && progress.state === 'completed' ? progress.at : undefined)
         : reply && reply === recorded ? view?.replyAt ?? (turn?.reply && !turn.open && turn.endedAt ? turn.endedAt : undefined) : undefined,
-      question: currentExchange ? view?.question ?? turn?.pending?.question ?? turn?.question : undefined,
+      question: structured?.structuredQuestion ?? (currentExchange ? view?.question ?? turn?.pending?.question ?? turn?.question : undefined),
       waiting: currentExchange ? view?.waiting ?? s.waiting : undefined,
       running: progress ? undefined : view?.running,
       feature: branch && view?.branch === branch.name ? view.feature : undefined,
@@ -947,7 +1103,20 @@ export class Coordinator extends EventEmitter {
     const snap = this.engine.snapshot;
     if (!snap) return new Map();
     const sessions = new Map(snap.sessions.map(s => [s.id,s]));
-    return new Map([...this.threads].map(([id,threads]) => [id, threads.filter(t => currentThread(sessions.get(t.id),t,id))]));
+    return new Map([...this.threads.keys()].map(id => [id, this.currentViews(id,sessions)]));
+  }
+
+  /** Synchronous delivery check. A missing observation is different from an
+   * observed project with no open requests. Never start a scan or load an inbox. */
+  observedRequests(project: string, generation: number) {
+    const snap = this.engine.snapshot;
+    if (snap?.generatedAt !== generation || this.observedAt.get(project) !== generation) return;
+    const sessions = uniqueThreads(snap.sessions);
+    const members = new Set(snap.projects.find(p => p.id === project)?.sessionIds);
+    const items = new Map(this.states.get(project)?.items.map(i => [i.id,i]));
+    return new Map(this.currentViews(project,sessions).filter(turn => members.has(turn.id)).map(turn => [
+      turn.id, { session:sessions.get(turn.id)!, turn, item:turn.item ? items.get(turn.item) : undefined },
+    ]));
   }
 
   /** What happened in every project since a time (questions, answers, merges, features done), for Home's timeline. */
@@ -963,7 +1132,7 @@ export class Coordinator extends EventEmitter {
     const sessions = new Map(snap.sessions.map(s => [s.id,s]));
     for (const p of snap.projects) {
       if (!this.threads.has(p.id)) await this.observe(snap, p);
-      const threads = this.threads.get(p.id)!.filter(t => currentThread(sessions.get(t.id), t, p.id));
+      const threads = this.currentViews(p.id,sessions);
       const active = new Set(threads.map(t => t.item));
       waiting.push({ projectId: p.id, items: this.stateOf(p).items.filter(i => i.status === 'open' && active.has(i.id)), threads });
     }

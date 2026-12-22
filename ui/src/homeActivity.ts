@@ -11,6 +11,16 @@ export function requestFilter(key: ActivityFilter) {
   return key === 'waiting' || key === 'messages';
 }
 
+/** Keep the original reading order even if Home has reordered or regrouped the queue. */
+export function returningRequest(order: string[], opened: string, visible: string[]) {
+  const index = order.indexOf(opened);
+  if (index < 0 || !visible.length) return;
+  const available = new Set(visible);
+  return order.slice(index).find(key => available.has(key))
+    // Removing the fourth row can reveal a previously hidden fifth request.
+    ?? visible[index] ?? order.slice(0,index).findLast(key => available.has(key)) ?? visible.at(-1);
+}
+
 /** When Needs you has its own section, its shortcuts scroll there instead of repeating its rows. */
 export function homeActivity(counts: Record<ActivityFilter, number>, selected: ActivityFilter | undefined,
   section: 'combined' | 'requests' | 'activity') {

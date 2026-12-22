@@ -98,6 +98,30 @@ test('configured designer sees only its scope and preserves the original widget 
   assert.ok(!args.includes('resume'));
 });
 
+test('the configured model can request a project source review but cannot name a route or issue a read',async t=>{
+  const {widgets,provider}=await fixture('claude-cli');
+  const {DesignQuestion}=await import('../src/core/widgets/types');
+  const suggestion={service:'gitlab',days:7,event:'created',compare:true,mine:true};
+  let answer:Record<string,unknown>={kind:'source',...suggestion};
+  const model=t.mock.method(provider,'ask',(async (_input,emit)=>{
+    emit({type:'text',text:JSON.stringify(answer)});
+  }) satisfies AgentProvider['ask']);
+  const ask='How does my GitLab submission volume compare with the week before?';
+  await assert.rejects(widgets.draft(ask,'one'),error=>{
+    if (!(error instanceof DesignQuestion)) return false;
+    assert.deepEqual(error.suggestion,suggestion);
+    return true;
+  });
+  assert.equal(model.mock.callCount(),1);
+  const invalid=(error:unknown)=>error instanceof Error && !(error instanceof DesignQuestion);
+  await assert.rejects(widgets.draft(ask),invalid);
+  for (const change of [{route:'codex'},{args:{project:'two'}},{days:0},{service:'other'}]) {
+    answer={kind:'source',...suggestion,...change};
+    await assert.rejects(widgets.draft(ask,'one'),invalid);
+  }
+  assert.deepEqual(await widgets.list('one'),[]);
+});
+
 test('unavailable data, wrong projects, invalid recipes and failed runs cannot become an unrelated widget', async t => {
   const { widgets, provider } = await fixture('claude-cli');
   let answer: Record<string, unknown> | undefined;

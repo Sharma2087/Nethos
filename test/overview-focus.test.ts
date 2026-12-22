@@ -5,14 +5,16 @@ import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { activityCopy, activityRows, activityStatus, overviewActivity, readerStatus, singleReviewTarget } from '../ui/src/overviewFocus';
+import { activityCopy, activityRows, activityStatus, overviewActivity, projectRequests, readerStatus, singleReviewTarget } from '../ui/src/overviewFocus';
 import { threadsForReview } from '../ui/src/coordinateThreads';
-import { projectSessions, projectSessionTree } from '../ui/src/projectSessions';
+import { projectSessions, projectSessionTree, threadPreview } from '../ui/src/projectSessions';
 import { buildView, DEFAULT_FILTERS } from '../ui/src/model';
 import type { CoordView, Project, Session, Signal, ThreadDetail, ThreadView, InboxItem } from '../ui/src/api';
 
 // The renderer API initializes from the current tab when the review controls load.
 let ActivityList: typeof import('../ui/src/views/OverviewActivity').ActivityList;
+let readerPrompt: typeof import('../ui/src/views/ThreadDrawer').readerPrompt;
+let ProjectActivity: typeof import('../ui/src/views/OverviewActivity').ProjectActivity;
 let matchingLines: typeof import('../ui/src/views/ConflictComparison').matchingLines;
 let FileTree: typeof import('../ui/src/views/ConflictComparison').FileTree;
 let BranchRiskList: typeof import('../ui/src/views/BranchComparison').BranchRiskList;
@@ -21,7 +23,8 @@ before(async () => {
   Object.defineProperty(globalThis, 'location', {value: new URL('http://localhost/'), configurable: true});
   try {
     ({ FileTree, matchingLines } = await import('../ui/src/views/ConflictComparison'));
-    ({ ActivityList } = await import('../ui/src/views/OverviewActivity'));
+    ({ ActivityList, ProjectActivity } = await import('../ui/src/views/OverviewActivity'));
+    ({ readerPrompt } = await import('../ui/src/views/ThreadDrawer'));
     ({ BranchRiskList, comparisonSummary } = await import('../ui/src/views/BranchComparison'));
   } finally {
     Reflect.deleteProperty(globalThis, 'location');
@@ -63,6 +66,39 @@ test('Overview opens a single verified exchange directly and keeps ambiguous or 
   assert.equal(singleReviewTarget(changed, [a.thread]), undefined);
   a.thread.question = undefined;
   assert.equal(singleReviewTarget(overviewActivity([a.session], view(a), now), [a.thread]), undefined);
+});
+
+test('Needs you counts each confirmed recipient and opens just those paths, regardless of family size', () => {
+  const parent = sample('parent'), a = sample('a'), b = sample('b', 700), inferred = sample('inferred');
+  const closed = sample('closed'), changed = sample('changed'), missing = sample('missing');
+  for (const child of [a, b, inferred]) {
+    child.session.parentId = parent.session.id;
+    child.session.meta = { desktopSpawn: true };
+  }
+  parent.item.status = 'answered';
+  a.thread.item = undefined; // Live prompt before inbox persistence.
+  a.thread.question!.text = 'Which fixture should I use?';
+  inferred.thread.question = undefined;
+  closed.session.closed = true;
+  changed.session.updatedAt++;
+  Object.assign(changed.session, { status: undefined, live: true, waiting: 'earlier approval' });
+  const sessions = [parent.session, a.session, b.session, a.session, inferred.session, closed.session, changed.session];
+  const coord = view(parent, a, b, inferred, closed, changed, missing);
+  const ids = projectRequests(sessions, coord, now).map(t => t.id);
+  assert.deepEqual(ids, ['a', 'b']);
+  const all = projectSessionTree(sessions, coord, '', now);
+  const focused = () => projectSessionTree(sessions, coord, '', now, undefined, 3, true);
+  const queue = focused();
+  assert.deepEqual(all.waiting.map(row => row.session.id), ids);
+  assert.deepEqual(queue.waiting.map(row => row.session.id), ids);
+  assert.deepEqual(queue.roots.map(row => row.session.id), ['parent']);
+  assert.deepEqual(queue.roots[0].children.map(row => row.session.id), ids);
+  assert.equal(queue.parent?.id, 'parent');
+  assert.equal(threadPreview(queue.next!).title, a.thread.question!.text);
+  a.thread.requestClosed = true;
+  b.item.status = 'answered';
+  assert.deepEqual(projectRequests(sessions, coord, now), []);
+  assert.deepEqual(focused().roots, []);
 });
 
 test('Overview uses open questions in the visible sessions only, with the same priority as Coordinate', () => {
@@ -225,10 +261,17 @@ test('Full chat and Overview agree on possible, outstanding and answered questio
   function check(kind: string) {
     const detail = {session: a.session, item: a.item, phase: a.thread.phase, question: a.thread.question, scannedAt: now} as ThreadDetail;
     const focus = overviewActivity([a.session], view(a), now);
-    assert.equal(readerStatus(detail, now).kind, kind);
+    const status = readerStatus(detail, now);
+    assert.equal(status.kind, kind);
+    const prompt = readerPrompt(detail, status);
+    assert.equal(prompt.quiet, kind === 'possible' || kind === 'dismissed');
+    if (prompt.quiet) assert.equal(prompt.label, status.label);
     assert.equal(activityStatus(focus.byId.get(a.session.id)!, now).kind, kind);
   }
   check('waiting');
+  a.item.status = 'dismissed';
+  check('dismissed');
+  a.item.status = 'open';
   a.thread.question = undefined;
   check('possible');
   a.item.status = 'answered';
@@ -236,6 +279,23 @@ test('Full chat and Overview agree on possible, outstanding and answered questio
   a.session.status!.status = 'working';
   a.thread.phase = 'working';
   check('running');
+});
+
+test('Setting a plan aside keeps its type or exact prompt without a live review action', () => {
+  const {session, item} = sample('plan');
+  item.kind = 'approval';
+  item.question = 'a plan to accept';
+  const detail = {session, item, phase:'approval', waiting:item.question, scannedAt:now} as ThreadDetail;
+  const read = () => readerPrompt(detail, readerStatus(detail, now));
+  const active = read();
+  assert.ok(active.label && !active.quiet);
+  item.status = 'dismissed';
+  assert.deepEqual(read(), {quiet:true, label:readerStatus(detail, now).label, preview:active.label});
+  detail.waiting = item.question = 'Allow writes to the staging index?';
+  assert.equal(read().preview, item.question);
+  item.status = 'open';
+  assert.equal(read().quiet, false);
+  assert.equal(read().preview, item.question);
 });
 
 test('Only a Git-confirmed merge conflict uses the conflict label, including when no path is known', () => {
@@ -328,6 +388,16 @@ test('Only the first page of a large branch mounts rows, keeping the oldest requ
   assert.equal(html.match(/class="activity-toggle"/g)?.length, 12);
   assert.match(html, /Keep the old route/);
   assert.match(html, /Show more \(710\)/);
+});
+
+test('Overview defers session rows by default and reveals filtered matches immediately',()=>{
+  const item=sample('answer',50);
+  const props={focus:overviewActivity([item.session],view(item),now),focusDays:3,open:()=>{}};
+  const collapsed=renderToStaticMarkup(createElement(ProjectActivity,props));
+  assert.match(collapsed,/aria-expanded="false"/);
+  assert.doesNotMatch(collapsed,/activity-open|activity-list/);
+  const filtered=renderToStaticMarkup(createElement(ProjectActivity,{...props,resetFilters:()=>{}}));
+  assert.match(filtered,/activity-open/);
 });
 
 test('project Overview shows the newest session above pending questions and keeps the question reachable', () => {

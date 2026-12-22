@@ -79,16 +79,28 @@ const listed = new Map<string, { at: number; tools: Omit<ConnectedTool, 'scope' 
 const listings = new Map<string, symbol>();
 const pending = new Map<string, Promise<Omit<ConnectedTool,'scope'|'projects'>[]>>();
 
-/** An inherited API key hides claude.ai connectors, even for "mcp list".
- * Use the CLI's own account for discovery and account tools only. Never change
- * the parent process, configured gateways or the credentials for ordinary turns. */
-export function claudeConnectorEnv(input: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+/** Discovery and approved connector reads must use the same Claude account.
+ * An incidental API key hides claude.ai connectors. Explicit gateways and cloud
+ * providers retain their authentication; ordinary model turns keep childEnv. */
+export function claudeConnectorEnv(input: NodeJS.ProcessEnv, source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env = { ...input };
   for (const key of ['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']) {
-    if (process.env[key] !== undefined) env[key] = process.env[key];
+    if (env[key] === undefined && source[key] !== undefined) env[key] = source[key];
   }
   if (!env.ANTHROPIC_BASE_URL && !env.ANTHROPIC_PROFILE && !env.ANTHROPIC_AUTH_TOKEN && !env.CLAUDE_CODE_USE_BEDROCK &&
       !env.CLAUDE_CODE_USE_VERTEX && !env.CLAUDE_CODE_USE_FOUNDRY) delete env.ANTHROPIC_API_KEY;
+  const auth = new Set(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']);
+  if (env.CLAUDE_CODE_USE_BEDROCK) {
+    for (const key of ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_BEARER_TOKEN_BEDROCK']) auth.add(key);
+  }
+  if (env.CLAUDE_CODE_USE_FOUNDRY) {
+    for (const key of ['ANTHROPIC_FOUNDRY_API_KEY', 'AZURE_CLIENT_SECRET', 'AZURE_CLIENT_CERTIFICATE_PASSWORD']) auth.add(key);
+  }
+  // Hooks and local MCP servers inherit this process. Keep unrelated app and
+  // service secrets out without dropping the selected provider's credentials.
+  for (const key of Object.keys(env)) {
+    if (/^NETHOS_|^CROSSOVER_/i.test(key) || !auth.has(key) && /TOKEN|SECRET|PASSWORD|API_KEY/i.test(key)) delete env[key];
+  }
   return env;
 }
 
@@ -201,6 +213,7 @@ export interface ToolsView {
   projects: { id: string; name: string; root: string; baseBranch?:string; trackers?: string[];
     trackerRoutes?:Record<string,'codex'|'direct'>; repositories?: {
     provider:string;host:string;project:string;via:string; verified?:boolean; problem?:boolean; issues?:boolean; primary?:boolean; sourceId?:string;
+    requestsVerified?: boolean; noPipelines?: boolean;
   }[] }[];
   hidden: Record<string, string[]>;
   slack: { saved: boolean; from?: string };
@@ -226,7 +239,15 @@ export function toolsView(
     }
   }
   return {
-    tools: tools.map((t) => ({ ...t, usedBy: uses.get(t.key) ?? [] })),
+    tools: tools.map(({target, detail: _detail, ...t}) => {
+      // CLI commands, endpoint parameters and sign-in errors may contain credentials.
+      let origin = '';
+      try {
+        const url = new URL(target);
+        if (url.protocol === 'https:' || url.protocol === 'http:') origin = url.origin;
+      } catch { /* stdio */ }
+      return { ...t, target: origin, usedBy: uses.get(t.key) ?? [] };
+    }),
     projects,
     hidden: hiddenTools(),
     slack,

@@ -10,6 +10,7 @@ import type { Project } from '../types';
 import type { AgentEvent, AgentProvider, ToolHost } from './types';
 import { claudeCliProvider, codexCliProvider } from './cli';
 import { anthropicApiProvider } from './api';
+import { meterProvider } from './usage';
 import { ago, buildDigest } from './digest';
 import { appendJournal, noteRevision, readProjectNotes, writeProjectNotes } from '../memory';
 import { matchesGeneratedText, noteKey } from '../hygiene';
@@ -24,7 +25,7 @@ export type { AgentEvent, AgentProvider } from './types';
 export { cleanDeepRuns } from './across';
 
 /** Registered answer providers. Add another (e.g. cursor-agent, a local model) here. */
-export const PROVIDERS: AgentProvider[] = [claudeCliProvider, codexCliProvider, anthropicApiProvider];
+export const PROVIDERS: AgentProvider[] = [claudeCliProvider, codexCliProvider, anthropicApiProvider].map(p => meterProvider(p));
 
 const SYSTEM = `You are the assistant inside Nethos, a dashboard that tracks software work on one laptop across Claude Code, Codex, and Cursor sessions, mapped to git branches and worktrees.
 
@@ -199,7 +200,7 @@ async function askThread(engine: Engine, req: AskRequest, emit: (e: AgentEvent) 
     .map((entry) => ({ role: entry.role, text: entry.text.slice(0, 4000) })) : [];
   emit({ type: 'provider', id: provider.id });
   let answer = '';
-  await provider.ask({ system: system + ANSWER_FORMATS, context, history, question: req.question, cwd: os.tmpdir(), model, effort, contextWindow: req.contextWindow, quick: true, transcriptOnly: true }, (event) => {
+  await provider.ask({ purpose:'Thread Ask', system: system + ANSWER_FORMATS, context, history, question: req.question, cwd: os.tmpdir(), model, effort, contextWindow: req.contextWindow, quick: true, transcriptOnly: true, scratchThreadId: req.threadId }, (event) => {
     if (event.type === 'text') answer += event.text;
     emit(event);
   }, signal, NO_TOOLS);
@@ -274,7 +275,7 @@ export async function ask(engine: Engine, req: AskRequest, emit: (e: AgentEvent)
     // Home's Quick default remains the digest-only path, including requests with no mode.
     let answer = '';
     await provider.ask(
-      { system: PORTFOLIO + ANSWER_FORMATS + askGuideInstructions(req.question,'home'), context: await extras.portfolio(), history: req.history ?? [], question: req.question, cwd: os.tmpdir(), model: quickModel(provider.id, engine.settings.agent.quickModel), effort: 'low', quick: true },
+      { purpose:'Home Ask', system: PORTFOLIO + ANSWER_FORMATS + askGuideInstructions(req.question,'home'), context: await extras.portfolio(), history: req.history ?? [], question: req.question, cwd: os.tmpdir(), model: quickModel(provider.id, engine.settings.agent.quickModel), effort: 'low', quick: true },
       (e) => {
         if (e.type === 'text') answer += e.text;
         emit(e);
@@ -304,7 +305,7 @@ export async function ask(engine: Engine, req: AskRequest, emit: (e: AgentEvent)
   const effort = picked && /^[a-z]{2,12}$/.test(picked) ? picked : undefined;
   let answer = '';
   await provider.ask(
-    { system: (quick ? SYSTEM + QUICK : SYSTEM) + ANSWER_FORMATS + askGuideInstructions(req.question,'ask'), context, history: req.history ?? [], question, cwd: project.root, model, effort, contextWindow: req.contextWindow, quick },
+    { purpose:req.question === MEMORY_TASK ? 'Project notes' : 'Project Ask', system: (quick ? SYSTEM + QUICK : SYSTEM) + ANSWER_FORMATS + askGuideInstructions(req.question,'ask'), context, history: req.history ?? [], question, cwd: project.root, model, effort, contextWindow: req.contextWindow, quick },
     (e) => {
       if (e.type === 'text') answer += e.text;
       emit(e);

@@ -3,19 +3,22 @@
 
 // Produces release/Nethos-darwin-<arch>/Nethos.app. Everything is bundled into dist/, so node_modules is left out.
 import { packager } from '@electron/packager';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { notices } from './notices.mjs';
-import { macBundleInfo } from './launch.mjs';
+import { assertAppClosed, desktopBuildDigest, macBundleInfo, packageOutput } from './launch.mjs';
 import pkg from '../package.json' with {type: 'json'};
 
 notices();
+const out = packageOutput();
+assertAppClosed(path.join(out, 'Nethos-darwin-' + process.arch, 'Nethos.app'));
+const digest = desktopBuildDigest();
 
 const paths = await packager({
   dir: '.',
   // Staging lets a build be checked without replacing files beneath a running app.
-  out: process.env.NETHOS_PACKAGE_OUT || process.env.CROSSOVER_PACKAGE_OUT || 'release',
+  out,
   overwrite: true,
   platform: 'darwin',
   arch: process.arch,
@@ -50,4 +53,11 @@ if (process.platform === 'darwin') {
     execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', app], {stdio: 'inherit'});
   }
 }
+if (desktopBuildDigest() !== digest) throw Error('Build inputs changed while packaging. Run npm run package again.');
+writeFileSync(path.join(out, 'build-' + process.arch), digest);
+writeFileSync(path.join(out, 'current-build.json'), JSON.stringify({
+  version: 1, product: pkg.productName, productVersion: pkg.version,
+  packagedAt: new Date().toISOString(), buildHash: digest,
+  app: path.relative(out, apps[0]),
+}, null, 2) + '\n');
 console.log('Packaged:', apps.join(', '));

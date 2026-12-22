@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import type { BranchCi } from '../src/core/health/branches';
 import type { RecordOverlap, RecordPacket, RecordReport } from '../src/core/record/schema';
 import { ciCheck, collisionCheck, committedCheck, judgeReady, mergeCheck, readyLabel, summarise, threadCheck, verdictOf } from '../src/core/record/ready';
-import { mismatches, packetMarkdown } from '../src/core/record/packet';
+import { pipelineReview } from '../src/core/record/pipeline';
+import { mismatches, packetMarkdown, withPipeline } from '../src/core/record/packet';
 import { conflictFileLabel } from '../src/core/record/schema';
 import { overlapStatus } from '../ui/src/branchReview';
 
@@ -117,13 +118,13 @@ const report = (extra: Partial<RecordReport> = {}): RecordReport => ({ id: 'r', 
 test('packet: each rule for where the claim and the evidence disagree', () => {
   assert.deepEqual(mismatches({ dirty: 0 }), []);
   assert.deepEqual(mismatches({ report: report(), phase: 'finished', dirty: 0, head: 'abc', ci: { verdict: 'passing', newFailures: [], hasRun: true } }), []);
-  assert.deepEqual(mismatches({ report: report(), dirty: 0, head: 'abc', ci: { verdict: 'failing', newFailures: ['t1', 't2'], hasRun: true } }), ['The report says `npm test` passed; CI shows 2 new failures on this branch.']);
-  assert.deepEqual(mismatches({ report: report({ checks: [{ command: 'a', result: 'pass' }, { command: 'b', result: 'pass' }, { command: 'c', result: 'fail' }] }), dirty: 0, head: 'abc', ci: { verdict: 'failing', newFailures: ['t1'], hasRun: true } }), ['The report says 2 checks passed; CI shows 1 new failure on this branch.']);
+  assert.equal(mismatches({ report: report(), dirty: 0, head: 'abc', ci: { verdict: 'failing', newFailures: ['t1', 't2'] } }).length, 1);
+  assert.equal(mismatches({ report: report(), dirty: 0, head: 'later', ci: { verdict: 'failing', newFailures: ['t1'] } }).length, 1, 'only the moved branch is a discrepancy');
   // A failure the report itself admits is not a disagreement.
   assert.deepEqual(mismatches({ report: report({ checks: [{ command: 'npm test', result: 'fail' }] }), dirty: 0, head: 'abc', ci: { verdict: 'failing', newFailures: ['t1'], hasRun: true } }), []);
   assert.deepEqual(mismatches({ phase: 'finished', dirty: 2 }), ['The thread finished with 2 uncommitted files.']);
   assert.deepEqual(mismatches({ phase: 'working', dirty: 2 }), []);
-  assert.deepEqual(mismatches({ report: report(), dirty: 0, head: 'abc', ci: { verdict: 'none', newFailures: [], hasRun: false } }), ['The report lists checks it ran; the tip commit has no CI run to compare them with.']);
+  assert.deepEqual(mismatches({ report: report(), dirty: 0, head: 'abc', ci: { verdict: 'unknown', newFailures: [] } }), []);
   assert.deepEqual(mismatches({ report: report(), dirty: 0, head: 'def', movedBy: 3 }), ['The branch has 3 commits made after the report was filed.']);
   assert.deepEqual(mismatches({ report: report(), dirty: 0, head: 'def' }), ['The branch moved after the report was filed.']);
 });
@@ -158,4 +159,51 @@ test('packet: the Markdown puts what the agent says beside what is true', () => 
   assert.match(packetMarkdown({ ...packet, says: {} }, 'Alpha'), /## What the agent says\n\nNo agent thread is on this branch\./);
   // The window's copy carries the end of the last message; nothing else does.
   assert.match(packetMarkdown({ ...packet, says: { ...packet.says, lastMessage: 'All done.\nTests pass.' } }, 'Alpha'), /Its last message:\n\n> All done\.\n> Tests pass\./);
+});
+
+test('one healthy repository cannot mask an unreadable, stale or missing result on another',()=>{
+  const target = {provider:'gitlab',host:'gitlab.com',remote:'origin',project:'a/repo'};
+  const second = {...target,provider:'github',host:'github.com',remote:'mirror'};
+  const good = {target,row:ci({address:'gitlab.com/a/repo'})};
+  const mirror = (patch:Partial<BranchCi>)=>({target:second,row:ci({address:'github.com/a/repo',...patch})});
+  for (const extra of [{stale:true}, {pushed:false}, {error:'Timeout'}, {verdict:'unknown'}, {verdict:'none'},
+    {sha:'different'},{address:'github.com/elsewhere'}] as Partial<BranchCi>[]) {
+    const other = mirror(extra);
+    assert.equal(pipelineReview('abc',[good,other]).check.state,'unknown');
+    assert.equal(pipelineReview('abc',[other,good]).ci.verdict,'unknown');
+  }
+  assert.equal(pipelineReview('abc',[good,{target:second,skip:'access'}]).check.state,'unknown');
+  const failing = mirror({verdict:'failing',newHere:['test'],failing:['test']});
+  const result = pipelineReview('abc',[good,failing]);
+  assert.equal(result.check.state,'fail');
+  assert.equal(result.ci.verdict,'failing');
+  assert.deepEqual(result.ci.newFailures,['test']);
+  const old = pipelineReview('abc',[{target:second,row:{...failing.row,stale:true}}]);
+  assert.equal(old.ci.verdict,'unknown');
+  assert.deepEqual(old.ci.newFailures,[]);
+});
+
+test('rechecking a review updates only its exact revision, copied failures and discrepancies',()=>{
+  const target = {provider:'gitlab',host:'gitlab.com',remote:'origin',project:'a/repo'};
+  const scope = {branch:'f/x',base:'main',head:'abc',baseHead:'base1'};
+  const row = ci({address:'gitlab.com/a/repo',url:'https://gitlab.com/a/repo/-/pipelines/1'});
+  const ready = pipelineReview('abc',[{target,row}]);
+  const blocked = pipelineReview('abc',[{target,row:{...row,verdict:'failing',failing:['lint'],newHere:['lint']}}]);
+  const packet:RecordPacket = {...scope,says:{report:report()},decisions:[],open:[],mismatches:['Other issue'],
+    evidence:{ci:ready.ci,commits:{count:0,newest:[]},overlaps:[],readiness:judgeReady(scope.branch,scope.head,[ready.check])}};
+  for(const change of [{head:'other'},{branch:'other'},{base:'other'},{baseHead:'other'}])
+    assert.equal(withPipeline(packet,{...scope,...blocked,...change}),packet);
+  const stale={...packet,says:{report:report({head:'previous'})},mismatches:['Branch moved by two commits']};
+  assert.deepEqual(withPipeline(stale,{...scope,...blocked}).mismatches,stale.mismatches);
+  const changed=withPipeline(packet,{...scope,...blocked});
+  assert.equal(changed.evidence.readiness.verdict,'not-ready');
+  assert.equal(changed.mismatches.length,2);
+  assert.match(packetMarkdown(changed,'fixture'),/lint/);
+  const clear=withPipeline(changed,{...scope,...ready});
+  assert.equal(clear.evidence.readiness.verdict,'ready');
+  assert.deepEqual(clear.mismatches,packet.mismatches);
+  assert.doesNotMatch(packetMarkdown(clear,'fixture'),/lint/);
+  assert.equal(clear.evidence.ci?.url,row.url);
+  for(const url of ['http://gitlab.com/a/repo/run','https://example.com/run','https://gitlab.com/a/repo-other/run'])
+    assert.equal(pipelineReview('abc',[{target,row:{...row,url}}]).ci.url,undefined);
 });

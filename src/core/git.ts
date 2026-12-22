@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { Project, Worktree, WorktreeOwner, WorktreeStatus } from './types';
 import { HOME, git, pool } from './util';
 import { changedCommitCache } from './commit-cache';
+import { folderAccessDenied, folderPresence, markFolderBlocked, recordFolderAccess } from './folder-access';
 
 /** Identity of the base used for branch comparisons in this snapshot. */
 export const comparisonBase = (project: Project): string =>
@@ -27,10 +28,11 @@ export interface RepoLocation {
 
 const locCache = new Map<string, RepoLocation | null>();
 
-function real(p: string): string {
+function real(p: string): string | undefined {
   try {
     return realpathSync(p);
-  } catch {
+  } catch (error) {
+    if (recordFolderAccess(error, p, 'realpath')) return;
     return p;
   }
 }
@@ -40,34 +42,50 @@ export function locateRepo(dir: string): RepoLocation | undefined {
   if (locCache.has(dir)) return locCache.get(dir) ?? undefined;
   let cur = dir;
   let result: RepoLocation | undefined;
+  const denied = (error: unknown, file: string, operation: 'read' | 'stat') => {
+    if (!recordFolderAccess(error, file, operation)) return false;
+    markFolderBlocked(dir);
+    return true;
+  };
   while (cur && cur !== path.dirname(cur)) {
     const dotgit = path.join(cur, '.git');
     let st;
     try {
       st = statSync(dotgit);
-    } catch {
+    } catch (error) {
+      if (denied(error, dotgit, 'stat')) return;
       cur = path.dirname(cur);
       continue;
     }
     if (st.isDirectory()) {
-      result = { toplevel: real(cur), commonDir: real(dotgit) };
+      const toplevel = real(cur), commonDir = real(dotgit);
+      if (!toplevel || !commonDir) { markFolderBlocked(dir); return; }
+      result = { toplevel, commonDir };
     } else {
       // Linked worktree: ".git" is a file pointing at <common>/.git/worktrees/<name>.
-      const m = readFileSync(dotgit, 'utf8').match(/gitdir:\s*(.+)/);
+      let m;
+      try { m = readFileSync(dotgit, 'utf8').match(/gitdir:\s*(.+)/); }
+      catch (error) {
+        if (denied(error, dotgit, 'read')) return;
+        break;
+      }
       if (m) {
         const gitdir = path.resolve(cur, m[1].trim());
         let common = gitdir;
         try {
           common = path.resolve(gitdir, readFileSync(path.join(gitdir, 'commondir'), 'utf8').trim());
-        } catch {
+        } catch (error) {
+          if (denied(error, path.join(gitdir, 'commondir'), 'read')) return;
           /* submodule or odd layout: treat gitdir as its own repo */
         }
-        result = { toplevel: real(cur), commonDir: real(common) };
+        const toplevel = real(cur), commonDir = real(common);
+        if (!toplevel || !commonDir) { markFolderBlocked(dir); return; }
+        result = { toplevel, commonDir };
       }
     }
     break;
   }
-  locCache.set(dir, result ?? null);
+  if (!folderAccessDenied(dir)) locCache.set(dir, result ?? null);
   return result;
 }
 
@@ -101,7 +119,7 @@ export async function listWorktrees(root: string): Promise<Worktree[]> {
         detached: !cur.branch,
         isMain,
         owner: worktreeOwner(p, isMain),
-        exists: existsSync(p),
+        exists: folderPresence(p) !== 'missing',
       });
     }
     cur = null;

@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import type { Reading } from './run-policy';
+import { RECEIPT_PENDING, type Reading } from './run-policy';
 import type { RunLog, RunMode } from './run-types';
 
 export type RunSummary = Pick<RunLog, 'id'|'started'|'until'|'state'> & {
   goal:string; mode:RunMode; projects:string[]; count:number;
 };
 export type ThreadLoopStatus = {
-  state: RunMode | 'off' | 'paused' | 'expired' | 'check' | 'limit';
+  state: RunMode | 'off' | 'paused' | 'expired' | 'check' | 'limit' | 'pending';
   run?:string; until?:number; branch?:string; reason?:string;
 };
 
@@ -44,13 +44,15 @@ export function threadStatus(runs: RunLog[], project:string, thread:string, now:
     const row = current().find(o=>o.member.id===thread && o.member.project===project);
     if (!row || row.member.identity!==saved.identity || row.member.branch!==saved.branch)
       return {...details,state:'check',reason:'This thread or its checkout changed. Review loop membership.'};
-    if (row.issue) return {...details,state:'check',reason:row.issue};
     const mode = run.draft.mode;
     if (mode==='auto' && row.member.phase==='asked' && !row.requestClosed) {
       const latest=run.events.find(e=>e.thread===thread && e.turn===row.turn);
-      if (latest?.kind==='owner' || latest?.kind==='error')
+      if (row.awaitingReceipt && row.issue===RECEIPT_PENDING && latest?.kind==='send')
+        return {...details,state:'pending',reason:RECEIPT_PENDING};
+      if (!row.issue && (latest?.kind==='owner' || latest?.kind==='error'))
         return {...details,state:'check',reason:'This question needs you. Open it in Activity to see why.'};
     }
+    if (row.issue) return {...details,state:'check',reason:row.issue};
     if (mode!=='observe' && run.reviews>=12)
       return {...details,state:'limit',reason:'Review limit reached. Answer the next question yourself.'};
     if (mode==='auto' && run.sends>=6)

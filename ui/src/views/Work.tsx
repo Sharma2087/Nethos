@@ -9,6 +9,8 @@ import { SHOWS, type Show } from '../format';
 import { toolLabel } from '../bits';
 import { Icon } from '../icons';
 import { BranchesView } from './Branches';
+import { BranchRiskList, ConflictSummary } from './BranchComparison';
+import { currentProjectConflicts } from '../projectSessions';
 import { CleanupList } from './Cleanup';
 
 export type Track = (change: { sessions?: string[]; branches?: string[]; closed: boolean }) => void;
@@ -23,6 +25,7 @@ export function WorkView({ v, open, track, notify, plan, health }: {
   health: () => void;
 }) {
   const [cleanup, setCleanup] = useState(false);
+  const [pairsOnly, setPairsOnly] = useState(false);
   const [show, filter] = useState<Show | 'included'>('open');
   const [query, search] = useState('');
   const [tool, choose] = useState('');
@@ -37,18 +40,23 @@ export function WorkView({ v, open, track, notify, plan, health }: {
     ...DEFAULT_FILTERS, show, q:query.trim(), everything:includeAgents,
     ...(provider && {tools:[provider], explicitTools:true}),
   }), [v.project, v.byId, provider, query, show, includeAgents]);
-  const conflicts = v.project.signals.filter(s => s.overlap?.merge === 'conflict');
+  const conflicts = useMemo(()=>currentProjectConflicts(v.project),[v.project]);
+  const checking = pairsOnly && !!conflicts.length;
   return <section className="branch-inventory">
     <header className="project-switch">
-      <button aria-pressed={!cleanup} onClick={()=>setCleanup(false)}>Branches</button>
-      <button aria-pressed={cleanup} onClick={()=>setCleanup(true)}>Clean up{toClean ? ' (' + toClean + ')' : ''}</button>
+      <button aria-pressed={!cleanup && !checking} onClick={()=>{setCleanup(false);setPairsOnly(false);}}>Branches</button>
+      <button aria-pressed={cleanup} onClick={()=>{setCleanup(true);setPairsOnly(false);}}>Clean up{toClean ? ' (' + toClean + ')' : ''}</button>
       <span className="spacer" />
-      {!!conflicts.length && <button className="branch-issues" onClick={health}>
+      {!!conflicts.length && <button className="branch-issues" aria-pressed={checking} onClick={()=>{setCleanup(false);setPairsOnly(!checking);}}>
         <Icon name="merge" size={14}/>{conflicts.length} conflicting {conflicts.length===1?'pair':'pairs'}
       </button>}
       <button onClick={plan}>Plan merge order<Icon name="chevronRight" size={14}/></button>
     </header>
-    {cleanup ? <CleanupList project={v.project.id} notify={notify} loaded={setToClean} /> : <>
+    {cleanup ? <CleanupList project={v.project.id} notify={notify} loaded={setToClean} /> : checking ? <>
+      <ConflictSummary project={v.project.id} pairs={conflicts.map(s=>s.overlap!)}/>
+      <BranchRiskList repo={v.project} items={conflicts} open={open} label="Active branch conflicts"/>
+      <button type="button" className="btn ghost small" onClick={health}>All branch risks<Icon name="chevronRight" size={14}/></button>
+    </> : <>
       <div className="inventory-tools">
         <select className="field" aria-label="Branch state" value={show} onChange={e=>filter(e.target.value as typeof show)}>
           {SHOWS.filter(s=>s.id!=='done').map(s=><option key={s.id} value={s.id}>{s.id === 'ready' ? 'Idle candidates' : s.label}</option>)}

@@ -1,0 +1,43 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.pw-actions, .overview-tools .overview-add-widget {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pw-actions .link-quiet { font-size: 13px; font-weight: 600; }
+.pw-actions .btn { letter-spacing: normal; }
+.pw-page { margin-bottom: 18px; }
+.pw-page .pw-actions { margin-top: 0; }
+
+.modal.pw-arrange {
+  width: min(580px, 94vw);
+  color: var(--ink);
+  overflow: hidden;
+}
+.pw-arrange .modal-head h3 { overflow-wrap: anywhere; }
+.pw-arrange .modal-body { min-height: 0; padding-block: 0; }
+.pw-arrange ol { margin: 0; padding: 0; }
+.pw-arrange li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 126px auto;
+  align-items: center;
+  gap: 8px 12px;
+  padding-block: 12px;
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.pw-arrange li + li { border-top: 1px solid var(--line); }
+.pw-arrange select.field { min-width: 0; font-weight: 400; }
+.pw-move { display: flex; gap: 4px; }
+.pw-move .btn { height: 32px; padding: 6px; }
+.pw-arrange .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.pw-arrange .modal-foot { flex-wrap: wrap; }
+@media (max-width: 480px) {
+  .pw-arrange li { grid-template-columns: minmax(0, 1fr) auto; }
+  .pw-arrange li > span { grid-column: 1 / -1; }
+  .pw-actions .hint { display: none; }
+}

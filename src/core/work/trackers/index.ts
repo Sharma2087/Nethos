@@ -214,6 +214,19 @@ export async function jiraUpdateTarget(base: BaseContext, config: TrackerConfig,
   return {ctx, ticket};
 }
 
+/** A widget requests exactly one configured tracker. Do not wake up the other trackers on its page. */
+export async function widgetIssueCount(id:'linear'|'jira', base:BaseContext, config:TrackerConfig, pin?:string) {
+  if (!config?.enabled) throw Error('Enable this project tracker in Plan.');
+  const tracker=trackerById(id)!;
+  const {ctx}=await contextFor(tracker,base,config);
+  const identity=createHash('sha256').update(JSON.stringify([id,base.project.id,config,fingerprint(id,ctx)])).digest('hex');
+  if (pin && pin!==identity) throw Error('The tracker changed. Review the project source again.');
+  const result=await fetchCached(tracker,ctx,true);
+  if (result.error || !result.complete) throw Error('Couldn’t verify the complete issue count. Check the tracker in Plan.');
+  const ids=new Set(result.features.flatMap(f=>f.tickets.filter(t=>!t.container).map(t=>t.canonicalId ?? t.id)));
+  return {total:ids.size,complete:true,pin:identity};
+}
+
 /** Features from every enabled tracker, plus what each tracker reports about itself. */
 export async function collectTrackers(base: BaseContext, saved?: Record<string, TrackerConfig>, force: TrackerRefresh = false): Promise<{ features: (TrackerFeature & { tracker: string })[]; status: TrackerStatus[] }> {
   const results = await Promise.all(
@@ -227,8 +240,8 @@ export async function collectTrackers(base: BaseContext, saved?: Record<string, 
       const status: TrackerStatus = { id: t.id, label: t.label, description: t.description, enabled: !!config.enabled, config, fields: t.fields, secret, features: 0, tickets: 0 };
       status.connectionVersion = (ctx.gitlab ?? ctx.github)?.version;
       if (ctx.gitlab) {
-        const {repo,via,choices} = ctx.gitlab;
-        status.gitlab = {repo,via,choices};
+        const {repo,via,implicit,choices} = ctx.gitlab;
+        status.gitlab = {repo,via,implicit,choices};
         ctx.explicit = force === 'gitlab';
       }
       if (ctx.github) {
@@ -332,7 +345,9 @@ async function actionContext(id: string, base: BaseContext, saved?: Record<strin
   if (id === 'jira' && merged.jiraSource === 'codex') {
     if (token !== undefined) throw new Error('Codex manages this Jira connection.');
     const config = tracker.validate!({ ...merged, enabled: keylessSetup ? false : merged.enabled });
-    return { tracker, ctx: { ...base, config } };
+    // Selecting Jira is distinct from explicitly requesting a different account.
+    // This hint belongs to setup and is stripped from the validated config.
+    return { tracker, ctx: { ...base, config, explicit: patch?.autoJira !== true } };
   }
   const normalized = tracker.validate ? tracker.validate(keylessSetup && id === 'jira' ? { enabled: false, site: merged.site ?? '', email: merged.email ?? '', scopedToken: merged.scopedToken ?? false, projects: merged.projects ?? '', periods: merged.periods ?? '' } : merged) : merged;
   const config = keylessSetup ? { ...normalized, enabled: true } : normalized;
@@ -346,7 +361,11 @@ async function actionContext(id: string, base: BaseContext, saved?: Record<strin
       if (!local) throw new Error('Scratch mode cannot send a draft token to a live tracker. Use a loopback mock for this check.');
     }
     ctx = { ...base, config, secret: token.trim(), ...(id === 'github' && {github:githubSource(base.project, config)}) };
-  } else if (patch && ['jira', 'linear'].includes(id) && trackerCredentialIdentity(id, config, productEnv('LINEAR_URL') || 'https://api.linear.app/graphql') !== trackerCredentialIdentity(id, trackerConfig(tracker, saved), productEnv('LINEAR_URL') || 'https://api.linear.app/graphql')) ctx = { ...base, config };
+  } else if (patch && ['jira', 'linear'].includes(id) && (
+    id === 'jira' && saved?.jira?.jiraSource === 'codex' ||
+    trackerCredentialIdentity(id, config, productEnv('LINEAR_URL') || 'https://api.linear.app/graphql') !==
+      trackerCredentialIdentity(id, trackerConfig(tracker, saved), productEnv('LINEAR_URL') || 'https://api.linear.app/graphql')
+  )) ctx = { ...base, config };
   else ctx = (await contextFor(tracker, base, config)).ctx;
   if (id === 'github' && token !== undefined && ctx.github?.via && ctx.github.via !== 'direct')
     throw new Error('Manage the selected GitHub connection in Connected tools.');
@@ -359,7 +378,8 @@ export async function trackerSetupOptions(id: string, base: BaseContext, saved?:
   const { tracker, ctx } = await actionContext(id, base, saved, { ...partialDraft, enabled: true }, draftToken, true, !browse);
   if (!tracker.setupOptions) throw new Error('Setup discovery is not available for this source.');
   try {
-    if (tracker.secret && !ctx.secret && id !== 'github' && !(id === 'jira' && ctx.config.jiraSource === 'codex')) throw new Error('Enter a draft token, or use this source’s saved token at its saved address.');
+    if (tracker.secret && !ctx.secret && id !== 'github' && !(id === 'jira' && ctx.config.jiraSource === 'codex'))
+      throw new Error(id === 'linear' ? 'Add a Linear API key to read cycles and estimates.' : 'Enter a token for this Jira site and account.');
     const result = await tracker.setupOptions(ctx, browse);
     return { ...result, diagnostics: result.diagnostics.map((diagnostic) => ({ ...diagnostic, message: safeMessage(diagnostic.message, ctx.secret) })) };
   } catch (error) { return { projects: [], teams: [], versionsByProject: {}, complete: false, diagnostics: [{ code: 'SETUP_READ_FAILED', message: safeMessage(error, ctx.secret) }] }; }

@@ -16,13 +16,13 @@ export interface Appearance {
   sky?: 'auto' | SkyScene;
 }
 
-export const DEFAULT_APPEARANCE: Appearance = { theme: 'system', glass: false };
+export const DEFAULT_APPEARANCE: Appearance = { theme: 'light', glass: false };
 
 export function cleanAppearance(raw: unknown): Appearance {
   const r = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   const sky = r.sky === 'auto' ? 'auto' : SKY_SCENES.find(scene => scene.id === r.sky)?.id;
   return {
-    theme: r.theme === 'light' || r.theme === 'dark' ? r.theme : 'system',
+    theme: r.theme === 'light' || r.theme === 'dark' || r.theme === 'system' ? r.theme : DEFAULT_APPEARANCE.theme,
     glass: r.glass === true,
     ...(sky && { sky }),
   };

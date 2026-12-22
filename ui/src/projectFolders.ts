@@ -3,7 +3,7 @@
 
 import type { ProjectDef, ProjectSummary } from './api';
 
-type SidebarProject = Pick<ProjectSummary, 'id' | 'name' | 'def' | 'group'> & { counts: { active: number } };
+type SidebarProject = Pick<ProjectSummary, 'id' | 'name' | 'def' | 'group'> & { counts: { active: number }; lastActivityAt?: number };
 
 /** A selected or active clone keeps its parent reachable, even when the parent is quiet. */
 export function sidebarProjects<T extends SidebarProject>(projects: T[], projectId: string | undefined, showQuiet: boolean) {
@@ -13,7 +13,11 @@ export function sidebarProjects<T extends SidebarProject>(projects: T[], project
   for (const p of repositories) {
     if (!p.group) leads.set(p.name, leads.has(p.name) ? undefined : p);
   }
-  const visible = (p: T) => showQuiet || p.counts.active > 0 || p.id === projectId;
+  // The scan includes quiet workspaces. Keep a short, browsable list even
+  // on a new machine with no activity in the last 24 hours.
+  const recent = new Set(repositories.filter(p => p.lastActivityAt !== undefined)
+    .sort((a, b) => b.lastActivityAt! - a.lastActivityAt!).slice(0, 6));
+  const visible = (p: T) => showQuiet || p.counts.active > 0 || p.id === projectId || recent.has(p);
   const roots: T[] = [];
   const clones = new Map<T, T[]>();
   let quiet = 0;

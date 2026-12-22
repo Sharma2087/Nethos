@@ -47,6 +47,7 @@ export interface TaskCacheEntry {
   attemptedAt: number;
   successAt?: number;
   counts?: TaskCounts;
+  activity?: import('./activity').ActivityCounts;
   error?: string;
 }
 

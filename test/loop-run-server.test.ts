@@ -60,11 +60,12 @@ test('the desktop can review with a simulated Codex and request one turn on the 
     else {
       assert.equal(packet.approvedAnswer,undefined);
       assert.equal(packet.rules[0].answer,answer);
+      assert.deepEqual(packet.alwaysAsk,['Changes to log retention periods']);
     }
     reviews++;
     emit({type:'text',text:JSON.stringify({question,verdict:'routine',reason:'Existing client coverage.',
       suggestion:'A draft only.',suggestedRule:{question:'Which test fixture should I choose?',answer},
-      aligned:true,basis:'rule',matches:[0],confidence:93})});
+      blockedBy:null,aligned:true,basis:'rule',matches:[0],confidence:93})});
   });
   saveSettings({...DEFAULT_SETTINGS,sources:{claude:false,codex:false,cursor:false},refreshSeconds:0,
     agent:{...DEFAULT_SETTINGS.agent,claudePath:claude},coord:{...DEFAULT_SETTINGS.coord,send:true,autoDraft:false}});
@@ -95,6 +96,7 @@ test('the desktop can review with a simulated Codex and request one turn on the 
   assert.equal((await request({action:'pause',id:collect.id})).status,200);
   const [rule]=(await view()).savedRules!;
   const start={action:'start',identities:[m.identity],draft:{...base,mode:'auto',match:'meaning',confidence:90,
+    alwaysAsk:['Changes to log retention periods'],
     rules:[{question:rule.question,answer:rule.answer,sourceProject:rule.project}]}};
   assert.equal((await request(start,recordToken)).status,401);
   assert.equal((await request(start)).status,200);
@@ -112,6 +114,7 @@ test('the desktop can review with a simulated Codex and request one turn on the 
   assert.deepEqual((await (await request(undefined,server.token,'?project=p')).json())[0],{
     id:run.id,started:run.started,until:run.until,state:'running',goal:start.draft.goal,mode:'auto',projects:['p'],count:1,
   });
+  assert.deepEqual(run.draft.alwaysAsk,start.draft.alwaysAsk);
   assert.equal(reviews,2);
   assert.equal((await request({action:'pause',id:run.id})).status,200);
   assert.deepEqual(await (await request(undefined,server.token,threadQuery)).json(),{state:'paused',run:run.id});

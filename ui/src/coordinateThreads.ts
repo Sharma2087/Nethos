@@ -4,8 +4,8 @@
 import { confirmedRequest, requestState } from '../../src/core/coord/request-state';
 import type { Decision, InboxItem, Project, RecordNote, ThreadView } from './api';
 
-// A live approval may have no saved inbox item. Count the same threads on
-// the tab, the Overview link and the review list.
+// Coordinator-only views can include live approvals without a saved item.
+// Project navigation additionally verifies the session scan in projectRequests.
 export function threadsForReview(threads: ThreadView[], now: number, items?: readonly InboxItem[]) {
   const byId = items && new Map(items.map(item => [item.id, item]));
   return threads.filter(t => t.status && (byId

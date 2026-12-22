@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { run } from '../util';
-import { claudeBinary, codexBinary } from '../agent/cli';
+import { childEnv, claudeBinary, codexBinary } from '../agent/cli';
+import { locateCli } from '../agent/cli-discovery';
 
 export type LoopProvider = 'claude' | 'codex' | 'cursor';
 
@@ -55,14 +56,7 @@ export function inspectLoopProvider(provider: LoopProvider, version: string, hel
 }
 
 export function cursorLoopBinary(): string | undefined {
-  const dirs = [...(process.env.PATH ?? '').split(path.delimiter), path.join(os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
-  for (const dir of dirs.filter((d) => path.isAbsolute(d))) {
-    for (const name of ['cursor-agent', 'agent']) {
-      const binary = path.join(dir, name);
-      // "agent" is also a generic executable name. A generic alias must resolve to Cursor's installation.
-      if (existsSync(binary) && (name === 'cursor-agent' || realpathSync(binary).split(path.sep).includes('cursor-agent'))) return binary;
-    }
-  }
+  return locateCli('cursor').binary;
 }
 
 /** An explicit version/help check. It never attaches to a provider session or starts a model. */
@@ -73,8 +67,10 @@ export async function getLoopProviderCapabilities(): Promise<LoopProviderCapabil
     return await Promise.all(
       (Object.keys(binaries) as LoopProvider[]).map(async (provider) => {
         const bin = binaries[provider];
-        if (!bin) return inspectLoopProvider(provider, '', '');
-        const opts = { cwd: dir, timeoutMs: 5_000, maxBuffer: 256 * 1024 };
+        if (!bin) return { ...inspectLoopProvider(provider, '', ''), detail: provider === 'cursor'
+          ? 'Cursor Agent CLI not found. Check its installation and PATH, then reopen Nethos.'
+          : 'CLI not found. Check Command-line tools in Settings.' };
+        const opts = { cwd: dir, env: childEnv(bin), timeoutMs: 5_000, maxBuffer: 256 * 1024 };
         const version = await run(bin, ['--version'], opts);
         if (version.code) return inspectLoopProvider(provider, '', '');
         const help = await run(bin, ['--help'], opts);

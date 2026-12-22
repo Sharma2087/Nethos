@@ -10,7 +10,7 @@ import type { Project } from '../types';
 import { forgeTargets, observeGitLab } from './gitlab';
 import { createCheckout, localHeads } from './git';
 import { needsBaseReview, reviewFacts, withManualFinding } from './progress';
-import { discoverRequests, type Discovery, type RequestLink } from './requests';
+import { discoverRequests, recheckLocalMatches, type Discovery, type RequestLink } from './requests';
 import { changedSource, sameSource, withGitLabSource } from './source';
 import { recordCheck, type CombinedCheck, type CheckDraft } from './combined';
 import { landingFile } from './memory';
@@ -41,6 +41,8 @@ interface Saved {
 }
 export interface LandingView extends Saved {
   sources?: Record<string, Access>;
+  /** Replacing a token changes the reader even when the source is still Direct. */
+  sourceVersion?: number;
   discovery?: Discovery;
   targets: string[];
   changes: string[];
@@ -101,6 +103,8 @@ export class LandingPlans {
     const sources = Object.fromEntries(forgeTargets(project).map(t => [t.key, healthRoutes.route(project, t.target)]));
     if (state.policy.forge && (!sources[state.policy.forge] || !sameSource(state.source, sources[state.policy.forge])))
       state.error = changedSource;
+    if (state.policy.forge && sources[state.policy.forge]?.implicit)
+      state.error = 'Choose a GitLab source in Edit plan to resume remote checks.';
     const older = state.review?.facts;
     const current = state.observed && reviewFacts(state.observed, state.checks ?? []);
     const changes =
@@ -108,7 +112,20 @@ export class LandingPlans {
         ? [...new Set([...Object.keys(older), ...Object.keys(current)])].filter((k) => older[k] !== current[k])
         : [];
     if (state.observed) state.observed = withManualFinding(state.observed, state.checks ?? []);
-    return { ...state, targets: Object.keys(sources), sources, changes };
+    const recent = forgeTargets(project).flatMap(({key,target}) => {
+      const list = healthRoutes.requestSnapshot(project,target,sources[key]);
+      return list && list.forge === key && list.base === project.baseBranch ? [list] : [];
+    });
+    // A saved list proves the remote read only. Recheck local tips before enabling Add.
+    let discovery: Discovery | undefined;
+    const list = recent.find(r=>r.forge===state.policy.forge) ?? (recent.length===1 ? recent[0] : undefined);
+    const version = healthRoutes.version(project);
+    if (list) {
+      const heads = await localHeads(project).catch(()=>new Map<string,string>());
+      if (version !== healthRoutes.version(project)) return this.view(id);
+      discovery = recheckLocalMatches(list,heads);
+    }
+    return { ...state, targets: Object.keys(sources), sources, sourceVersion:version, changes, discovery };
   }
   async act(id: string, action: LandingAction): Promise<LandingView> {
     if (this.busy.has(id)) throw Error('A landing check is running. Try again when it finishes.');
@@ -120,12 +137,17 @@ export class LandingPlans {
         throw Error('The plan changed in another window. Reload it before continuing.');
       if (action.action === 'discover') {
         const { target, route } = selectedSource(project, action.forge, action.sourceId);
+        const version = healthRoutes.version(project);
         if (!action.base || action.base !== project.baseBranch)
           throw Error('Choose a configured GitLab project and the current integration base.');
         const heads = await localHeads(project);
+        healthRoutes.clearRequests(project, target);
         const discovery = await withGitLabSource(project, target, route, get =>
           discoverRequests(target, action.base, heads, get));
-        return { ...(await this.view(id)), discovery };
+        const view = await this.view(id);
+        if (view.sourceVersion !== version || !view.sources?.[action.forge] || !sameSource(route, view.sources[action.forge])) throw Error(changedSource);
+        healthRoutes.recordRequests(project, target, route, discovery);
+        return { ...view, discovery };
       }
       if (action.action === 'save') {
         if (action.policy?.base === undefined && needsBaseReview(state.policy, state.observed, project.baseBranch))
@@ -249,6 +271,7 @@ export class LandingPlans {
       if (
         needsBaseReview(state.policy, state.observed, p.baseBranch) ||
         !state.policy.watch ||
+        (state.policy.forge && forgeTargets(p).some(t => t.key === state.policy.forge && healthRoutes.route(p, t.target).implicit)) ||
         state.source?.via === 'claude' ||
         !state.policy.order.length ||
         this.busy.has(p.id)

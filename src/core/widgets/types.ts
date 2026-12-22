@@ -9,11 +9,12 @@
  *          model. Widget chat can include selected source rows in an explicit request.
  *   query  a custom combination of supported data, filters, grouping and aggregation.
  *   connector  a reviewed project task count from a host tool or a user-imported result.
+ *   activity   an on-demand chart of daily messages from a reviewed project source.
  *   snapshot   a bounded CSV or JSON table imported explicitly. No connection or model.
  *   brief  a few lines written by the small model from the portfolio digest (a status for
  *          your manager, the top risks). Each refresh is one short model run.
  *
- * Every widget keeps what you asked for, refreshes on demand, and can refresh on its own.
+ * Activity charts store reviewed filters and daily counts. They never run on a schedule.
  */
 import type { TaskBinding } from '../widget-sources/types';
 
@@ -50,7 +51,7 @@ export interface WidgetSpec {
   appearance?: import('./appearance').Appearance;
   previousAppearance?: import('./appearance').Appearance|null;
   id: string;
-  kind: 'data' | 'query' | 'brief' | 'connector' | 'snapshot';
+  kind: 'data' | 'query' | 'brief' | 'connector' | 'activity' | 'snapshot';
   title: string;
   /** What you asked for, in your words. */
   ask: string;
@@ -79,6 +80,7 @@ export interface WidgetSpec {
   designer?: import('./drafts').DesignerChoice;
   chart?: import('./chart-spec').ChartDefinition;
   connector?: TaskBinding;
+  activity?: import('../widget-sources/activity').ActivityBinding;
   /** Disconnected CSV/JSON. No file handle, credentials or refresh worker. */
   localTable?: import('./local-table').LocalTable;
   importedAt?: number;
@@ -106,6 +108,8 @@ export type WidgetData =
 export interface WidgetResult {
   spec: WidgetSpec;
   data?: WidgetData;
+  /** The saved layout cannot display this refresh. Show its verified data directly. */
+  layoutUnavailable?: boolean;
   /** When the data was worked out (data) or written (brief). */
   at: number;
   /** One line on what exactly is counted, shown under the widget. */
@@ -134,6 +138,10 @@ export interface MetricInfo {
 }
 
 export class UnsupportedDesign extends Error {}
+/** A designer may suggest a review form. Only the project can resolve the connection. */
+export type SourceSuggestion = {service:'tasks'} | {service:'connected'} | {service:'tools'} |
+  {service:'gmail'|'slack';days:number;compare:boolean} |
+  {service:'gitlab';event:'created'|'merged';days:number;compare:boolean;mine:boolean};
 export class DesignQuestion extends UnsupportedDesign {
-  constructor(question:string,readonly choices:string[]) {super(question);}
+  constructor(question:string,readonly choices:string[],readonly suggestion?:SourceSuggestion) {super(question);}
 }

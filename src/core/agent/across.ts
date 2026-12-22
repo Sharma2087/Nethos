@@ -282,7 +282,7 @@ export async function askAcross(engine: Engine, provider: AgentProvider, req: Ac
     combined.throwIfAborted();
     const context = acrossContext(portfolio, entries);
     const host = scopedHost(snapshot, projects, extras, digests, histories, excerpts);
-    await provider.ask({ system: ACROSS + ANSWER_FORMATS + askGuideInstructions(req.question,'home'), context, history: req.history ?? [], question: req.question, cwd: dir, dirs, model: req.model, effort: req.effort, contextWindow: req.contextWindow }, (event) => {
+    await provider.ask({ purpose:'Home Ask', system: ACROSS + ANSWER_FORMATS + askGuideInstructions(req.question,'home'), context, history: req.history ?? [], question: req.question, cwd: dir, dirs, model: req.model, effort: req.effort, contextWindow: req.contextWindow }, (event) => {
       if (combined.aborted) return;
       if (event.type === 'text') answer += event.text;
       if (event.type === 'status') {

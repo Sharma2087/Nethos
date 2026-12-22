@@ -40,7 +40,7 @@ test('GitLab Issues respects the exact saved remote and does not auto-select bet
   }
 });
 
-test('a local choice or passive Claude refresh never contacts an account', async t => {
+test('a local choice, unselected reader or passive Claude refresh never contacts an account', async t => {
   const calls = t.mock.method(globalThis, 'fetch', async () => { throw Error('unexpected network request'); });
   let route: Access = { via: 'claude', id: '1'.repeat(64) };
   t.mock.method(healthRoutes, 'route', () => route);
@@ -49,6 +49,11 @@ test('a local choice or passive Claude refresh never contacts an account', async
   route = { via: 'local', id: 'local' };
   await assert.rejects(gitlabTracker.collect({ ...ctx, gitlab, explicit: true }), /access changed/);
   await assert.rejects(gitlabTracker.collect({ ...ctx, explicit: true }), /Connected tools/);
+  route = { via: 'direct', id: 'direct', implicit: true };
+  const unselected = gitlabSource(ctx.project, ctx.config);
+  assert.equal(unselected.implicit, true);
+  assert.equal(unselected.choices[0].implicit, true);
+  await assert.rejects(gitlabTracker.collect({ ...ctx, gitlab: unselected }), /Choose a GitLab source/);
   assert.equal(calls.mock.callCount(), 0);
 });
 

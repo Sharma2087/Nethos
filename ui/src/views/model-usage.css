@@ -1,0 +1,19 @@
+/* Copyright (c) 2026 Rahul Sharma and Nethos contributors */
+/* SPDX-License-Identifier: MIT */
+
+.model-usage { margin-bottom: 12px; font-size: 13px; line-height: 1.45; }
+.model-usage > summary { padding-block: 5px; cursor: pointer; font-weight: 550; }
+.model-usage .usage-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.model-usage .usage-actions .link-quiet { margin-left: auto; color: var(--ink-2); }
+.model-usage p { margin: 8px 0 14px; color: var(--ink-2); font-size: 12px; }
+.model-usage .usage-scroll { max-height: min(40vh, 340px); overflow: auto; }
+.model-usage table { width: 100%; border-spacing: 0; font-size: inherit; font-variant-numeric: tabular-nums; }
+.model-usage :is(th,td) { padding: 7px 8px; text-align: right; vertical-align: top; white-space: nowrap; }
+.model-usage th { font-weight: 550; }
+.model-usage th:first-child { padding-left: 0; text-align: left; white-space: normal; min-width: 145px; overflow-wrap: anywhere; }
+.model-usage td:last-child, .model-usage th:last-child { padding-right: 0; }
+.model-usage thead th { position: sticky; top: 0; background: var(--panel); font-size: 12px; color: var(--ink-2); }
+.model-usage tbody :is(th,td) { border-top: 1px solid var(--line); }
+.model-usage tfoot :is(th,td) { position: sticky; bottom: 0; background: var(--panel); border-top: 1px solid var(--line-strong); font-weight: 600; }
+.model-usage small { display: block; color: var(--ink-2); font-size: 12px; font-weight: 400; }
+.model-usage .usage-failed { color: var(--warn); }

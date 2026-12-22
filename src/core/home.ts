@@ -5,10 +5,12 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Engine } from './engine';
 import type { Coordinator } from './coord';
+import type { EventKind } from './coord/types';
 import { EVERYWHERE, type Follower, type FollowSource, type SourceStatus } from './follow';
 import { STATUS_LIMITS, threadCoverage, workingAt } from './status';
 import { confirmedRequest, waitingStatus } from './coord/request-state';
 import { sessionHierarchy } from './session-hierarchy';
+import { sessionBranches, type BranchEvidence } from './session-branches';
 import { knownHealth } from './health';
 import { locateRepo } from './git';
 import { DATA_DIR } from './settings';
@@ -21,7 +23,7 @@ import { comparePriority, reviewPriorities, type Priority } from './coord/priori
  * Cheap by design: it only reads what the scanner, coordinator and followers already hold.
  */
 
-export interface HomeItem {
+export interface HomeItem extends BranchEvidence {
   jira?: import('./follow/types').JiraIssue;
   type: 'agent' | 'message';
   id: string;
@@ -32,6 +34,8 @@ export interface HomeItem {
   where: string;
   from?: string;
   snippet?: string;
+  /** The question alone when the preview also contains form choices. */
+  question?: string;
   url?: string;
   at: number;
   /** Someone is waiting on you (an agent's question, a mention, a reply after yours). */
@@ -40,9 +44,8 @@ export interface HomeItem {
   approval?: boolean;
   /** Set only if the waiting item still resolves to a unique, open session in this project. */
   threadId?: string;
-  branch?: string;
-  reportedBranch?: string;
-  checkoutBranch?: string;
+  /** Binds a comparison to this exact question, including its options and checkout. */
+  comparisonKey?: string;
   /** Slack has activity newer than the available preview. */
   newerReply?: boolean;
   /** Messages: the source that found it. */
@@ -82,7 +85,7 @@ export interface HomeEvent {
   threadId?: string;
   at: number;
   /** Agent events use the coordinator's kinds; messages are `message`. */
-  kind: 'approval-handled' | 'asked' | 'approval' | 'answered' | 'resumed' | 'finished' | 'stopped' | 'unblocked' | 'feature-done' | 'merged' | 'sent' | 'queued' | 'delivered' | 'message';
+  kind: EventKind | 'message';
   text: string;
   projectId: string;
   project: string;
@@ -118,7 +121,7 @@ export interface HomeProject extends ProjectSummary {
   health?: 'healthy' | 'failing' | 'running' | 'unknown';
 }
 
-interface RecentSession {
+interface RecentSession extends BranchEvidence {
   id: string;
   title: string;
   project: string;
@@ -153,6 +156,8 @@ export interface HomeView {
   generatedAt: number;
   recentSessions?: (RecentSession & { related?: RecentSession[] })[];
   projects: HomeProject[];
+  /** Navigation only. Quiet projects need not become part of Home's recap or Ask scope. */
+  discoveredProjects?: Pick<ProjectSummary, 'id' | 'name' | 'root'>[];
   needs: HomeItem[];
   branches: HomeBranch[];
   sources: HomeSource[];
@@ -220,7 +225,7 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
   const summaries = engine.summaries(snap);
   const health = new Map(snap.projects.map((p) => [p.id, knownHealth(p)?.verdict]));
   // A clone's threads and messages belong to the project it is a clone of.
-  const leads = new Map(summaries.filter((s) => !s.group).map((s) => [s.name, s.id]));
+  const leads = new Map(summaries.filter(s => !s.group && !s.id.startsWith('folder:')).map(s => [s.name, s.id]));
   const owner = new Map(summaries.map((s) => [s.id, (s.group && leads.get(s.group)) || s.id]));
   const own = (id: string) => owner.get(id) ?? id;
   const pinned = new Set((engine.settings?.pinnedRepos ?? []).flatMap(folder => {
@@ -228,7 +233,7 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
     return repo ? [own(repo.commonDir)] : [];
   }));
   const names = new Map(snap.projects.map((p) => [p.id, p.name]));
-  const waiting = new Map<string, (WaitingItem & { snippet: string })[]>();
+  const waiting = new Map<string, (WaitingItem & { snippet: string; incomplete?:boolean })[]>();
   const priorities = new Map<WaitingItem,Priority>();
   const ranks = new Map<HomeItem,Priority>();
   const sessions = new Map<string, Session | undefined>();
@@ -245,6 +250,7 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
       return !status || waitingStatus(status, now);
     }).map(item => ({
       ...item,
+      incomplete:turns.get(item.id)?.question?.incomplete,
       snippet: item.kind === 'asked'
         ? decisionSnippet(item.question, item.options ?? [], turns.get(item.id)?.reply)
         : plainText(item.question).slice(0, 220),
@@ -273,7 +279,7 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
     if (!Number.isFinite(s.updatedAt) || s.updatedAt <= 0 || s.updatedAt > observed ||
       !(s.tracking === 'kept' || workingAt(s.status,observed) || observed - s.updatedAt < recentMs)) return [];
     const project = projectById.get(s.projectId!)!;
-    return [{id:s.id, title:s.title, project:names.get(own(project.id)) ?? project.name, tool:s.tool,
+    return [{id:s.id, title:s.title, project:names.get(own(project.id)) ?? project.name, tool:s.tool, ...sessionBranches(project,s),
       at:s.updatedAt, first:project.mergePriority?.thread === s.id && project.mergePriority.branch === s.branch}];
   }).sort((a,b) => b.at - a.at || a.id.localeCompare(b.id)).slice(0,24);
   const recentProjects = new Set(recentSessions.map(s=>own(sessions.get(s.id)!.projectId!)));
@@ -296,8 +302,8 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
         health: health.get(s.id),
       };
     })
-    // Keep explicitly pinned repositories available even between agent sessions.
-    .filter((p) => p.def || pinned.has(p.id) || recentProjects.has(p.id) || p.counts.active > 0 || p.waiting > 0 || p.replies > 0 || p.following > 0)
+    // Known blocked repositories stay visible even between agent sessions.
+    .filter((p) => p.access?.state === 'blocked' || p.def || pinned.has(p.id) || recentProjects.has(p.id) || p.counts.active > 0 || p.waiting > 0 || p.replies > 0 || p.following > 0)
     .sort((a, b) => Number(!!b.def) - Number(!!a.def) || b.waiting + b.asks - (a.waiting + a.asks) || b.lastActivityAt - a.lastActivityAt);
 
   const needs: HomeItem[] = [];
@@ -305,7 +311,10 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
     for (const i of items) {
       const candidate = sessions.get(i.threadId);
       const session = candidate?.projectId && own(candidate.projectId) === projectId && candidate.tool === i.tool && !candidate.closed ? candidate : undefined;
-      const checkout = session?.worktreePath ? projectById.get(session.projectId!)?.worktrees?.find(w => w.path === session.worktreePath && w.exists && !w.detached) : undefined;
+      const { reportedBranch, checkoutBranch } = session ? sessionBranches(projectById.get(session.projectId!), session) : {};
+      const comparisonKey = i.kind === 'asked' && !i.incomplete && session?.projectId === projectId && session.kind === 'main' &&
+        session.tracking !== 'stopped' && checkoutBranch && (!reportedBranch || reportedBranch === checkoutBranch)
+        ? coord.editingQuestion(snap,session.id) : undefined;
       const rank = priorities.get(i);
       const held = !!rank?.tier;
       needs.push({
@@ -316,14 +325,16 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
         title: i.title,
         where: i.tool,
         snippet: i.snippet,
+        ...(i.kind === 'asked' && i.options?.length && !i.snippet.endsWith('…') ? {question:plainText(i.question)} : {}),
         ...(i.kind === 'approval' ? {approval:true} : {}),
         at: i.at,
         ask: true,
         why: held ? rank!.reason : i.kind === 'approval' ? 'waiting for your approval' : 'asked you a question',
         threadId: session?.id,
-        branch: session?.reportedBranch ?? checkout?.branch ?? i.branch,
-        reportedBranch: session?.reportedBranch,
-        checkoutBranch: checkout?.branch,
+        ...(comparisonKey && {comparisonKey}),
+        branch: reportedBranch ?? checkoutBranch ?? i.branch,
+        reportedBranch,
+        checkoutBranch,
         ...(held ? { blocking: true } : {}),
       });
       if(rank) ranks.set(needs[needs.length-1],rank);
@@ -426,6 +437,9 @@ export async function home(engine: Engine, coord: Coordinator, follower: Followe
   return {
     generatedAt: Date.now(),
     projects,
+    discoveredProjects: projects.length ? undefined : summaries.filter(s => !s.group)
+      .sort((a, b) => b.lastActivityAt - a.lastActivityAt || a.name.localeCompare(b.name))
+      .map(({ id, name, root }) => ({ id, name, root })),
     recentSessions: recentGroups(recentSessions, available, needs),
     needs,
     branches: branches.slice(0, 200),

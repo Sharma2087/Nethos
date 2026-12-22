@@ -5,12 +5,12 @@ import { UsageBadge } from '../AccountUsage';
 import { StatusChip } from '../StatusChip';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, type BranchDetail, type Project, type RecordPacket, type Session } from '../api';
-import { packetMarkdown } from '../../../src/core/record/packet';
+import { packetMarkdown, withPipeline } from '../../../src/core/record/packet';
 import { Spinner, StateBadge, ToolTag } from '../bits';
 import { Icon } from '../icons';
 import type { Track } from './Work';
 import { ago, tildify } from '../format';
-import { amount, matchesReview } from '../branchReview';
+import { amount, matchesReview, peerOf } from '../branchReview';
 import { BranchReview } from './BranchReview';
 import { BranchRiskList } from './BranchComparison';
 import { commitStatus } from '../../../src/core/commit-status';
@@ -36,7 +36,7 @@ function SessionCard({ s, openThread }: { s: Session; openThread?: (id: string) 
       {detail && <p>{detail}</p>}
       <div className="br-peer-meta">{s.kind !== 'main' && <span>{s.kind}</span>}{s.model && <span>{s.model}</span>}
         {(s.stats?.linesAdded !== undefined || s.stats?.linesRemoved !== undefined) && <span>+{s.stats?.linesAdded ?? 0} −{s.stats?.linesRemoved ?? 0} lines</span>}
-        {s.meta?.cwdMissing && <span>Folder missing</span>}{s.reportedBranch && s.reportedBranch !== s.branch && <span>Recorded on {s.reportedBranch}</span>}
+        {s.meta?.cwdAccessDenied ? <span>Folder access blocked</span> : s.meta?.cwdMissing && <span>Folder missing</span>}{s.reportedBranch && s.reportedBranch !== s.branch && <span>Recorded on {s.reportedBranch}</span>}
         {s.createdAt && <span>Started {ago(s.createdAt)} ago</span>}</div>
       <button className="btn small" onClick={toggle} disabled={loading} aria-expanded={excerpt !== undefined}>{loading ? 'Reading…' : excerpt === undefined ? 'Recent messages' : 'Hide messages'}</button>
       {excerpt !== undefined && <div className="excerpt">{excerpt}</div>}
@@ -150,15 +150,29 @@ function BranchPanel({ project, branch, close, returnLabel, covered, askAbout, t
   }, [project.id, branch, base, currentHead, baseHead, live?.dirty, live?.lastActivityAt, eligible, attempt]);
   useEffect(() => { body.current?.scrollTo(0,0); }, [tab]);
   const stale = detail && (detail.branch.name !== branch || detail.branch.head !== currentHead || detail.baseHead !== baseHead || detail.baseBranch !== base || (response && !matchesReview(detail,response.packet)));
-  const packet = !stale && response ? response.packet : undefined;
+  const tips = new Map(project.branches.map(b=>[b.name,b.head]));
+  const peerChanged = response?.packet.evidence.overlaps.some(o=>{
+    const peer = peerOf(o,branch);
+    return peer?.head && peer.threads.length && tips.get(peer.branch)!==peer.head;
+  });
+  const packet = !stale && !peerChanged && response ? response.packet : undefined;
   const threadId = packet?.says.thread?.id;
   const openQuestion = openThread && threadId && detail?.sessions.some(s => s.kind === 'main' && s.id === threadId) ? () => openThread(threadId) : undefined;
-  const signals = !!detail?.signals.length && <details className="br-fold"><summary>Branch signals <span className="br-number">{detail.signals.length}</span></summary>
-    <BranchRiskList items={detail.signals} repo={project} open={openBranch} current={branch} openThread={openThread}/></details>;
+  const reviewed = new Set(packet?.evidence.overlaps.map(o=>peerOf(o,branch)?.branch));
+  const remaining = detail?.signals.filter(s=>!s.overlap || !reviewed.has(peerOf(s.overlap,branch)?.branch)) ?? [];
+  const signals = !!remaining.length && <details className="br-fold"><summary>Other branch signals <span className="br-number">{remaining.length}</span></summary>
+    <BranchRiskList items={remaining} repo={project} open={openBranch} current={branch} openThread={openThread}/></details>;
   const retry = <button className="btn small" onClick={() => setAttempt(n => n+1)}>Retry</button>;
   const openIn = async (path: string, app: 'cursor' | 'terminal' | 'reveal') => {
     setOpenError('');
     try { await api.open(path,app); } catch (e) { setOpenError((e as Error).message); }
+  };
+  const refresh = async () => {
+    if (!packet) return;
+    const result = await api.refreshPipeline(project.id,packet);
+    const updated = withPipeline(packet,result);
+    if (project.id !== result.project || updated === packet) throw new Error('The review changed. Reopen the branch.');
+    setResponse(prev => prev?.packet === packet ? {...prev,packet:updated} : prev);
   };
   const copy = async () => {
     if (!packet) return false;
@@ -187,7 +201,7 @@ function BranchPanel({ project, branch, close, returnLabel, covered, askAbout, t
         <button type="button" className="btn small ghost br-close" onClick={close}><Icon name="chevronLeft" size={16}/>Back{returnLabel && ' to ' + returnLabel}</button>
       </div>
       <div className="br-context">{live && live.state !== 'merged' && live.state !== 'unavailable' && (live.state === 'ready' ? <span>Idle</span> : <StateBadge workingSeenAt={live.workingSeenAt} state={live.state} />)}
-        {detail && !stale && [...new Set([...detail.sessions.map(s => s.tool), ...(live?.openTools ?? [])])].map(tool =>
+        {tab==='Threads' && detail && !stale && [...new Set([...detail.sessions.map(s => s.tool), ...(live?.openTools ?? [])])].map(tool =>
           <UsageBadge key={tool} tool={tool} named />)}
         {commits && !stale ? <CommitStatusLine status={commits}/> : <span>{live?.isBase ? 'Base branch' : <>Base <code>{base}</code></>}</span>}
         {detail && !stale && eligible && !!live?.behind && <span>{amount(live.behind,'commit')} behind</span>}
@@ -210,7 +224,8 @@ function BranchPanel({ project, branch, close, returnLabel, covered, askAbout, t
           {reviewCleanup && notify && (checkCleanup ? <CleanupList key={branch+currentHead+baseHead} branch={branch} project={project.id} notify={notify}/>
             : <button type="button" className="btn small" onClick={()=>setCheckCleanup(true)}>Review cleanup</button>)}
         </section>{signals}</> :
-        packet && response ? <BranchReview openThread={openThread} project={project} packet={packet} at={response.at} openQuestion={openQuestion} signals={signals} copy={copy} /> :
+        peerChanged ? <p role="alert">A compared branch changed. Check merge readiness again. {retry}</p> :
+        packet && response ? <BranchReview refresh={refresh} notify={notify} openThread={openThread} project={project} packet={packet} at={response.at} openQuestion={openQuestion} signals={signals} copy={copy} /> :
         <>{packetError ? <p role="alert">Review unavailable. {packetError} {retry}</p> : <p role="status"><Spinner /> Checking merge readiness…</p>}{signals}</>)}
     </div>)}</div>
     {(eligible || live?.state === 'closed') && live && <footer className="br-footer"><span>Nethos tracking</span><button className="btn ghost small" title="Change tracking for this branch and its threads in Nethos" onClick={() => track({ branches:[branch], closed:live.state !== 'closed' })}>{live.state === 'closed' ? 'Resume tracking' : 'Stop tracking'}</button></footer>}

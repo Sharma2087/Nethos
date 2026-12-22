@@ -4,6 +4,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { before, test } from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -56,6 +58,30 @@ test('a refused native Claude request leaves fallback selection with the user', 
   assert.equal(result.kind, 'app');
   assert.match(result.message, /Choose the conversation/);
   assert.deepEqual(host.calls[1], { command: 'open', args: ['-b', 'com.anthropic.claudefordesktop'] });
+});
+
+test('the reader offers the recorded chat first and only exposes a fallback for that failed destination', async t => {
+  Object.defineProperty(globalThis,'location',{value:new URL('http://localhost'),configurable:true});
+  t.after(()=>Reflect.deleteProperty(globalThis,'location'));
+  const { ThreadLaunch } = await import('../ui/src/views/ThreadDrawer');
+  const session = chat({id:'claude:qa-session-alpha', tool:'claude', meta:{desktopRecord:true}});
+  const render = (targets: ThreadDetail['destinations'], failed?: string, error?: string) => renderToStaticMarkup(
+    createElement(ThreadLaunch,{detail:{session,destinations:targets},nativeRequest:true,failed,error,open:()=>assert.fail()}));
+  const [exact,app] = destinations.threadDestinations(session,launcher());
+  const [terminal] = destinations.threadDestinations({...session,live:true,meta:{entrypoint:'cli'}},launcher());
+  for (const fallback of [app,terminal]) {
+    const targets = [exact,fallback];
+    const initial = render(targets);
+    assert.ok(initial.includes(exact.label));
+    assert.ok(!initial.includes(fallback.label));
+    assert.equal(render(targets,'a different checkout'),initial);
+    const retry = render(targets,exact.key,'Refresh failed');
+    assert.ok(retry.includes(fallback.label));
+    assert.equal(retry.match(/<button[^>]+disabled/g)?.length,2);
+  }
+  assert.ok(render([app]).includes(session.title));
+  assert.doesNotMatch(render([terminal]),/class="[^"]*primary/);
+  assert.doesNotMatch(render([]),/<button/);
 });
 
 test('Claude must name the selected chat before the UI reports a launch request', async () => {

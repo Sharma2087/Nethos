@@ -7,6 +7,27 @@ const types = new Set(['object', 'array', 'string', 'number', 'integer', 'boolea
 const limits = ['minimum','maximum','exclusiveMinimum','exclusiveMaximum','minLength','maxLength','minItems','maxItems','minProperties','maxProperties'];
 const known = new Set(['type','properties','required','items','additionalProperties','enum','const','anyOf','oneOf','allOf','title','description','default','examples','deprecated','readOnly','writeOnly','$schema','$comment',...limits]);
 
+/** A bounded result shape, never examples, field defaults, or records. */
+export function outputFields(schema: unknown): string[] | undefined {
+  const names:string[]=[];
+  let remaining=250;
+  function visit(value:unknown,prefix:string,depth:number) {
+    if (!object(value) || depth>6 || --remaining<0) return;
+    if (object(value.items)) visit(value.items,prefix+'[]',depth+1);
+    if (!object(value.properties)) return;
+    for (const [key,prop] of Object.entries(value.properties)) {
+      if (names.length>=60 || remaining<0) break;
+      if (!/^[a-zA-Z_][\w-]{0,63}$/.test(key) || unsafe.test(key) || !object(prop) || prop.writeOnly===true) continue;
+      const path=prefix ? prefix+'.'+key : key;
+      if (path.length>180) continue;
+      names.push(path);
+      visit(prop,path,depth+1);
+    }
+  }
+  visit(schema,'',0);
+  return names.length ? names : undefined;
+}
+
 /** Refuse uncheckable input contracts, including patterns, external schema references and credential inputs. */
 export function supportedWidgetInput(schema: unknown, depth = 0): boolean {
   if (!object(schema) || depth > 10 || Object.keys(schema).some(k => !known.has(k))) return false;

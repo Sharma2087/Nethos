@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { discoverRequests, readRequest, type Get } from '../src/core/landing/requests';
+import { discoverRequests, readRequest, recheckLocalMatches, type Get } from '../src/core/landing/requests';
 import { observeGitLab } from '../src/core/landing/gitlab';
 import { emptyPolicy, type LandingRow, type Observation } from '../src/core/landing/plan';
 import {
@@ -100,6 +100,9 @@ test('discovery is target-scoped and only exact local matches can be added direc
   assert.equal(v.rows[0].url, 'https://forge.example.invalid/team/ledger/-/merge_requests/12');
   assert.equal(v.limited, false);
   assert.ok(!JSON.stringify(v).includes(head));
+  const refreshed = recheckLocalMatches(v, new Map([[branch,other],['remote-only',head]]));
+  assert.deepEqual(refreshed.rows.map(r=>r.match), ['different','fork','exact','missing']);
+  assert.ok(!JSON.stringify(refreshed).includes(head));
 });
 
 test('a name match cannot bind another fork, another revision or an ambiguous or changed MR', async () => {

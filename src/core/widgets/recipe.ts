@@ -44,6 +44,7 @@ function mapColors(c:NonNullable<WidgetRecipe['chart']>,values?:string[],offset=
 }
 
 export function exportRecipe(spec: WidgetSpec): WidgetRecipe {
+  if (spec.kind === 'activity' || spec.activity) throw Error('Message filters stay on this device.');
   if (spec.kind === 'snapshot' || spec.localTable !== undefined) throw Error('File snapshots stay local and cannot be shared as recipes.');
   const common = { ...(spec.appearance ? {appearance:readAppearance(spec.appearance)} : {}), format: 'nethos.widget', version: spec.html ? 3 : 1, ...(spec.html ? {html:validateWidgetHtml(spec.html)} : {}), scope: spec.place || spec.projects.length ? 'selected' : 'portfolio',
     title: spec.title, kind: spec.kind, cols: spec.cols } as const;

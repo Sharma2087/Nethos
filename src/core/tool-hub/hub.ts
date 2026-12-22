@@ -9,6 +9,10 @@ import { object, validateWidgetArguments } from '../widget-sources/provider-sche
 import { assertTaskListStart, mapTaskResult, taskSample, validateTaskArgs } from '../widget-sources/tasks';
 import type { WidgetToolRef, WidgetInventory } from '../widget-sources/providers';
 import type { TaskBinding } from '../widget-sources/types';
+import { connectionService, type ProjectDefaults } from './defaults';
+import { serviceNames } from '../tools-discovery';
+import type { ActivityFilter } from '../widget-sources/activity';
+import { savedMessages } from './saved-messages';
 import { adapters } from './adapters';
 import {
   HubError,
@@ -90,6 +94,7 @@ function view(id: string, payload: unknown) {
 // command, credential lookup, widget privilege or scheduled privilege.
 export class ToolHub {
   private records: Connection[] = [];
+  private defaults: Record<string,ProjectDefaults> = {};
   private pending = new Map<string, Pending>();
   private running = new Map<string, Set<AbortController>>();
   private lifetime = new AbortController();
@@ -120,6 +125,14 @@ export class ToolHub {
           grants(row.grants);
           validateTaskArgs(row.args);
         }
+        if (data.defaults !== undefined) {
+          if (!object(data.defaults)) throw Error();
+          for (const [id,prefs] of Object.entries(data.defaults)) {
+            if (!/^[0-9a-f]{64}$/.test(id) || !object(prefs) || Object.entries(prefs).some(([service,route]) =>
+              !Object.hasOwn(serviceNames,service) || typeof route !== 'string' || !route || route.length > 100)) throw Error();
+          }
+          this.defaults = data.defaults;
+        }
         this.records = data.connections;
       } catch {
         this.failed = true;
@@ -138,12 +151,17 @@ export class ToolHub {
     const hash = key(scope);
     return this.records.filter((c) => c.project === scope.id && c.rootKey === hash);
   }
-  private save(records: Connection[]) {
+  private preferences(scope: Scope) {
+    const defaults = this.defaults[key(scope)];
+    return defaults && Object.keys(defaults).length ? {defaults:{...defaults}} : {};
+  }
+  private save(records: Connection[], defaults = this.defaults) {
     mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const temp = this.file + '.' + randomUUID();
-    writeFileSync(temp, JSON.stringify({ version: 1, connections: records }), { mode: 0o600, flag: 'wx' });
+    writeFileSync(temp, JSON.stringify({ version: 1, connections: records, defaults }), { mode: 0o600, flag: 'wx' });
     renameSync(temp, this.file);
     this.records = records;
+    this.defaults = defaults;
   }
   private drop(ticket: string) {
     const entry = this.pending.get(ticket);
@@ -181,25 +199,37 @@ export class ToolHub {
     const scope = await this.scope(req.project);
     const list = () => this.list(scope);
     const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(240000), ...(abort ? [abort] : [])]);
-    if (req.action === 'list') return { connections: list() };
+    if (req.action === 'list') return { connections: list(), ...this.preferences(scope) };
     if (req.action === 'discover')
-      return { catalog: await this.discover(scope, req, signal), connections: list() };
+      return { catalog: await this.discover(scope, req, signal), connections: list(), ...this.preferences(scope) };
     const ticket = req.ticket ?? '';
     const staged = this.pending.get(ticket);
     if (req.action === 'cancel') {
       if (staged?.scope === key(scope)) this.drop(ticket);
-      return { connections: list() };
+      return { connections: list(), ...this.preferences(scope) };
     }
     const row = list().find((r) => r.id === req.id && r.revision === req.revision);
     if (req.action === 'read') {
       if (!row) throw new HubError('The connection changed. Refresh it first.');
       const data = await this.execute(scope, row, 'manual', signal);
-      return { preview: view(row.id, data), connections: list() };
+      return { preview: view(row.id, data), connections: list(), ...this.preferences(scope) };
     }
     if (this.editing) throw new HubError('A connection is being saved. Try again.');
     this.editing = true;
     try {
-      if (req.action === 'save') {
+      if (req.action === 'default') {
+        const {service,route} = req;
+        if (!service || !Object.hasOwn(serviceNames,service) || typeof route !== 'string') throw new HubError('Choose a service and a source.');
+        if (route && route !== 'codex' && route !== 'claude' &&
+          !list().some(c => c.id === route && c.grants.widgets && connectionService(c) === service))
+          throw new HubError('Choose a connection with widget access in this project.');
+        const next = {...this.defaults}, id = key(scope), values = {...next[id]};
+        if (route) values[service] = route;
+        else delete values[service];
+        if (Object.keys(values).length) next[id] = values;
+        else delete next[id];
+        this.save(this.records,next);
+      } else if (req.action === 'save') {
         if (!staged || staged.scope !== key(scope)) throw new HubError(expired);
         const data = staged.data;
         const tool = Number.isInteger(req.choice) ? data.choices[req.choice!] : undefined;
@@ -283,7 +313,7 @@ export class ToolHub {
     } finally {
       this.editing = false;
     }
-    return { connections: list() };
+    return { connections: list(), ...this.preferences(scope) };
   }
 
   private execute(scope: Scope, row: Connection, use: keyof Grants, signal?: AbortSignal) {
@@ -350,14 +380,56 @@ export class ToolHub {
     }
   }
 
+  async assignedIssueCount(project:string, route:string, team:string, pin:string|undefined, signal:AbortSignal) {
+    const scope=await this.scope(project);
+    const row=this.list(scope).find(r=>r.id===route && r.provider==='linear' && r.tool==='assigned_issues');
+    if (!row) throw new HubError('Check your Linear connection in Tools hub.');
+    const identity=createHash('sha256').update(JSON.stringify([row.rootKey,row.id,row.account?.id,row.fingerprint,team])).digest('hex');
+    if (pin && pin!==identity) throw new HubError('The Linear connection changed. Preview the widget again.');
+    return this.withAccess(scope,row,'widgets',signal,async (secret,stop)=>{
+      const result=await this.adapter.read(scope,row,secret,stop,false);
+      if (!object(result) || !Array.isArray(result.items) || result.items.length!==result.total)
+        throw new HubError('Linear returned an incomplete result.');
+      const ids=new Set<string>();
+      let total=0;
+      for (const item of result.items) {
+        if (!object(item) || typeof item.team!=='string' || typeof item.id!=='string' || !item.id || ids.has(item.id))
+          throw new HubError('Linear could not verify this team’s issues.');
+        ids.add(item.id);
+        if (item.team.toUpperCase()===team.toUpperCase()) total++;
+      }
+      return {total,complete:true,pin:identity};
+    });
+  }
+
+  async activity(project:string, route:string, filter:ActivityFilter, since:number, pin:string|undefined, signal:AbortSignal) {
+    const scope = await this.scope(project);
+    const row = this.list(scope).find(c => c.id === route && connectionService(c) === filter.service);
+    if (!row) throw new HubError('Review the source for this project in Connected tools.');
+    const identity = createHash('sha256').update(JSON.stringify([row.rootKey,row.id,row.fingerprint,row.account?.id,row.args])).digest('hex');
+    if (pin && pin !== identity) throw new HubError('This source changed. Preview the widget again.');
+    return this.withAccess(scope,row,'widgets',signal,async (secret,stop) => {
+      if (row.provider === 'gmail' && this.adapter.activity)
+        return {...await this.adapter.activity(scope,row,secret,stop,since), pin:identity};
+      if (row.provider !== 'mcp' && row.provider !== 'codex')
+        throw new HubError('This read counts threads. Choose a message search in Connected tools.');
+      const result = await this.adapter.read(scope,row,secret,stop,false);
+      return {events:savedMessages(result,filter,row),complete:false,pin:identity};
+    });
+  }
+
   async inventory(project: string): Promise<WidgetInventory> {
-    const items = this.list(await this.scope(project)).filter((c) => c.grants.widgets);
+    const scope = await this.scope(project);
+    const items = this.list(scope).filter((c) => c.grants.widgets);
     return {
+      ...this.preferences(scope),
       provider: 'hub',
       servers: items.map((c) => c.label),
       tools: items.map((c) => ({
         provider: 'hub',
         server: c.label,
+        service: connectionService(c),
+        sourceServer: c.server,
         tool: c.tool,
         fingerprint: c.id,
         callable: true,

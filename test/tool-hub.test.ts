@@ -477,3 +477,29 @@ test('a project remap during Keychain access cancels the read before any request
   await assert.rejects(hub.request({ ...connection, action: 'read' }), /location changed/);
   assert.equal(calls(), 0);
 });
+
+test('project defaults persist without changing grants and remain scoped across a move or revocation',async t=>{
+  const {hub,make,projects,save,calls}=fixture(t);
+  const pick = (route:string)=>hub.request({project,action:'default',service:'gmail',route});
+  const disabled=await save();
+  await assert.rejects(pick(disabled.id));
+  const mail=await save({...grants,widgets:true},'Team');
+  await assert.rejects(hub.request({project,action:'default',service:'slack',route:mail.id}));
+  await assert.rejects(hub.request({project:'grove',action:'default',service:'gmail',route:mail.id}));
+  await assert.rejects(hub.request({project,action:'default',service:'__proto__' as never,route:'codex'}));
+  assert.equal((await pick(mail.id)).defaults?.gmail,mail.id);
+  assert.equal((await hub.inventory(project)).defaults?.gmail,mail.id);
+  const restored=make();
+  t.after(()=>restored.close());
+  assert.equal((await restored.request({project,action:'list'})).defaults?.gmail,mail.id);
+  assert.equal((await restored.request({project:'grove',action:'list'})).defaults,undefined);
+  projects[0].root+='-moved';
+  assert.equal((await hub.request({project,action:'list'})).defaults,undefined);
+  projects[0].root=projects[0].root.slice(0,-6);
+  const revoked=await hub.request({action:'update',...mail,grants});
+  assert.equal(revoked.defaults?.gmail,mail.id);
+  await assert.rejects(hub.activity(project,mail.id,{service:'gmail',days:1},0,undefined,signal));
+  assert.equal((await pick('claude')).defaults?.gmail,'claude');
+  assert.equal((await pick('')).defaults,undefined);
+  assert.equal(calls(),0);
+});

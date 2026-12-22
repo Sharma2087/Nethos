@@ -3,12 +3,44 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import type { Coordinator } from '../src/core/coord';
 import type { Engine } from '../src/core/engine';
 import type { Follower } from '../src/core/follow';
 import { home } from '../src/core/home';
 import type { ThreadView } from '../src/core/coord/types';
 import { threadsForReview } from '../ui/src/coordinateThreads';
+
+test('a quiet first scan offers detected projects without expanding Home recap or Ask scope', async () => {
+  const projects = [
+    { id: '/alpha/.git', name: 'Alpha', root: '/alpha', lastActivityAt: 1 },
+    { id: 'folder:/notes', name: 'Notes', root: '/notes', lastActivityAt: 2 },
+  ];
+  const engine = {
+    current: async () => ({ projects: projects.map(p => ({ ...p, branches: [], sessionIds: [] })), sessions: [], sources: [] }),
+    summaries: () => projects.map(p => ({ ...p, counts: { active: 0 } })),
+  } as unknown as Engine;
+  const coord = { waitingEverywhere: async () => [], eventsEverywhere: () => [] } as unknown as Coordinator;
+  const view = await home(engine, coord, { everywhere: async () => [] } as unknown as Follower);
+  assert.deepEqual(view.projects, []);
+  assert.deepEqual(view.discoveredProjects?.map(p => p.id), ['folder:/notes', '/alpha/.git']);
+});
+
+test('Home retains a known blocked project even when it has no recent threads', async () => {
+  const projects = [
+    { id: '/blocked/.git', name: 'Blocked', root: '/blocked', lastActivityAt: 1, access: {state: 'blocked'} },
+    { id: '/quiet/.git', name: 'Quiet', root: '/quiet', lastActivityAt: 1 },
+  ];
+  const engine = {
+    current: async () => ({ projects: projects.map(p => ({...p, branches: [], sessionIds: []})), sessions: [], sources: [] }),
+    summaries: () => projects.map(p => ({...p, counts: {active: 0}})),
+  } as unknown as Engine;
+  const coord = { waitingEverywhere: async () => [], eventsEverywhere: () => [] } as unknown as Coordinator;
+  const view = await home(engine, coord, { everywhere: async () => [] } as unknown as Follower);
+  assert.deepEqual(view.projects.map(p => p.id), ['/blocked/.git']);
+  assert.equal(view.projects[0].access?.state, 'blocked');
+});
 
 test('Home keeps recent and kept conversations in quiet projects, newest first, without ambiguous or closed links', async () => {
   const at = Date.now();
@@ -63,7 +95,7 @@ test('Home groups recent lanes by recorded ancestry and leaves requests, indepen
   const lead = view.recentSessions![0];
   assert.equal(lead.parentId, 'middle');
   assert.equal(lead.parentTitle, 'middle');
-  assert.deepEqual(lead.related?.map(row => row.id), ['sibling', 'middle']);
+  assert.deepEqual(lead.related?.map(row => [row.id, row.branch]), [['sibling','sibling'], ['middle','middle']]);
   assert.equal(view.recentSessions![2].parentTitle, 'parent');
 });
 
@@ -76,7 +108,7 @@ test('Home keeps a waiting thread’s recorded branch and opens that exact conve
   const snapshot = { generatedAt: Date.now(), projects: [{ id: projectId, name: 'Harbor', branches: [], worktrees: [checkout] }], sessions, sources: [] };
   const items = [...new Set(sessions.map(s => s.id)), 'codex:missing'].map(threadId => ({
     id: 'waiting-' + threadId, threadId, tool: 'codex', title: 'Choose an implementation', kind:'approval', question: 'Which implementation?',
-    at: 1, branch: 'last-known', status: 'open',
+    at: snapshot.generatedAt - 120_000, branch: 'last-known', status: 'open',
   }));
   const turns = items.map(item => ({ id: item.threadId, tool: item.tool, phase: item.kind, item: item.id, live: true }));
   const engine = { current: async () => snapshot, summaries: () => [] } as unknown as Engine;
@@ -93,7 +125,7 @@ test('Home keeps a waiting thread’s recorded branch and opens that exact conve
 
   Object.defineProperty(globalThis, 'location', { value: new URL('http://localhost/'), configurable: true });
   t.after(() => { Reflect.deleteProperty(globalThis, 'location'); });
-  const { Need } = await import('../ui/src/views/Home');
+  const { Activity, Need } = await import('../ui/src/views/Home');
   const { NeedRow } = await import('../ui/src/views/Inbox');
   const threads: string[] = [];
   const projects: string[][] = [];
@@ -102,6 +134,58 @@ test('Home keeps a waiting thread’s recorded branch and opens that exact conve
     open: (id: string, tab?: string) => projects.push([id, tab ?? '']),
     done: () => assert.fail('A waiting agent row must not complete an inbox item'),
   };
+  // The default Activity list renders HomeRow, not the standalone Need below.
+  const activityRows = (needs: typeof page.needs, fixed = false) => {
+    const html = renderToStaticMarkup(createElement(Activity, {
+      ...actions, home: { ...page, needs }, fixed, select: () => {},
+    }));
+    return Array.from(html.matchAll(/<button[^>]*class="home-read\b[^"]*"[^>]*>(.*?)<\/button>/gs),
+      ([,body]) => body.replace(/<[^>]+>/g, ''));
+  };
+  await t.test('Recent sessions distinguishes identical titles and shows a shared branch only once', async () => {
+    const { RecentConversation } = await import('../ui/src/views/RecentConversation');
+    const recentSessions = ['feat/errors', 'fix/mobile', 'db/locks'].map((branch, i) => ({
+      id: 'thread-' + i, title: 'Check compatibility', project: 'Harbor', tool: 'codex' as const, at: current.at,
+      reportedBranch: branch, checkoutBranch: i === 2 ? 'main' : branch, branch,
+    }));
+    const rows = recentSessions.map(session => renderToStaticMarkup(
+      createElement(RecentConversation, { session, openThread: actions.openThread })).replace(/<[^>]+>/g, ''));
+    assert.deepEqual(rows.map(row => row.match(/feat\/errors|fix\/mobile|db\/locks|main/g)), [['feat/errors'], ['fix/mobile'], ['db/locks', 'main']]);
+  });
+  await t.test('Activity distinguishes identical questions and leads with the task for a plan approval', () => {
+    const questions = ['feat/errors', 'fix/mobile'].map(branch => ({
+      ...current, id: 'ask-' + branch, threadId: 'codex:' + branch, title: 'Check compatibility',
+      snippet: 'Keep the old error format?', approval: false, branch, reportedBranch: branch, checkoutBranch: branch,
+    }));
+    const plan = { ...current, where: 'claude', threadId: 'claude:plan', title: 'Verify migration',
+      snippet: 'a plan to accept', branch: 'db/locks', reportedBranch: 'db/locks', blocking: true, why: 'Pinned for review' };
+    const message = { type: 'message' as const, projectId, project: 'Harbor', id: 'mail:release',
+      title: 'Release notes', where: 'Gmail', from: 'Alex', ask: true, at: current.at };
+    const rows = activityRows([plan, ...questions, message]);
+    assert.equal(rows.length, 4);
+    assert.match(rows[0], /^Verify migration.*plan.*in Claude Code.*Harbor/i);
+    assert.match(rows[0], /reported.*db\/locks.*checkout.*main/i);
+    assert.ok(rows[0].includes(plan.why));
+    for (const [i, question] of questions.entries()) {
+      const row = rows[i+1];
+      assert.ok(row.startsWith(question.snippet));
+      assert.match(row, /Codex.*Harbor/);
+      assert.ok(row.includes(question.branch));
+    }
+    assert.match(rows[3], /^Release notes.*Alex/);
+    assert.doesNotMatch(rows[3], /Opens project Threads/);
+  });
+  await t.test('Activity identifies fallback routes for missing, ambiguous, closed and unrelated sessions', () => {
+    const rows = activityRows(page.needs, true);
+    assert.equal(rows.length, page.needs.length);
+    for (const [i, item] of page.needs.entries()) {
+      assert.equal(rows[i].includes('Opens project Threads'), !item.threadId, item.id);
+      if (!item.threadId) {
+        assert.match(rows[i], /last seen.*last-known/i);
+        assert.doesNotMatch(rows[i], /feature\/cache/);
+      }
+    }
+  });
   const row = Need({ ...actions, x: current });
   assert.match(row.props.where, /reported feature\/cache · checkout main/);
   NeedRow(row.props).props.onClick();

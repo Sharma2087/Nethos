@@ -4,6 +4,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { editedProjectList, sidebarProjects } from '../ui/src/projectFolders';
+import { detectFolderProjects } from '../src/core/engine';
+import type { FolderInfo, Session } from '../src/core/types';
+import { HOME } from '../src/core/util';
+
+test('a new workspace discovers plain folders and nested named roots across tools without joining unrelated projects', () => {
+  const folder = (path: string, named?: string): FolderInfo => ({ path, named, threads: {}, repo: false, lastActivityAt: 0 });
+  const thread = (tool: string, cwd: string): Session => ({ tool, cwd, id: tool + ':' + cwd, nativeId: cwd, title: 'Draft', kind: 'main', updatedAt: 1 });
+  const roots = [folder('/work/alpha', 'Alpha'), folder('/work/alpha/api', 'API'), folder('/work/alpha/design'),
+    folder('/work/alpha/api/docs'), folder('/work/alpha-2'), folder('/work/quiet', 'Quiet'), folder('/work/beta', 'Mapped')];
+  const sessions = [thread('cursor', '/work/alpha/design'), thread('codex', '/work/alpha/api/docs'),
+    thread('claude', '/work/alpha-2'), thread('cursor', '/work/alpha-2/')];
+  const mapped = { id: 'beta', name: 'Existing', folders: ['/work/beta'] };
+  const { byFolder, unassigned } = detectFolderProjects(sessions, roots, [mapped], [], () => true);
+  assert.deepEqual(unassigned, []);
+  assert.deepEqual([...byFolder.keys()].sort(), ['/work/alpha', '/work/alpha-2', '/work/alpha/api', '/work/quiet']);
+  assert.deepEqual(byFolder.get('/work/alpha'), [sessions[0]]);
+  assert.deepEqual(byFolder.get('/work/alpha/api'), [sessions[1]]);
+  assert.deepEqual(byFolder.get('/work/alpha-2'), sessions.slice(2));
+  assert.deepEqual(byFolder.get('/work/quiet'), []);
+});
+
+test('missing folders, generic launch folders, private state and subagent-only directories stay unassigned', () => {
+  const paths = ['/', HOME, HOME + '/.claude/sessions', HOME + '/Library/Application Support/Tool', '/tmp/job', '/work/gone', '/work/subagent'];
+  const sessions = paths.map((cwd, i): Session => ({ tool: 'codex', cwd, id: 'codex:' + i, nativeId: String(i), title: 'Test',
+    kind: cwd === '/work/subagent' ? 'subagent' : 'main', updatedAt: 1 }));
+  const folders = sessions.filter(s => s.kind === 'main').map(s => ({ path: s.cwd, named: 'Old', repo: false, threads: {}, lastActivityAt: 1 }));
+  const { byFolder, unassigned } = detectFolderProjects(sessions, folders, [], [], root => root !== '/work/gone');
+  assert.equal(byFolder.size, 0);
+  assert.deepEqual(unassigned, sessions.map(s => s.id));
+});
 
 test('the sidebar keeps active or selected clones under a quiet repository and counts hidden clones', () => {
   const repo = { id: 'repo', name: 'Harbor', counts: { active: 0 } };

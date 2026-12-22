@@ -24,9 +24,13 @@ const host = (site: string) => new URL(site).hostname;
 const lookup = (client: JiraClient, site: string) => (name: string, inputs: Row) =>
   client.call(directory, { cloudId: host(site), name, inputs }).then(data);
 
-export function jiraConnectorIdentity(client: JiraClient, site: string) {
+function requireJiraReads(client: JiraClient) {
   if (tools.some(name => !client.pins[name]) || !client.supports(search, 'view'))
     throw new Error('Codex needs the Atlassian connector with Jira project and full issue reads. You can also connect the Jira API.');
+}
+
+export function jiraConnectorIdentity(client: JiraClient, site: string) {
+  requireJiraReads(client);
   return createHash('sha256').update(JSON.stringify([site, ...tools.map(name => client.pins[name])])).digest('hex');
 }
 
@@ -50,6 +54,8 @@ export function connectedJiraConfig(c: TrackerConfig): TrackerConfig {
 
 export async function connectedOptions(client: JiraClient, config: TrackerConfig, inbox?: SourceDefault): Promise<TrackerSetupOptions> {
   const hint = !config.site && inbox?.kind === 'codex' && inbox.scope?.service === 'jira' ? inbox.scope : undefined;
+  // Refuse an incomplete connector before asking for any directory data.
+  requireJiraReads(client);
   const list = await jiraDirectory(client, String(config.site || ''), undefined, hint?.site);
   const { sites, site, projects, complete, note } = list;
   const connector = jiraConnectorIdentity(client, site || '');
@@ -61,11 +67,25 @@ export async function connectedOptions(client: JiraClient, config: TrackerConfig
     jiraDirectory: { sites, site, connector, ...(inbox && !config.site && { inboxProject }) } };
 }
 
-export function connectedJiraOptions(ctx: TrackerContext) {
-  // Only inspect saved views during explicit setup, never on a scheduled sync.
+export async function connectedJiraOptions(ctx: TrackerContext) {
+  // Inspect saved destinations only when setting up Jira, never on a scheduled sync.
+  if (ctx.explicit === false && ctx.settings.sources.codex === false)
+    throw new Error('Automatic discovery is off for Codex. Choose how to check Jira.');
   const inbox = !ctx.config.site && ctx.project.slug
     ? sourceDefaults(readFollow(ctx.project, { readOnly:true })).jira : undefined;
-  return jiraHost(ctx.project.root, undefined, client => connectedOptions(client, ctx.config, inbox));
+  if (ctx.explicit === false && inbox && inbox.kind !== 'codex')
+    throw new Error(inbox.ambiguous ? 'Inbox uses several Jira connections. Choose one for sprints.'
+      : 'Inbox uses Claude for Jira activity. Choose a connection for sprint tracking.');
+  let opened = false;
+  try {
+    return await jiraHost(ctx.project.root, undefined, client => {
+      opened = true;
+      return connectedOptions(client, ctx.config, inbox);
+    });
+  } catch (error) {
+    if (opened || ctx.config.jiraConnector) throw error;
+    throw new Error('Couldn’t verify Jira. Check Atlassian in Codex or use the Jira API.');
+  }
 }
 
 function page(result: unknown, project: string) {

@@ -83,14 +83,14 @@ test('merge order shows the saved reader with no scheduled Claude turns or reads
   assert.doesNotMatch(render(local),/Find open MRs/);
 });
 
-test('GitLab Issues shows one saved repository, no token form and an actionable local-only state', async t => {
+test('GitLab Issues exposes the source picker and only allows preview with a chosen reader', async t => {
   renderer(t);
   const {TrackersView} = await import('../ui/src/views/Trackers');
-  const render = (via:Access['via']) => {
+  const render = (via:Access['via'], implicit = false) => {
     const repo = urls[1];
     const tracker:TrackerStatus = {
       id:'gitlab',label:'GitLab Issues',description:'',enabled:false,config:{enabled:false},fields:gitlabTracker.fields,
-      tickets:0,features:0,gitlab:{repo,via,choices:[{repo,via}]},
+      tickets:0,features:0,gitlab:{repo,via,implicit,choices:[{repo,via,implicit}]},
     };
     return renderToStaticMarkup(createElement(TrackersView,{
       project,work:{trackers:[tracker]} as WorkView,setupTracker:'gitlab',setWork(){},
@@ -102,8 +102,11 @@ test('GitLab Issues shows one saved repository, no token form and an actionable 
     assert.match(markup,/Preview scope/);
     assert.doesNotMatch(markup,/password|Choose a GitLab repository|Find repositories/);
   }
-  assert.match(render('local'),/Connected tools/);
+  assert.match(render('local'),/Change source/);
   assert.doesNotMatch(render('local'),/Preview scope|Apply to project/);
+  const unselected = render('direct',true);
+  assert.match(unselected,/Choose source/);
+  assert.doesNotMatch(unselected,/Direct|Preview scope|Apply to project/);
 });
 
 test('an Inbox view keeps the saved Jira route while conflicting or Direct connections require a choice', async t => {

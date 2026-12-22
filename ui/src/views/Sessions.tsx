@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { StatusChip } from '../StatusChip';
+import { promptDisplay } from '../codexDisplay';
 import type { ViewModel } from '../model';
 import type { CoordView, Session, ThreadView } from '../api';
 import { BranchName, SessionTag } from '../bits';
@@ -22,14 +23,14 @@ function headline(text?: string): string {
 /** What a thread is doing or last said: the coordinator's reading when it watches the thread, else your last message. */
 function standing(s: Session, t?: ThreadView): { who: string; text: string } | undefined {
   if (t) {
-    if (t.phase === 'working') return t.running ? { who: 'now', text: `running ${t.running.tool}` } : t.lastAsk ? { who: 'on', text: headline(t.lastAsk) } : undefined;
+    if (t.phase === 'working') return t.running ? { who: 'now', text: `running ${t.running.tool}` } : t.lastAsk ? { who: 'on', text: headline(promptDisplay(s.tool, t.lastAsk)) } : undefined;
     if (t.phase === 'stopped') return { who: 'now', text: 'stopped mid-turn' };
     if (t.phase === 'approval') return { who: 'waits on', text: t.waiting ?? 'your approval' };
     const said = headline(t.question?.text ?? t.reply);
     if (said) return { who: t.phase === 'asked' ? 'asks' : 'said', text: said };
   }
   const mine = s.lastPrompt && s.lastPrompt !== s.title ? s.lastPrompt : undefined;
-  return mine ? { who: 'you', text: headline(mine) } : s.note ? { who: 'did', text: s.note } : undefined;
+  return mine ? { who: 'you', text: headline(promptDisplay(s.tool, mine)) } : s.note ? { who: 'did', text: s.note } : undefined;
 }
 
 export function SessionsView({ v, open, track, openThread, coord }: { v: ViewModel; open: (b: string) => void; track: Track; openThread: (id: string) => void; coord?: CoordView }) {
@@ -100,7 +101,7 @@ export function SessionsView({ v, open, track, openThread, coord }: { v: ViewMod
                     <div className="muted">unknown</div>
                   )}
                   <div className="muted mono thr-model" title={s.cwd}>
-                    {s.meta?.cwdMissing ? 'folder deleted' : shortPath(s.worktreePath ?? s.cwd)}
+                    {s.meta?.cwdMissing ? 'folder deleted' : shortPath(s.worktreePath ?? s.cwd)}{s.meta?.cwdAccessDenied && ' · access blocked'}
                   </div>
                 </td>
               )}

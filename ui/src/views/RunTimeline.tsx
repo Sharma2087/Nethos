@@ -3,12 +3,16 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { RunAction, RunEvent, RunLog, RunMember, RunView, SavedRunRule } from '../../../src/core/loops/run-types';
+import { toolLabel } from '../bits';
 import { Icon } from '../icons';
 import { runTimeline, type TimelineRow } from '../runTimeline';
+import { loopBranches } from '../threadLoop';
 import './run-timeline.css';
 
 type Props = {
   run: RunLog;
+  historyOnly?: boolean;
+  thread?: string;
   data: RunView;
   openThread?: (id: string) => void;
   change: (action: RunAction) => void;
@@ -21,6 +25,8 @@ const dateTime = (at:number) => new Date(at).toISOString();
 const useDisplayEffect = typeof window==='undefined' ? useEffect : useLayoutEffect;
 // Match the saved-rule library's identity check, independent of how a run matches questions.
 const ruleKey = (question:string) => question.trim().toLowerCase().replace(/\s+/g,' ');
+const threadLabel = (member:RunMember, showProject=false) =>
+  [toolLabel(member.tool),showProject && member.projectName,member.title].filter(Boolean).join(' · ');
 
 function RuleAction({run,data,change,busy,row,member,event}: Props & {
   row: TimelineRow; member:RunMember; event: RunEvent;
@@ -115,10 +121,10 @@ function Steps({steps,members}: {steps: RunEvent[]; members?:Map<string,RunMembe
     {steps.map(s=>{
       const member = s.thread && members?.get(s.thread);
       return <li key={s.id}>
-        <time dateTime={dateTime(s.at)} title={new Date(s.at).toLocaleString()}>{clock(s.at)}</time>
+        <time dateTime={dateTime(s.at)} title={new Date(s.at).toLocaleString()}>{day(s.at)}<br/>{clock(s.at)}</time>
         <div>
           <strong>{s.title}</strong>
-          {member && <small>{member.title}</small>}
+          {member && <small>{threadLabel(member)}</small>}
           {s.detail && s.detail!==s.question && <p>{s.detail}</p>}
           {s.evidence && <small>{s.evidence}</small>}
         </div>
@@ -127,16 +133,45 @@ function Steps({steps,members}: {steps: RunEvent[]; members?:Map<string,RunMembe
   </ol>;
 }
 
-/** Show the same decision view as Activity without a live run or any actions. */
-export function GoalExample({reviewer,back}:{reviewer:RunLog['draft']['reviewer'];back:()=>void}) {
-  const goalQuote='Keep local evidence of every retry and its result.';
+// These examples never load a real thread or expose actions from a live run.
+const exampleGoal='Keep local evidence of every retry and its result.';
+function exampleRows(reviewer:RunLog['draft']['reviewer']) {
+  const at=(hour:number,minute:number)=>new Date(2026,0,15,hour,minute).getTime();
   const options=['Keep a summary only','Save the full local audit report','Record the final pass count'];
-  const example:RunEvent={id:'example',at:0,kind:'review',title:'Both reviews agree',basis:'goal',
-    question:'Which retry results should I keep?',answer:options[1],
-    detail:'Only the full report shows which attempts failed and why.',
-    decision:{options,selected:1,recommended:0,goalQuote,reviewer,outcome:'verified'}};
-  const [row]=runTimeline({events:[example],state:'running'}).rows;
-  return <RunDecision row={row} back={back}/>;
+  const events:RunEvent[]=[
+    {id:'rule',thread:'Codex · Billing tests',at:at(14,8),kind:'review',title:'Written reply',basis:'rule',ruleIndex:0,
+      question:'Which test data should I use for retries?',answer:'Use the local billing fixture.',
+      detail:'The question asks for the same retry fixture in different words. The saved reply keeps the test local.',
+      decision:{options:[],reviewer,outcome:'verified'}},
+    {id:'goal',thread:'Claude · Audit report',at:at(14,19),kind:'review',title:'Both reviews agree',basis:'goal',
+      question:'Which retry results should I keep?',answer:options[1],
+      detail:'No rule covered this choice. Both reviews picked the full report because the suggested summary would lose individual failures.',
+      decision:{options,selected:1,recommended:0,goalQuote:exampleGoal,reviewer,outcome:'verified'}},
+    {id:'ask',thread:'Claude · Audit report',at:at(14,36),kind:'owner',title:'Your decision',basis:'none',
+      question:'Can I change how long we keep retry logs?',
+      detail:'“Changes to log retention periods” requires your input. This would change when retry logs expire. No reply sent.',
+      decision:{options:[],reviewer,outcome:'held'}},
+  ];
+  return runTimeline({events:events.reverse(),state:'running'}).rows;
+}
+
+export function ExampleRun({reviewer,selected,select}:{
+  reviewer:RunLog['draft']['reviewer'];selected?:string;select:(id?:string)=>void;
+}) {
+  const rows=exampleRows(reviewer);
+  const choice=rows.find(row=>row.first.id===selected);
+  const root=useRef<HTMLElement>(null);
+  return <section className="rlt rl-example" ref={root} aria-label="Example run">
+    {choice ? <RunDecision row={choice} back={()=>{
+      select();
+      requestAnimationFrame(()=>root.current?.querySelector<HTMLButtonElement>('[data-event="'+choice.first.id+'"]')?.focus());
+    }}/> : <>
+      <div className="rl-line"><h3>Example run</h3><small>Auto-answer · 2 threads</small></div>
+      <p>Goal · {exampleGoal}</p>
+      <ol className="rlt-events">{rows.map(row=><Entry key={row.first.id} row={row} example newDay={false}
+        threadName={row.first.thread} open={()=>select(row.first.id)}/>)}</ol>
+    </>}
+  </section>;
 }
 
 // Keep one sheet and one focus scope when moving from a timeline row to its decision.
@@ -151,7 +186,10 @@ export function RunDecision({row,member,back,history}: {
   const root = useRef<HTMLElement>(null);
   const [copy,setCopy] = useState('');
   const head = steps.findLast(s=>s.head)?.head;
-  const rule = reviewed?.ruleIndex!==undefined ? history?.run.draft.rules[reviewed.ruleIndex] : undefined;
+  const rule = reviewed?.ruleIndex!==undefined ? history?.run.draft.rules[reviewed.ruleIndex] ??
+    (example ? {question:'Which fixture covers billing retries?',answer} : undefined) : undefined;
+  const assessment=decision?.assessment;
+  const explainReview=assessment && !reason.includes(assessment);
   const options = decision?.options ?? [];
   const selected = decision?.outcome==='verified' && decision.selected!==undefined &&
     answer && options[decision.selected]===answer ? decision.selected : undefined;
@@ -160,6 +198,8 @@ export function RunDecision({row,member,back,history}: {
   const reviewer = (decision?.reviewer ?? history?.run.draft.reviewer)==='codex' ? 'Codex' : 'Claude';
   const quote = decision?.goalQuote;
   const checked = decision?.verification;
+  const prior = decision?.previousTurn && history?.run.events.find(e=>
+    e.thread===first.thread && e.turn===decision.previousTurn && e.kind==='confirmed');
   useDisplayEffect(()=>{
     const el = root.current;
     if (!el) return;
@@ -172,7 +212,7 @@ export function RunDecision({row,member,back,history}: {
     const dialog = root.current?.closest('dialog');
     if (!dialog) return;
     const escape = (e:KeyboardEvent) => {
-      if (e.key!=='Escape' || e.isComposing || e.defaultPrevented ||
+      if (root.current?.closest('[hidden]') || e.key!=='Escape' || e.isComposing || e.defaultPrevented ||
           (e.target instanceof Element && e.target.closest('.rlt-rule'))) return;
       e.preventDefault();
       if (!busy) back();
@@ -193,8 +233,9 @@ export function RunDecision({row,member,back,history}: {
     </div>
     <div>
       <div className="rlt-byline">
-        {example ? 'Example' : <time dateTime={dateTime(first.at)}>{day(first.at)} · {clock(first.at)}</time>}
-        {member && <span>{member.title}</span>}
+        {example ? 'Example · '+clock(first.at) : <time dateTime={dateTime(first.at)}>{day(first.at)} · {clock(first.at)}</time>}
+        {example && first.thread && <span>{first.thread}</span>}
+        {member && <span>{threadLabel(member)}</span>}
       </div>
       <h3 id={title}>{question || latest.title}</h3>
       {context && context!==question && context!==reason && (context.length>160 ?
@@ -211,12 +252,13 @@ export function RunDecision({row,member,back,history}: {
       </>}
       {reason && reason!==question && reason!==answer && <p className="rlt-why">{reason}</p>}
     </div>
-    {(quote || rule || checked || basis==='Goal') && <div className="rlt-support">
+    {(quote || rule || checked || explainReview || basis==='Goal') && <div className="rlt-support">
       <strong>{basis || (quote ? 'Goal' : 'Review')}</strong>
       {rule && <p>{rule.question===question ? 'Matched the exact question.' : rule.question}</p>}
       {rule && rule.answer!==answer && decision?.outcome!=='held' && <p>{rule.answer}</p>}
       {quote && <p>{quote}</p>}
       {basis==='Goal' && !quote && <p>{history?.run.draft.goal}</p>}
+      {explainReview && <p><span>{reviewer} review</span> · {assessment}</p>}
       {checked && checked!==reason && <p><span>{reviewer} recheck</span> · {checked}</p>}
     </div>}
     {!!otherChoices.length && <details className="rlt-options">
@@ -231,7 +273,7 @@ export function RunDecision({row,member,back,history}: {
         </li>;
       })}</ol>
     </details>}
-    {history && source && member && <div className="rl-actions rlt-actions">
+    {history && !history.historyOnly && source && member && <div className="rl-actions rlt-actions">
       {answer && !requested && !resolved && needs && latest.kind==='owner' && history.run.draft.mode==='assist' &&
         <button type="button" className="link-quiet" onClick={async()=>{
           try { await navigator.clipboard.writeText(answer); setCopy('Copied'); }
@@ -243,26 +285,33 @@ export function RunDecision({row,member,back,history}: {
       <summary>Review history</summary>
       {member && <p>{member.projectName} · {member.title}</p>}
       {(member?.branch || head) && <code>{[member?.branch,head].filter(Boolean).join(' · ')}</code>}
-      {reviewed?.confidence!==undefined && <small>{reviewer} · {reviewed.confidence}% reviewer confidence</small>}
+      {prior && <p>Previous question · {prior.question}<br/>Confirmed reply · {prior.answer}</p>}
+      {decision?.firstConfidence!==undefined ?
+        <small>{reviewer} · First review {decision.firstConfidence}%{decision.secondConfidence!==undefined && ' · Second review '+decision.secondConfidence+'%'}</small> :
+        reviewed?.confidence!==undefined && <small>{reviewer} · {reviewed.confidence}% reviewer confidence</small>}
       <Steps steps={steps}/>
     </details>}
   </section>;
 }
 
-function Entry({row,member,newDay,open}: {
-  row:TimelineRow; member?:RunMember; newDay:boolean; open:(button:HTMLButtonElement)=>void;
+function Entry({row,threadName,newDay,open,example}: {
+  row:TimelineRow; threadName?:string; newDay:boolean; open:(button:HTMLButtonElement)=>void; example?:boolean;
 }) {
-  const {first,latest,question,label,status,basis} = row;
-  return <li data-state={status}>
+  const {first,latest,question,label,status,basis,answer} = row;
+  const preview=example && answer;
+  return <li data-state={preview ? 'example-reply' : status}>
     {newDay && <small className="rlt-day">{day(first.at)}</small>}
     <button type="button" data-event={first.id} className="rlt-open" onClick={e=>open(e.currentTarget)}>
       <time dateTime={dateTime(first.at)}>{clock(first.at)}</time>
       <span className="rlt-body">
         <span className="rlt-title">{question || latest.title}</span>
+        {(preview || row.confirmed) && answer && <span className="rlt-answer-preview">{answer}</span>}
         <span className="rlt-meta">
-          {(question || label!==latest.title) && <span className="rlt-status">{label}</span>}
-          {basis && <span>{basis}</span>}
-          {member && <span title={member.title}>{member.title}</span>}
+          {preview ? <span className="rlt-status">{basis==='Goal' ? 'Goal reply' : 'Rule reply'}</span> : <>
+            {(question || label!==latest.title) && <span className="rlt-status">{label}</span>}
+            {basis && <span>{basis}</span>}
+          </>}
+          {threadName && <span title={threadName}>{threadName}</span>}
         </span>
       </span>
       <Icon name="chevronRight" size={14}/>
@@ -271,14 +320,30 @@ function Entry({row,member,newDay,open}: {
 }
 
 export function RunTimeline(props:Props) {
-  const {run} = props;
+  const {run,thread} = props;
+  const [scope,setScope] = useState(thread ? 'thread:'+thread : 'all');
   const [focus,setFocus] = useState(false);
   const [limit,setLimit] = useState(24);
   const [selected,select] = useState<string>();
   const root = useRef<HTMLElement>(null);
   const resume = useRef<{id:string; scroll:number}>();
   const members = new Map(run.members.map(m=>[m.id,m]));
-  const {rows,background} = runTimeline(run);
+  const branches = loopBranches(run.members);
+  const scoped = scope.startsWith('thread:') ? scope.slice(7) : undefined;
+  const branch = branches.find(b=>b.key===scope);
+  const {rows,background} = runTimeline(run,scope==='all' ? undefined :
+    scoped ?? new Set(branch?.members.map(m=>m.id)));
+  const multipleProjects = new Set(run.members.map(m=>m.project)).size>1;
+  const threadName = (id?:string) => {
+    const member = id && members.get(id);
+    if (member) return threadLabel(member,!branch && multipleProjects) +
+      (!branch && member.branch && (scoped || branches.length>1) ? ' · '+member.branch : '');
+  };
+  const switchScope = (next:string) => {
+    setFocus(false);
+    setLimit(24);
+    setScope(next);
+  };
   const current = rows.find(row=>row.first.id===selected);
   const pending = rows.filter(row=>row.needs);
   const visible = focus ? pending : rows;
@@ -299,29 +364,44 @@ export function RunTimeline(props:Props) {
   },[active]);
   return <section className="rlt" ref={root} aria-label="Loop activity">
     {current ? <RunDecision history={props} row={current} member={members.get(current.first.thread ?? '')} back={()=>select(undefined)}/> : <>
-      <div className="rl-line">
+      <div className="rl-line rlt-toolbar">
         <h3 tabIndex={-1}>Activity</h3>
+        {members.size>1 && <select className="field rlt-scope" aria-label="Show activity for"
+          value={scope} title={branch?.branch} onChange={e=>switchScope(e.currentTarget.value)}>
+          {thread && <option value={'thread:'+thread}>This thread</option>}
+          <option value="all">All threads</option>
+          {branches.some(b=>b.members.length<members.size) && <optgroup label="Branches">
+            {branches.map(b=><option key={b.key} value={b.key}>{multipleProjects && b.project+' · '}{b.branch}</option>)}
+          </optgroup>}
+          {!thread && <optgroup label="Threads">
+            {run.members.map(m=><option key={m.id} value={'thread:'+m.id}>{threadLabel(m,multipleProjects)}{m.branch && ' · '+m.branch}</option>)}
+          </optgroup>}
+        </select>}
         {(pending.length>0 || focus) && <label className="rl-option">
           <input type="checkbox" checked={focus} onChange={e=>setFocus(e.target.checked)}/>
           Needs you ({pending.length})
         </label>}
       </div>
-      {questions>0 && <small>{questions} question{questions===1?'':'s'}{confirmed>0 && ' · '+confirmed+(confirmed===1?' reply':' replies')+' confirmed'}</small>}
-      {!visible.length && <p>{focus ? 'No decisions to review.' : 'No questions recorded yet.'}</p>}
+      <div className="rlt-caption">
+        {scoped && <span title={threadName(scoped)}>{threadName(scoped)}</span>}
+        {questions>0 && <span>{questions} question{questions===1?'':'s'}{confirmed>0 && ' · '+confirmed+(confirmed===1?' reply':' replies')+' confirmed'}</span>}
+      </div>
+      {!visible.length && <p>{focus ? 'No decisions to review.' :
+        'No questions recorded'+(scoped ? ' for this thread' : branch ? ' for this branch' : '')+(run.state==='running' ? ' yet.' : '.')}</p>}
       {visible.length>limit && <button type="button" className="link-quiet" onClick={()=>setLimit(n=>n+24)}>Show earlier activity</button>}
       <ol className="rlt-events">
         {visible.slice(-limit).map((row,i,shown)=>{
           const {first} = row;
           const newDay = !i || day(shown[i-1].first.at)!==day(first.at);
-          return <Entry key={first.id} row={row} newDay={newDay} member={members.get(first.thread ?? '')} open={button=>{
+          return <Entry key={first.id} row={row} newDay={newDay} threadName={scoped ? undefined : threadName(first.thread)} open={button=>{
             resume.current={id:first.id,scroll:button.closest('.rl-main')?.scrollTop ?? 0};
             select(first.id);
           }}/>;
         })}
       </ol>
-      {!!background.length && <details className="rlt-audit">
+      {!!background.length && !focus && <details className="rlt-audit" key={scope} open={!rows.length}>
         <summary>Thread updates ({background.length})</summary>
-        <Steps steps={background} members={members}/>
+        <Steps steps={background} members={scoped ? undefined : members}/>
       </details>}
     </>}
   </section>;

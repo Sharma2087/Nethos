@@ -8,6 +8,7 @@ import { productEnv } from '../product-env';
 import { checkWithClaude, findTools, looksReadOnly } from '../follow/claude';
 import { countTaskPages } from '../widget-sources/pages';
 import { callWidgetTool, discoverWidgetTools, readWidgetTaskCounts } from '../widget-sources/providers';
+import { CodexSourceError } from '../widget-sources/provider-rpc';
 import {
   canonical,
   object,
@@ -160,6 +161,10 @@ function enabled() {
     throw new HubError('Live connections are turned off in this scratch workspace.');
 }
 export const adapters: Adapter = {
+  async activity(_scope, c, secret, signal, since) {
+    enabled();
+    return direct.activity(c, secret, signal, since);
+  },
   async discover(scope, draft, signal) {
     enabled();
     const provider = draft.provider;
@@ -177,18 +182,19 @@ export const adapters: Adapter = {
       }));
     }
     if (provider === 'codex') {
-      const inventory = await discoverWidgetTools('codex', scope.root, signal);
+      const inventory = await discoverWidgetTools('codex', scope.root, signal).catch(error => {
+        // Only protocol errors with deliberately public messages cross into setup.
+        // Raw CLI diagnostics can contain credentials and remain private.
+        if (error instanceof CodexSourceError) throw new HubError(error.message);
+        throw error;
+      });
+      const choices = inventory.tools
+        .filter(t => t.callable && eligible(t.tool))
+        .map(t => ({ server:t.server, name:t.tool, description:t.description, fingerprint:t.fingerprint, schema:t.inputSchema }));
+      if (!choices.length && inventory.message) throw new HubError(inventory.message);
       return {
         provider,
-        choices: inventory.tools
-          .filter((t) => t.callable && eligible(t.tool))
-          .map((t) => ({
-            server: t.server,
-            name: t.tool,
-            description: t.description,
-            fingerprint: t.fingerprint,
-            schema: t.inputSchema,
-          })),
+        choices,
       };
     }
     const found = await findTools(scope.root, undefined, signal);

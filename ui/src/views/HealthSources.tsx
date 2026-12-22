@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { ConnectRepository, RepositoryContext, repositoryAddress } from './RepositoryCheck';
 import { api, subscribe, type BaseHealth, type CiStatus, type Project } from '../api';
 import type { Directory, HealthPreview, Option } from '../../../src/core/health/routes';
 import { BrandMark } from '../BrandMark';
@@ -13,6 +14,8 @@ type RepositoryProject = Pick<Project,'id'|'name'|'root'|'baseBranch'> & Partial
 type Host = 'codex' | 'claude';
 type Sources = Partial<Record<Host, Directory | null>>;
 const hosts: Host[] = ['claude', 'codex'];
+export type RequestAccess = Awaited<ReturnType<typeof api.connectGitLab>>;
+type Purpose = 'issues' | 'project';
 const repoKey = (t: CiStatus['target']) => t.host + '/' + t.project;
 type Probe = { source?: string; preview?: HealthPreview; error?: string };
 const previewStatus = {
@@ -24,6 +27,7 @@ const previewStatus = {
 };
 
 function unconfigured(c: CiStatus) {
+  if (c.access?.implicit) return true;
   return !c.connected && !c.tokenSource && (!c.access || (c.access.via === 'direct' && c.access.implicit === true));
 }
 
@@ -62,15 +66,16 @@ export function savedSourceIssue(c: CiStatus, sources: Sources) {
 export function alternateSource(c: CiStatus, choices: Option[]) {
   // MCP availability alone does not guarantee repository access. Offer a
   // separate verified read if a selected tool answered but couldn't read CI.
-  const others = choices.filter((o) => o.state === 'available' && o.via === c.access?.via && o.id !== c.access.id);
+  const directFailed = c.access?.via === 'direct' && !c.access.implicit && !!c.error;
+  const others = choices.filter((o) => o.state === 'available' && (directFailed || o.via === c.access?.via) && o.id !== c.access?.id);
   return others.length === 1 ? others[0] : undefined;
 }
 
 export function refreshRoute(c: CiStatus, sources: Sources) {
-  if (savedSourceIssue(c, sources)) return;
+  if (c.access?.noPipelines || savedSourceIssue(c, sources)) return;
   if (c.access?.via === 'claude' || c.access?.via === 'codex') return { ...c.access, preview: false };
-  if (!unconfigured(c)) return;
-  const available = sourceOptions(c, sources).filter((o) => o.state === 'available');
+  if (!unconfigured(c) || c.connected || c.tokenSource) return;
+  const available = sourceOptions(c, sources).filter((o) => o.state === 'available' && !o.noPipelines);
   if (available.length === 1 && available[0].via === 'codex') return { ...available[0], preview: true };
 }
 
@@ -91,6 +96,7 @@ export function syncText(s: BaseHealth['sync'][number]) {
 }
 
 function result(c: CiStatus) {
+  if (c.access?.noPipelines) return 'No pipeline tool';
   if (!c.connected) return c.access?.via === 'local' ? 'Checks off' : c.error ? 'Check access' : 'Check runs';
   if (c.verdict === 'failing') return 'Failed';
   if (c.verdict === 'healthy') return 'Passed';
@@ -138,7 +144,7 @@ function BranchCheck({project,c}: {project: RepositoryProject; c: CiStatus}) {
   const branches = (project.branches ?? []).filter(b => b.exists && !b.detached && b.name !== project.baseBranch && b.head);
   const selected = branches.find(b => b.name === name);
   const access = c.access;
-  if (!branches.length || !access || (access.via !== 'codex' && access.via !== 'claude')) return null;
+  if (!branches.length || !access || access.noPipelines || (access.via !== 'codex' && access.via !== 'claude')) return null;
   const check = async () => {
     if (!selected?.head || working) return;
     busy(true);
@@ -182,10 +188,16 @@ function Remote({
   reload,
   notify,
   compact,
+  onRequests,
+  suggest,
+  purpose,
 }: {
   compact?: boolean;
+  onRequests?: (result: RequestAccess) => void;
+  suggest?: boolean;
+  purpose?: Purpose;
   project: RepositoryProject;
-  c: CiStatus;
+  c: CiStatus & {sourceVersion?: number};
   sources: Sources;
   refresh: () => void;
   check: () => void;
@@ -204,24 +216,32 @@ function Remote({
   const runs = t.provider === 'github' ? 'Actions runs' : 'pipelines';
   const address = repoKey(t);
   const via = c.access?.via ?? 'direct';
+  const inspection = useContext(RepositoryContext);
+  const found = inspection?.result;
+  const matches = found && repositoryAddress(found)===address;
   const [direct, setDirect] = useState(false);
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState('');
   const [error, report] = useState('');
   const [signing, sign] = useState(false);
   const options = sourceOptions(c, sources);
-  const choices = options.filter((o) => o.state === 'available');
+  const gitLabPurpose = t.provider === 'gitlab' ? purpose : undefined;
+  const choices = options.filter(o => o.state === 'available' &&
+    (onRequests ? o.mergeRequests !== false : gitLabPurpose === 'issues' ? o.issues !== false :
+      gitLabPurpose === 'project' || !o.noPipelines));
   const available = choices.length === 1 ? choices[0] : undefined;
   const metadata = options.find((o) => o.state === 'metadata');
   const loading = hosts.some((h) => sources[h] === undefined);
   const unlinked = unconfigured(c);
+  const quickCheck = unlinked && matches && (found.state==='available' || found.state==='failed') &&
+    choices.some(o=>o.id===found.id);
   const disconnected = savedSourceIssue(c, sources);
   const pluginOnly =
     options.some((o) => o.via === 'claude' && o.name.startsWith('plugin:') && o.state === 'sign-in') &&
     !options.some((o) => o.via === 'claude' && o.name.startsWith('claude.ai '));
   const tested = unlinked && available && probe?.source === available.id ? probe : undefined;
   const preview = !error && tested?.preview?.sha === sha ? tested?.preview : undefined;
-  const savedError = (probe?.source === c.access?.id && probe?.error) || (!unlinked && c.error);
+  const savedError = (probe?.source === c.access?.id && probe?.error) || (!onRequests && !unlinked && c.error);
   const problem = error || tested?.error || (!disconnected && savedError) || '';
   const alternate = savedError && !error ? alternateSource(c, choices) : undefined;
   const suggested = unlinked ? available : disconnected?.replacement ?? alternate;
@@ -287,6 +307,19 @@ function Remote({
     });
   }
   function select(id: string, host?: string) {
+    const option = options.find(o => o.id === id);
+    const purpose = onRequests ? 'requests' : gitLabPurpose;
+    const checkPipeline = purpose === 'project' && option?.via === 'codex' && !option.mergeRequests && !option.issues;
+    if (purpose && !checkPipeline && id !== 'local' && (host || onRequests)) {
+      void action(onRequests ? 'Checking open MRs…' : 'Checking project access…', async () => {
+        const version = c.sourceVersion ?? (await api.repositoryStatus(project.id, project.baseBranch, address)).sourceVersion;
+        const result = await api.connectGitLab(project.id, project.baseBranch, t, id, host ?? 'direct', version, purpose);
+        onRequests?.(result);
+        reload(host ?? id);
+        toggle(false);
+      });
+      return;
+    }
     void action(
       host === 'claude' ? 'Reading with Claude…' : host === 'codex' ? 'Reading with Codex…' : 'Updating…',
       async () => {
@@ -315,13 +348,33 @@ function Remote({
       }
     });
   }
+  function methodDetail(o: Option) {
+    if (o.state === 'metadata') return 'Repository lookup only.';
+    if (o.state === 'sign-in') return o.name.startsWith('plugin:') && pluginOnly
+      ? 'Sign in to the plugin in Claude Code.' : 'This source needs sign-in.';
+    if (o.state === 'unavailable') return 'Check this connection in ' + labels[o.via];
+    if (o.via === 'claude') {
+      if (onRequests) return 'Uses Claude turns to check MRs.';
+      if (gitLabPurpose) return 'Checks the project in one Claude turn.';
+      return 'Reads ' + runs + ' for this branch in one Claude turn.';
+    }
+    if (t.provider === 'gitlab') {
+      if (gitLabPurpose === 'issues' && o.issues === false) return 'No issue reader available.';
+      if (onRequests && o.mergeRequests === false) return 'No MR lookup tool available.';
+      const features = [o.mergeRequests && 'Merge requests', o.issues && 'Issues', !o.noPipelines && 'Pipelines'];
+      return features.filter(Boolean).join(' · ') + (o.noPipelines ? ' · No pipeline tool' : '');
+    }
+    return o.pushOnly ? 'Reads GitHub Actions push runs for this commit.' : 'Reads ' + runs + ' for this branch.';
+  }
   function hint() {
     if (preview) return previewStatus[preview.verdict];
     if (suggested) return methodLabel(suggested) + ' found';
     if (disconnected) return disconnected.message;
     if (!unlinked) return result(c);
     if (loading) return 'Finding connections…';
-    if (choices.length) return 'Choose a connection';
+    if (choices.length) return 'Choose a source';
+    if (unlinked && c.tokenSource) return 'Direct token available';
+    if (options.some(o => o.noPipelines)) return 'No pipeline tool';
     if (metadata) return 'Repository tool only';
     if (pluginOnly) return 'Claude plugin signed out';
     if (hosts.every((h) => sources[h] === null)) return 'Couldn’t check connections';
@@ -330,13 +383,7 @@ function Remote({
   const add = unlinked && !choices.length && !loading && hosts.some((h) => sources[h] !== null);
   const actionLabel = expanded
     ? 'Close'
-    : problem || (disconnected && !suggested)
-      ? 'Review access'
-      : add
-        ? 'Add ' + name
-        : unlinked && !available
-          ? 'Connect'
-          : 'Source';
+    : unlinked ? 'Choose source' : 'Change source';
   const current =
     via === 'direct' && c.tokenSource
       ? c.tokenSource === 'env'
@@ -350,6 +397,35 @@ function Remote({
       : c.connected && !disconnected
         ? current + ' · Read access verified'
         : 'Read access unverified for ' + runs;
+  if (suggest && onRequests) {
+    if (unlinked && inspection?.busy && !found) return <small role="status">Checking GitLab…</small>;
+    if (quickCheck) return <div className="landing-readers">
+      <span role="status">{found.state==='failed' ? 'Couldn’t verify GitLab access.' :
+        'GitLab via ' + (found.via==='claude' ? 'Claude Code' : 'Codex')}</span>
+      <ConnectRepository key={found.id} check={inspection!}/>
+    </div>;
+    const readers = choices.filter(o => o.id !== c.access?.id);
+    const claude = readers.some(o => o.via === 'claude');
+    return <div className="landing-readers">
+      <div>
+        <BrandMark name="gitlab" size={17}/>
+        <span role="status">{busy || (readers.length ? unlinked ? 'Find open MRs' : 'Try another source' :
+          loading ? 'Looking for GitLab connections…' : c.tokenSource && unlinked ? 'GitLab token available' :
+          options.some(o=>o.state==='sign-in') ? 'GitLab needs sign-in' :
+          options.some(o=>o.mergeRequests===false) ? 'No MR tool available' :
+          hosts.every(h=>sources[h]===null) ? 'Couldn’t check GitLab connections' :
+          unlinked ? 'Connect GitLab to find open MRs' : 'No other MR source found')}</span>
+        {readers.map(o => <button type="button" className="btn small" key={o.id} disabled={locked}
+          onClick={()=>select(o.id, o.via)}>
+          <BrandMark name={o.via} size={14}/>Use {readers.filter(r=>r.via===o.via).length>1 ? o.name : labels[o.via]}
+        </button>)}
+        {unlinked && c.tokenSource && <button type="button" className="btn small" disabled={locked}
+          onClick={()=>select('direct')}>Use Direct</button>}
+      </div>
+      {error ? <small role="alert">{error}</small> : !!(readers.length || (unlinked && c.tokenSource)) &&
+        <small>Nethos saves your choice for {t.project}.{claude && ' Claude uses model turns.'}</small>}
+    </div>;
+  }
   return (
     <article className="health-remote" aria-label={address}>
       {!compact && <div className="health-repo">
@@ -385,8 +461,10 @@ function Remote({
               {preview.sha.slice(0, 8)}
             </small>
           )}
-          {!busy && (!problem || alternate) && suggested?.via === 'claude' && <small>One Claude turn per check</small>}
-          {unlinked && !busy && !preview && !problem && available?.via === 'codex' && (
+          {!busy && quickCheck && found.via==='claude' ?
+            <small>{t.provider==='gitlab'?'Up to 3 Claude turns':'1 Claude turn'}</small> :
+            !busy && (!problem || alternate) && suggested?.via === 'claude' && <small>One Claude turn per check</small>}
+          {unlinked && !quickCheck && !busy && !preview && !problem && available?.via === 'codex' && (
             <small>Refresh to test read access</small>
           )}
           {!unlinked && !disconnected && !busy && !problem && via !== 'local' && (
@@ -404,12 +482,13 @@ function Remote({
               {c.verdict === 'failing' ? 'Inspect failure' : 'View run'} <Icon name="arrowUpRight" size={14} />
             </a>
           )}
-          {!expanded && suggested && (!problem || alternate) && !loading && (
+          {!expanded && quickCheck ? <ConnectRepository key={found.id} check={inspection!} compact/> :
+            !expanded && suggested && (!problem || alternate) && !loading && (
             <button className="btn small" disabled={locked} onClick={() => select(suggested.id, suggested.via)}>
               Use {methodLabel(suggested)}
             </button>
           )}
-          {!expanded && active && !disconnected && !c.connected && !problem && (
+          {!expanded && active && !c.access?.noPipelines && !disconnected && !c.connected && !problem && (
             <button className="btn small" disabled={locked} onClick={() => select(c.access!.id, via)}>
               Check
             </button>
@@ -429,7 +508,7 @@ function Remote({
         <div className="health-source">
           {compact && busy && <span role="status">{busy}</span>}
           <div className="health-options-head">
-            <strong>{compact ? 'Connection for ' + project.name : 'Read-only checks · ' + project.baseBranch}</strong>
+            <strong>{onRequests ? 'GitLab for ' + project.name : compact ? 'Connection for ' + project.name : 'Read-only checks · ' + project.baseBranch}</strong>
             <a href={requests} target="_blank" rel="noreferrer">
               {t.provider === 'gitlab' ? 'Merge requests' : 'Pull requests'} <Icon name="arrowUpRight" size={12} />
             </a>
@@ -458,13 +537,27 @@ function Remote({
               </a>
             </p>
           )}
+          {onRequests ? <p className="health-setup">Find open MRs and save the connection for this repository.</p> :
+          gitLabPurpose ? <p className="health-setup">{gitLabPurpose === 'issues'
+            ? 'Connect the repository, then preview which issues to include.'
+            : 'Use this connection for GitLab in this project. Each tool needs access to the data it reads.'}</p> :
           <details className="health-permissions">
             <summary>Permissions · {readStatus}</summary>
             <p>
               {name} checks {runs} on {project.baseBranch}. Plan uses the same connection. Reading issues{name === 'GitLab' && ' or merge requests'} requires separate permission from {name}.
             </p>
             <p>Publishing a branch or changing a draft requires separate write access and your confirmation.</p>
-          </details>
+          </details>}
+          {via === 'claude' && c.access && <label className="health-setup">
+            <input type="checkbox" disabled={locked} checked={!!c.access.onOpen}
+              onChange={e=>{
+                const enabled=e.target.checked;
+                void action('Updating…',async()=>{
+                  await api.refreshRepositoryOnOpen(project.id,project.baseBranch,address,c.access!.id,enabled);
+                  reload('claude');
+                });
+              }}/> Refresh on open · {t.provider==='gitlab'?'Up to 3 Claude turns for open MRs and pipelines':'1 Claude turn for Actions'}
+          </label>}
           {options.map((o) => (
             <div className="health-method" key={o.id}>
               <BrandMark name={o.via} size={16} />
@@ -473,19 +566,7 @@ function Remote({
                 {options.filter((x) => methodLabel(x) === methodLabel(o)).length > 1 ? ' · ' + o.name : ''}
                 {o.id === c.access?.id && ' · Selected'}
                 <small>
-                  {o.state === 'metadata'
-                    ? 'Repository lookup available. This connection does not expose a reader for ' + runs + '.'
-                    : o.state === 'sign-in'
-                      ? o.name.startsWith('plugin:') && pluginOnly
-                        ? 'Claude Code reports this plugin signed out. The desktop connector isn’t visible here.'
-                        : 'This source needs sign-in.'
-                      : o.state === 'unavailable'
-                        ? 'Check this connection in ' + labels[o.via]
-                        : o.via === 'claude'
-                          ? 'Reads ' + runs + ' for this branch in one Claude turn.'
-                          : o.pushOnly
-                            ? 'Reads GitHub Actions push runs for this commit.'
-                            : 'Reads ' + runs + ' for this branch.'}
+                  {methodDetail(o)}
                 </small>
               </span>
               {o.state === 'sign-in' &&
@@ -503,17 +584,19 @@ function Remote({
                     Sign in to {o.name.startsWith('plugin:') ? 'plugin' : 'source'}
                   </button>
                 ))}
-              {o.state === 'available' && o.id !== c.access?.id && (
+              {choices.includes(o) && o.id !== c.access?.id && (
                 <button className="btn small" disabled={locked} onClick={() => select(o.id, o.via)}>
                   Use {methodLabel(o)}
                 </button>
               )}
             </div>
           ))}
+          <details className="health-permissions" open={!unlinked && via==='direct' || undefined}>
+          <summary>Direct API access{!unlinked && via==='direct' && ' · Selected'}</summary>
           <div className="health-method">
             <Icon name="plug" size={16} />
             <span>
-              <strong>Direct{via === 'direct' && !unlinked && ' · Selected'}</strong>
+              <strong>{t.host}</strong>
               <small>
                 {c.tokenSource === 'env'
                   ? 'Uses the environment token'
@@ -527,7 +610,7 @@ function Remote({
             <div className="health-actions">
               {(via !== 'direct' || c.access?.implicit) && (
                 <button className="btn small" disabled={locked} onClick={() => select('direct')}>
-                  Use direct
+                  Use Direct
                 </button>
               )}
               {via === 'direct' && c.tokenSource !== 'env' && (
@@ -571,6 +654,7 @@ function Remote({
               </button>
             </form>
           )}
+          </details>
           <div className="health-foot">
             <span>
               {searching
@@ -610,14 +694,17 @@ function Remote({
 
 /** The same repository picker in Connected tools and Merge order. Only load the
  * selected repository. Opening the picker must never start a model turn. */
-export function RepositoryEditor({project, address, close, changed, notify}: {
+export function RepositoryEditor({project, address, close, changed, notify, onRequests, suggest, purpose}: {
   project: RepositoryProject;
   address: string;
   close: () => void;
   changed: (via?: string) => void;
   notify: (message: string) => void;
+  onRequests?: (result: RequestAccess) => void;
+  suggest?: boolean;
+  purpose?: Purpose;
 }) {
-  const [status, setStatus] = useState<CiStatus>();
+  const [status, setStatus] = useState<Awaited<ReturnType<typeof api.repositoryStatus>>>();
   const [error, setError] = useState('');
   const [sources, setSources] = useState<Sources>({});
   const [revision, setRevision] = useState(0);
@@ -632,13 +719,13 @@ export function RepositoryEditor({project, address, close, changed, notify}: {
       api.healthSources(project.id, project.baseBranch, host, revision > 0).catch(() => null)
         .then(rows => { if (active) setSources(prev => ({ ...prev, [host]: rows })); });
     }
-    const stop = subscribe(e => { if (e.type === 'tools') refresh(); });
+    const stop = subscribe(e => { if (e.type === 'tools' || (e.type === 'repository-source' && e.project === project.id)) refresh(); });
     return () => { active = false; stop(); };
   }, [project.id, project.baseBranch, address, revision, refresh]);
   return <div className="repository-editor">
     {error ? <p role="alert">{error} <button className="btn small" onClick={refresh}>Retry</button></p>
       : !status || repoKey(status.target) !== address ? <span role="status">Checking connections…</span>
-      : <Remote compact project={project} c={status} sources={sources} expanded
+      : <Remote compact project={project} c={status} sources={sources} expanded onRequests={onRequests} suggest={suggest} purpose={purpose}
           searching={hosts.some(host => sources[host] === undefined)} checking={false}
           check={refresh} refresh={refresh} reload={changed} notify={notify}
           toggle={expanded => { if (!expanded) close(); }} />}

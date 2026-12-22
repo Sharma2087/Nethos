@@ -26,7 +26,7 @@ fi
 if command -v node >/dev/null 2>&1; then
   exec node "$CLI" "$@"
 fi
-for APP in "$ROOT"/release/Nethos-darwin-*/Nethos.app/Contents/MacOS/Nethos; do
+for APP in "$ROOT"/release/desktop/Nethos-darwin-*/Nethos.app/Contents/MacOS/Nethos "$ROOT"/release/Nethos-darwin-*/Nethos.app/Contents/MacOS/Nethos "$ROOT"/release/Nethos.app/Contents/MacOS/Nethos; do
   if [ -x "$APP" ]; then
     ELECTRON_RUN_AS_NODE=1 exec "$APP" "$CLI" "$@"
   fi

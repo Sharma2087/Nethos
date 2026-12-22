@@ -108,3 +108,80 @@ button.risk-side:is(:hover,:focus-visible) .branch-name { text-decoration: under
   .risk-head .mr-recap { grid-row: 3; }
   .risk-detail { padding-inline: 12px; }
 }
+
+/* A scoped comparison already names the selected branch above the list. */
+.risk-list .risk-peer { grid-template-columns: 1fr; padding: 0; }
+.risk-peer .risk-toggle {
+  grid-column: 1;
+  grid-row: 1;
+  grid-template-columns: 16px minmax(0,1fr) auto;
+  grid-template-rows: auto;
+  gap: 8px;
+  min-height: 38px;
+  padding: 7px 4px;
+}
+.risk-peer .risk-count { grid-column: 3; grid-row: 1; padding: 0; color: var(--ink-2); }
+.risk-peer .risk-side .branch-name { white-space: normal; overflow-wrap: anywhere; }
+.risk-peer + .risk-detail { padding: 4px 4px 12px 28px; }
+.risk-peer-name { min-width: 0; }
+.risk-idle { display: block; font-size: 12px; color: var(--ink-2); }
+.peer-action { margin-left: 20px; }
+.peer-action .risk-open { padding-block: 4px; }
+.br-check .risk-list { margin-top: 6px; }
+.conflict-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 6px 0 8px;
+  color: var(--ink-2);
+  font: 400 13px/1.5 var(--sans);
+}
+.conflict-summary > div { min-width: 0; flex: 1 1 240px; }
+.conflict-summary :is(summary,button) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  border: none;
+  padding: 2px 0;
+  background: transparent;
+  font: 500 12.5px/1.5 var(--sans);
+  color: var(--ink-2);
+  cursor: pointer;
+  list-style: none;
+}
+.conflict-summary :is(summary,button):hover { color: var(--accent); }
+.conflict-summary details[open] svg { transform: rotate(90deg); }
+.conflict-summary ul, .conflict-paths {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  max-height: min(38vh,320px);
+  overflow: auto;
+}
+.conflict-summary li { display: flex; gap: 12px; justify-content: space-between; padding-block: 3px; }
+.conflict-summary li span { flex: none; font-variant-numeric: tabular-nums; }
+.conflict-summary code, .conflict-paths code {
+  font: 400 12px/1.6 var(--mono,ui-monospace,monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.conflict-paths button {
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  padding: 4px;
+  border: none;
+  width: 100%;
+  display: block;
+}
+.conflict-paths button:hover { background: var(--hover); }
+.conflict-paths button:focus-visible { outline-offset: -2px; }
+@container risks (max-width: 430px) {
+  .risk-peer .risk-toggle { grid-template-columns: 16px minmax(0,1fr); row-gap: 2px; }
+  .risk-peer .risk-count { grid-column: 2; grid-row: 2; justify-content: flex-start; }
+  .risk-peer + .risk-detail { padding-left: 4px; }
+}

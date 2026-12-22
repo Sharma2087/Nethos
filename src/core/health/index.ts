@@ -5,7 +5,8 @@ import { ciTargets, healthRoutes, type Access } from './routes';
 import { statSync } from 'node:fs';
 import path from 'node:path';
 import type { Project } from '../types';
-import { historyStart, targetHistory, type TargetHistory } from './history';
+import { targetHistory, type TargetHistory, type HistoryEntry } from './history';
+import { OVERVIEW_DAYS, historyStart } from './history-window';
 import { aheadBehind } from '../git';
 import { git } from '../util';
 import { CI_PROVIDERS, judgeCommit, explainCiError, readCiToken, type CiRun, type CiTarget } from './ci';
@@ -51,7 +52,7 @@ export interface BaseHealth {
   checkout?: { path: string; branch?: string; dirty: number };
   history?: TargetHistory;
   /** Last seven calendar days in the same scope as history. */
-  landings: CommitRef[];
+  landings: HistoryEntry[];
   reverts: CommitRef[];
   /** Local non-merge commits on the first-parent line, past seven days. */
   direct7?: number;
@@ -131,6 +132,8 @@ export async function readBaseCi(project: Project, t: CiTarget, baseSha: string)
   const current = () => healthRoutes.version(project) === version && healthRoutes.route(project, t).via === 'direct';
   const s: CiStatus = { target: t, label: p.label, tokenHelp: p.tokenHelp, connected: false, access, runs: [], current: [], verdict: 'unknown', failedJobs: [] };
   if (access.via === 'local') return s;
+  // Keep Direct credentials out of passive discovery. The connection editor can check them on demand.
+  if (access.implicit && (t.provider === 'gitlab' || t.provider === 'github')) return s;
   // Keep every remote visible, but a saved source (including Local only)
   // suppresses implicit API reads on other repositories at this provider.
   if (access.implicit && ciTargets(project).some(other =>
@@ -204,6 +207,7 @@ async function collectHealth(project: Project): Promise<BaseHealth> {
   const head = headRes.code === 0 ? rows(headRes.stdout)[0] : undefined;
   const revision = head?.sha ?? ref;
   const now = Date.now();
+  const overviewStart = historyStart(now, OVERVIEW_DAYS);
   const fetchedAt = lastFetch(project);
   // Pin one revision per remote for both the sync comparison and the history.
   const remotes = await Promise.all(project.remotes.map(async r => {
@@ -257,7 +261,7 @@ async function collectHealth(project: Project): Promise<BaseHealth> {
     sync,
     fetchedAt,
     history,
-    landings: history.entries.filter(c => c.at >= historyStart(now, 7)),
+    landings: history.entries.filter(c => c.at >= overviewStart),
     reverts: rows(revertRes.stdout).filter(c => /^revert(?:\(.*?\))?[!: ]/i.test(c.subject)),
     direct7: directRes.code === 0 && /^\d+$/.test(directRes.stdout.trim()) ? Number(directRes.stdout.trim()) : undefined,
     checkedAt: Date.now(),

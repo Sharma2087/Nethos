@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import { UsageBadge } from '../AccountUsage';
+import { CliSetup } from '../CliSetup';
+import { ModelUsage } from './ModelUsage';
 import { SKY_SCENES } from '../../../src/core/appearance-options';
 import { Icon } from '../icons';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
@@ -76,6 +78,7 @@ function BackgroundChecks({ overview, current, interval }: { overview: Overview;
 
 export function SettingsModal({
   focusSources,
+  focusAgent,
   overview,
   project,
   close,
@@ -89,6 +92,7 @@ export function SettingsModal({
 }: {
   overview: Overview;
   focusSources?: boolean;
+  focusAgent?: boolean;
   /** Set when Settings was opened from a project; its own settings show then. */
   project?: Project;
   close: () => void;
@@ -103,13 +107,14 @@ export function SettingsModal({
   const [s, setS] = useState<Settings>();
   const original = useRef<Settings>();
   const scanHeading = useRef<HTMLHeadingElement>(null);
+  const providerSelect = useRef<HTMLSelectElement>(null);
   const loaded = !!s;
   useEffect(() => {
-    if (focusSources && loaded) {
-      scanHeading.current?.focus({preventScroll:true});
-      scanHeading.current?.scrollIntoView({block:'start'});
-    }
-  }, [focusSources, loaded]);
+    if (!loaded) return;
+    const target = focusAgent ? providerSelect.current : focusSources ? scanHeading.current : null;
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:focusAgent ? 'center' : 'start'});
+  }, [focusAgent, focusSources, loaded]);
   const [pending, setPending] = useState<'loading' | 'saving'>();
   const [error, setError] = useState('');
   const [hasKey, setHasKey] = useState(false);
@@ -311,6 +316,7 @@ export function SettingsModal({
                 </div>
               ))}
             </div>
+            <CliSetup sources={overview.sources} />
             <label>Always show repos</label>
             <textarea className="field" rows={2} placeholder="/path/to/repo (one per line)" value={pinned} onChange={(e) => setPinned(e.target.value)} />
             <div className="help">Repositories to list even when no session has touched them.</div>
@@ -356,9 +362,10 @@ export function SettingsModal({
           </div>
 
           <div className="section-title">Agent</div>
+          <ModelUsage read={api.modelUsage} clear={api.clearModelUsage}/>
           <div className="form-grid">
-            <label>Default provider</label>
-            <select className="field" value={s.agent.provider} onChange={(e) => agent({ provider: e.target.value, model: '', effort: '' })}>
+            <label htmlFor="agent-provider">Default provider</label>
+            <select ref={providerSelect} id="agent-provider" className="field" value={s.agent.provider} onChange={(e) => agent({ provider: e.target.value, model: '', effort: '' })}>
               {providers.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.label}
@@ -385,13 +392,16 @@ export function SettingsModal({
             <div className="help">
               For Deep answers and drafted replies. Your own threads are untouched: a reply sent to a thread keeps the model and effort that thread is set to, unless you pick others in its reply box.
             </div>
-            <label>Quick answers</label>
-            <select className="field" value={s.agent.quickModel || 'haiku'} onChange={(e) => agent({ quickModel: e.target.value })}>
+            {s.agent.provider === 'codex-cli' && <div className="help">Quick answers and daily summaries use the default Codex model.</div>}
+            <label htmlFor="agent-quick-model">{s.agent.provider === 'codex-cli' ? 'Claude tool discovery' : 'Quick answers'}</label>
+            <select id="agent-quick-model" className="field" value={s.agent.quickModel || 'haiku'} onChange={(e) => agent({ quickModel: e.target.value })}>
               <option value="haiku">Haiku (fastest, cheapest)</option>
               <option value="sonnet">Sonnet</option>
               <option value="opus">Opus</option>
             </select>
-            <div className="help">The model for Ask’s Quick mode and for finding which tools a server has. It answers from the digest alone, in a few seconds.</div>
+            <div className="help">{s.agent.provider === 'codex-cli'
+              ? 'Claude Code uses this model to find and check connected tools.'
+              : 'Used for quick answers, daily summaries and tool discovery through Claude Code.'}</div>
             <label>Inbox checks</label>
             <select className="field" value={s.agent.checkModel ?? ''} onChange={(e) => agent({ checkModel: e.target.value })}>
               <option value="">Claude Code’s default</option>
@@ -399,10 +409,10 @@ export function SettingsModal({
               <option value="haiku">Haiku (cheapest; may miss more)</option>
             </select>
             <div className="help">Mail and tracker sources read through Claude Code run this often, so a smaller model saves the most here.</div>
-            <label>Claude CLI path</label>
-            <input className="field" value={s.agent.claudePath} placeholder={foundAt('claude-cli')} onChange={(e) => agent({ claudePath: e.target.value })} />
-            <label>Codex CLI path</label>
-            <input className="field" value={s.agent.codexPath} placeholder={foundAt('codex-cli')} onChange={(e) => agent({ codexPath: e.target.value })} />
+            <label htmlFor="claude-cli-path">Claude CLI path</label>
+            <input id="claude-cli-path" className="field" value={s.agent.claudePath} placeholder={foundAt('claude-cli')} onChange={(e) => agent({ claudePath: e.target.value })} />
+            <label htmlFor="codex-cli-path">Codex CLI path</label>
+            <input id="codex-cli-path" className="field" value={s.agent.codexPath} placeholder={foundAt('codex-cli')} onChange={(e) => agent({ codexPath: e.target.value })} />
             <label>API model</label>
             <input className="field" value={s.agent.anthropicModel} onChange={(e) => agent({ anthropicModel: e.target.value })} />
             <label>API effort</label>

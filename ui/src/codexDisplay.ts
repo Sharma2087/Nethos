@@ -17,7 +17,40 @@ export function codexDisplay(text: string): string {
   return body.replace(/^\r?\n|\r?\n$/g, '');
 }
 
-export type ReaderActivity = {id:string; label:string; kind:string; at?:number};
+/** Codex writes Markdown hard breaks into otherwise plain user text. Decode
+ * them only for display, after receipt and transcript matching. */
+export function promptDisplay(tool: string | undefined, text = ''): string {
+  if (tool !== 'codex' || !/\\[ \t]*\r?\n/.test(text)) return text;
+  const lines = text.split('\n');
+  const shown: string[] = [];
+  let fence = '';
+  for (const [i, line] of lines.entries()) {
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (mark) {
+      if (!fence) fence = mark;
+      else if (mark[0] === fence[0] && mark.length >= fence.length && line.trim() === mark) fence = '';
+    }
+    const end = !mark && !fence && i < lines.length - 1 && !/^(?: {4}|\t)/.test(line)
+      ? /\\[ \t]*(\r?)$/.exec(line) : null;
+    if (!end) {
+      shown.push(line);
+      continue;
+    }
+    const prefix = line.slice(0, end.index);
+    if (!prefix.trim()) {
+      // Consecutive separator lines represent a single paragraph gap.
+      if (shown.at(-1)?.trim() && lines[i + 1].trim()) shown.push(end[1]);
+      continue;
+    }
+    // Keep command continuations, Windows paths and escaped backslashes literal.
+    const literal = /\s$|\\\S*$|(?:^|\s)(?:[a-z]:|\.{1,2})$/i.test(prefix) ||
+      /(?:^|\s)(?:[a-z]:\\|\\\\)[^<>:"|?*]*[\w -]$/i.test(prefix);
+    shown.push(literal ? line : prefix + end[1]);
+  }
+  return shown.join('\n');
+}
+
+export type ReaderActivity = {id:string; label:string; kind:string; at?:number; item?:string; previousAskAt?:number};
 
 const tasks = {
   command: 'Running a command', editing: 'Applying changes', search: 'Searching the web',

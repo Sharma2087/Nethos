@@ -22,10 +22,11 @@ export interface ResolutionStatus {
 // Publication has its own explicit confirmation. A publication destination alone
 // never grants permission to read CI through a different account.
 function sourceFor(project:Project, target:CiTarget, access:Access) {
+  const setup = access.implicit ? 'choose' : access.noPipelines ? 'pipelines' : undefined;
   const key=createHash('sha256').update(JSON.stringify([project.id,project.root,target.provider,
-    target.host,target.project,target.remote,access.via,access.id,!!access.pushOnly])).digest('hex');
+    target.host,target.project,target.remote,access.via,access.id,!!access.pushOnly,...(setup ? [setup] : [])])).digest('hex');
   return {remote:target.remote, key, via:access.via, implicit:!!access.implicit, primary:!!access.primary, pushOnly:!!access.pushOnly,
-    repository:target.host+'/'+target.project};
+    ...(setup ? {setup} : {}), repository:target.host+'/'+target.project};
 }
 
 export function resolutionSources(project:Project) {
@@ -58,8 +59,10 @@ export async function readCombinedCI(project:Project,remote:string,sha:string,so
   const current=()=>{
     const access=healthRoutes.route(project,target);
     if (access.via==='local') throw Error('This repository is local only. Choose a CI source in Connected tools.');
-    if (healthRoutes.version(project)!==version || sourceFor(project,target,access).key!==source)
+    const selected = sourceFor(project,target,access);
+    if (healthRoutes.version(project)!==version || selected.key!==source)
       throw Error('The CI source changed. Refresh and check again.');
+    if (selected.setup) throw Error('Choose a source with pipeline access in Connected tools.');
     return access;
   };
   const access=current();

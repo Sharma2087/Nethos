@@ -81,7 +81,7 @@ export function ConflictResolution({facts,advice,openThread}:{facts:ReviewContex
       {ci ? <p className="mr-ci" data-state={ci.state} role="status"><Icon name={ci.state==='passed'?'check':'activity'} size={15}/>{source?.pushOnly && 'Push runs · '}{ciLabels[ci.state]} · {ci.remote} · {ci.sha.slice(0,12)} · {new Date(ci.at).toLocaleTimeString()}</p>
         : w.state!=='combined' ? <small>Tests unverified.</small>
         : !status?.sources.length ? <small>No GitHub or GitLab CI remote is available for this project.</small>
-        : source && source.via!=='local' && (source.via==='direct' || w.branch) && <small>Checks {source.via==='direct'?'this commit':<code>{w.branch}</code>} on {source.repository}. Nothing is pushed.</small>}
+        : source && !source.setup && source.via!=='local' && (source.via==='direct' || w.branch) && <small>Checks {source.via==='direct'?'this commit':<code>{w.branch}</code>} on {source.repository}. Nothing is pushed.</small>}
     </> : status && <><p>Create a separate checkout to work through conflicts. Draft instructions for a linked thread or inspect it yourself. Your branches stay unchanged.</p>
       <button className="btn small" disabled={!!busy} onClick={()=>void read('prepare')}>Prepare integration checkout</button></>}
     {busy && <p role="status" className="mr-wait"><Spinner/>{busy==='prepare'?'Preparing the checkout…':busy==='check-ci'?'Reading CI for the combined commit…':'Checking the checkout…'}</p>}

@@ -6,15 +6,16 @@ import { MergeOrder } from './ThreadBranches';
 import { BrandMark } from '../BrandMark';
 import type { DesignJob } from '../../../src/core/widgets/drafts';
 import { workingAt } from '../format';
-import { BranchRiskList } from './BranchComparison';
-import { ActivityList } from './OverviewActivity';
+import { BranchRiskList, ConflictSummary } from './BranchComparison';
+import { ProjectActivity } from './OverviewActivity';
+import { RepositorySummary } from './RepositoryCheck';
 import { overviewActivity, activityStatus, singleReviewTarget } from '../overviewFocus';
-import { threadsForReview } from '../coordinateThreads';
 import { StatusChip, useStatusClock } from '../StatusChip';
 import { createContext, useContext, useMemo, useState } from 'react';
 import { branchShows, type ViewModel, type BranchRow, type Filters } from '../model';
 import type { CoordView, BaseHealth, Branch, FeatureView, Session, WorkView } from '../api';
 import type { Landed } from '../../../src/core/landed';
+import { OVERVIEW_DAYS, historyStart } from '../../../src/core/health/history-window';
 import { AheadBehind, BranchName, StateBadge, ToolTag, toolColor, toolLabel } from '../bits';
 import { Icon } from '../icons';
 import { OPEN_STATES, SHOWS, ago, dateIn, isReady, tildify } from '../format';
@@ -269,16 +270,17 @@ function branchThreads(v: ViewModel): (name: string) => Session | undefined {
 function MergedRecap({ v, filters, open, days, windowDays, resetFilters }: { v: ViewModel; filters: Filters; open: (b: string) => void; days?: number; windowDays?: number; resetFilters?: () => void }) {
   const [all, setAll] = useState(false);
   const done = !days;
-  const from = Date.now() - (days ?? windowDays ?? 30) * 86_400_000;
+  const now = Date.now();
+  const from = historyStart(now, days ?? windowDays ?? 30);
   const branchOf = new Map(v.project.branches.map((b) => [b.name, b]));
   const threadOf = branchThreads(v);
   const rows: RecapRow[] = (v.project.landed ?? [])
-    .filter((l) => l.at >= from)
+    .filter((l) => l.at >= from && l.at <= now)
     .map((l) => ({ branch: l.branch, at: l.at, how: l.how, subject: l.subject, deleted: l.deleted, b: branchOf.get(l.branch) }));
   if (done) {
     const recorded = new Set(rows.map(r => r.branch));
     for (const b of v.project.branches) {
-      if (b.state !== 'closed' || b.isBase || recorded.has(b.name) || !b.closedAt || b.closedAt < from) continue;
+      if (b.state !== 'closed' || b.isBase || recorded.has(b.name) || !b.closedAt || b.closedAt < from || b.closedAt > now) continue;
       rows.push({ branch: b.name, at: b.closedAt, how: 'closed', b });
     }
   }
@@ -380,7 +382,7 @@ function MergedRecap({ v, filters, open, days, windowDays, resetFilters }: { v: 
     {content}
   </>;
   return <details className="overview-metrics overview-history">
-    <summary><Icon name="chevronRight" size={14}/>Branch activity by thread · 7 days{summary}</summary>
+    <summary><Icon name="chevronRight" size={14}/>Branch activity by thread · Last {days} days{summary}</summary>
     {content}
   </details>;
 }
@@ -526,14 +528,14 @@ function FeatureLanes({ v, work, open, openFeature, windowLabel }: { v: ViewMode
 
 const LANES_BY = 'nethos-lanes-by';
 
-export function OverviewView({ scanNotice, inbox,openInbox, resetFilters,
+export function OverviewView({ scanNotice, inbox,openInbox, resetFilters, historyRef,
   v,
   filters,
   open,
   goto,
   health,
   work,
-  coord,
+  coord, requests,
   coordFailed,
   openFeature,
   windowDays,
@@ -543,6 +545,7 @@ export function OverviewView({ scanNotice, inbox,openInbox, resetFilters,
   clearWidgetAsk, previewJob, clearPreview,
 }: {
   scanNotice?: React.ReactNode;
+  historyRef?: React.Ref<HTMLDetailsElement>;
   resetFilters?: () => void;
   inbox?: import('../api').FollowView;
   openInbox?:(id?:string,message?:string)=>void;
@@ -553,7 +556,8 @@ export function OverviewView({ scanNotice, inbox,openInbox, resetFilters,
   goto: (tab: string) => void;
   health?: BaseHealth;
   work?: WorkView;
-  /** Threads waiting on you, from the coordinator. */
+  /** Confirmed recipients across the project, independent of the activity filters. */
+  requests: CoordView['threads'];
   coord?: CoordView;
   coordFailed?: boolean;
   /** How far back the scan reaches, in days. */
@@ -567,8 +571,7 @@ export function OverviewView({ scanNotice, inbox,openInbox, resetFilters,
   const threads = v.project.sessionIds.map((id) => v.byId.get(id)).filter((s): s is Session => !!s && s.kind === 'main' && !s.closed);
   const clock = useStatusClock();
 
-  const requests = coord && threadsForReview(coord.threads, clock, coord.items);
-  const waiting = requests?.length;
+  const waiting = requests.length;
   const live = threads.filter((s) => s.live);
   const busy = threads.filter(session => activityStatus({session}, clock).kind === 'running');
   const branches = v.project.branches.filter((b) => !b.isBase && OPEN_STATES.includes(b.state));
@@ -613,7 +616,7 @@ export function OverviewView({ scanNotice, inbox,openInbox, resetFilters,
       const row = v.rows.find(r => r.b === branch) ?? { b: branch, sessions: [s], dirty: branch.dirty };
       return <BranchDetail r={row} tool={s.tool} base={v.project.baseBranch} open={open}/>;
     }
-    return <div className="muted">{s.meta?.cwdMissing ? 'Checkout deleted' : tildify(s.cwd)}{s.branch && ' · ' + s.branch}</div>;
+    return <div className="muted">{s.meta?.cwdMissing ? 'Checkout deleted' : tildify(s.cwd)}{s.meta?.cwdAccessDenied && ' · folder access blocked'}{s.branch && ' · ' + s.branch}</div>;
   };
   const tracked = work?.trackers.filter(t => t.enabled && (t.id === 'jira' || t.id === 'linear' || t.id === 'github' || t.id === 'gitlab' || (t.id === 'docs' && t.config.ledgerFiles))) ?? [];
   const healthAlert = health?.verdict === 'failing';
@@ -644,7 +647,7 @@ export function OverviewView({ scanNotice, inbox,openInbox, resetFilters,
       {(!!waiting || (repo && !!(conflicts.length || otherRisks.length))) && <section className="overview-checks" aria-label="Needs attention">
         <div>
           {!!waiting && <button className="overview-queue" type="button"
-            onClick={() => direct && openThread ? openThread(direct.threadId) : goto('chats')}
+            onClick={() => direct && openThread ? openThread(direct.threadId) : goto('needs')}
             title={direct ? 'Open thread · ' + direct.title : 'Open Needs you in Threads'}>
             <Icon name="message" size={15}/>
             {direct ? (direct.kind === 'approval' ? 'Review approval' : 'Review question') :
@@ -665,6 +668,7 @@ export function OverviewView({ scanNotice, inbox,openInbox, resetFilters,
           </button>}
         </div>
         {showConflicts && !!conflicts.length && <>
+          <ConflictSummary project={v.project.id} pairs={conflicts.map(s=>s.overlap!)}/>
           <BranchRiskList items={conflicts.slice(0,conflictLimit)} repo={v.project} open={open} openThread={openThread}/>
           <div>
             {conflictLimit<conflicts.length && <button className="link-quiet" onClick={()=>more(l=>l+12)}>Show more ({conflicts.length-conflictLimit})</button>}
@@ -673,7 +677,8 @@ export function OverviewView({ scanNotice, inbox,openInbox, resetFilters,
           </div>
         </>}
       </section>}
-      {repo && health && <TargetHistory health={health}/>}
+      {repo && <RepositorySummary goto={goto}/>}
+      {repo && health && <TargetHistory health={health} historyRef={historyRef}/>}
       {repo && filters.show === 'done' ? (
         <MergedRecap v={v} filters={filters} open={open} windowDays={windowDays} resetFilters={resetFilters} />
       ) : (
@@ -682,12 +687,12 @@ export function OverviewView({ scanNotice, inbox,openInbox, resetFilters,
           {byFeature && work ? <>
             <div className="activity-title"><h3>By feature</h3>{viewSwitch}</div>
             <FeatureLanes v={v} work={work} open={open} openFeature={openFeature} windowLabel={windowLabel} />
-          </> : scanNotice && !v.project.sessionIds.length ? null : <ActivityList focus={focus} project={v.project} open={openThread ?? (() => {})}
+          </> : scanNotice && !v.project.sessionIds.length ? null : <ProjectActivity focus={focus} project={v.project} open={openThread ?? (() => {})}
             resetFilters={resetFilters} viewSwitch={viewSwitch} detail={threadDetail}
             projectId={v.project.id} focusDays={filters.show === 'open' && !filters.q ? coord?.settings?.lookbackDays || 3 : undefined}
           />}
           {openInbox && <InboxSummary key={'inbox-'+v.project.id} project={v.project.id} view={inbox} open={openInbox} notify={notify}/>}
-          {repo && <MergedRecap v={v} filters={filters} open={open} days={7} windowDays={windowDays} />}
+          {repo && <MergedRecap v={v} filters={filters} open={open} days={OVERVIEW_DAYS} windowDays={windowDays} />}
         </>
       )}
       <div className="overview-tools">
@@ -763,7 +768,9 @@ export function OverviewView({ scanNotice, inbox,openInbox, resetFilters,
           </div>}
 
         </details>
-        <ProjectWidgets previewJob={previewJob} clearPreview={clearPreview} key={v.project.id} project={v.project} nav={{ project: (_id, tab, branch) => { if (branch) open(branch); else if (tab) goto(tab); }, thread: (id) => openThread?.(id) }} notify={notify} startAsk={widgetAsk} clearStartAsk={clearWidgetAsk} />
+        <ProjectWidgets page="overview" previewJob={previewJob} clearPreview={clearPreview} key={v.project.id} project={v.project}
+          nav={{ project: (_id, tab, branch) => { if (branch) open(branch); else if (tab) goto(tab); }, thread: (id) => openThread?.(id) }}
+          notify={notify} startAsk={widgetAsk} clearStartAsk={clearWidgetAsk} />
       </div>
     </OpenThread.Provider>
   );

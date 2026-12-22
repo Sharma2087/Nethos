@@ -84,18 +84,25 @@ test('stale destination, ambiguity, disabled protocol, approval and changed chec
   assert.equal(messages.length,0);
 });
 
-test('coordinator rechecks the thread, keeps the conversation open and waits for matching transcript evidence',async t=>{
-  const {s,inbox,messages,save} = await fixture(t);
+async function coordinatorFixture(t:TestContext) {
+  const setup = await fixture(t);
+  const {s,inbox} = setup;
   const {Coordinator} = await import('../src/core/coord');
+  const project={id:'sample',slug:s.nativeId,name:'Test',root,branches:[],sessionIds:[s.id],worktrees:[],remotes:[],
+    commonDir:'',baseBranch:'main',signals:[],lastActivityAt:s.updatedAt};
+  const snapshot={sessions:[s],projects:[project],generatedAt:Date.now(),sources:[]} as unknown as Snapshot;
+  const refresh=t.mock.fn(async()=>snapshot);
+  const engine={snapshot,settings:{coord:{send:true,lookbackDays:5,autoDraft:false}},current:async()=>snapshot,
+    rescan:async()=>snapshot,work:async()=>undefined,refresh} as unknown as Engine;
+  return {...setup,coord:new Coordinator(engine,inbox),engine,refresh,project,snapshot};
+}
+
+test('coordinator rechecks the thread, keeps the conversation open and waits for matching transcript evidence',async t=>{
+  const {s,coord,messages,save,engine,refresh} = await coordinatorFixture(t);
   const {claudeSource}=await import('../src/core/sources/claude');
   const previous = claudeSource.turn;
   claudeSource.turn = async()=>({open:false,reply:'Which test?',endedAt:s.updatedAt});
   t.after(()=>{claudeSource.turn=previous;});
-  const project={id:'sample',slug:'sample',name:'Test',root,branches:[],sessionIds:[s.id],worktrees:[],remotes:[]};
-  const snapshot={sessions:[s],projects:[project],generatedAt:Date.now(),sources:[]} as unknown as Snapshot;
-  const refresh=t.mock.fn(async()=>snapshot);
-  const engine={snapshot,settings:{coord:{send:true,lookbackDays:5}},current:async()=>snapshot,rescan:async()=>snapshot,refresh} as unknown as Engine;
-  const coord=new Coordinator(engine,inbox);
   await coord.checkClaude(s.id);
   assert.equal(refresh.mock.callCount(),0);
   const {deliver}=await coord.thread(s.id);
@@ -115,6 +122,133 @@ test('coordinator rechecks the thread, keeps the conversation open and waits for
   save({status:'waiting'});
   await coord.checkClaude(s.id);
   assert.equal(refresh.mock.callCount(),1);
+});
+
+test('Claude inbox progress follows the open conversation ahead of the project scan and releases the next question',async t=>{
+  const {s,coord,project,snapshot,refresh,messages}=await coordinatorFixture(t);
+  const {confirmedRequest}=await import('../src/core/coord/request-state');
+  const transcript=s.transcriptPath!;
+  const add=(at:number,type:string,content:unknown,extra={})=>appendFileSync(transcript,JSON.stringify({
+    sessionId:s.nativeId,timestamp:new Date(at).toISOString(),type,message:{role:type,content},...extra,
+  })+'\n');
+  const get=()=>coord.thread(s.id);
+  const current=async()=>{
+    const {threads,items}=await coord.view(project.id);
+    const thread=threads.find(row=>row.id===s.id)!;
+    return {thread,needsYou:confirmedRequest(thread,Date.now(),items.find(row=>row.id===thread.item))};
+  };
+  const before=s.updatedAt;
+  writeFileSync(transcript,'');
+  add(before-120_000,'user','Check the cache.');
+  add(before-100,'assistant',[
+    {type:'text',text:'The test suites are ready.'},
+    {type:'tool_use',id:'wrap',name:'mcp__ccd_turn__wrap_up',input:{ask:'Which suite?',actions:[{label:'Cache'},{label:'UI'}]}},
+  ]);
+  add(before,'system',[],{subtype:'turn_duration'});
+  await coord.observe(snapshot,project);
+  assert.equal((await current()).needsYou,true);
+  const original=await get();
+  assert.equal(original.question?.text,'Which suite?');
+  const {sendTarget,claudeInbox}=original.deliver;
+  assert.ok(sendTarget && claudeInbox);
+  const attempt=randomUUID(), answer='Run the cache suite.';
+  const changed=t.mock.fn();
+  coord.on('changed',changed);
+  await coord.messageClaude(s.id,sendTarget,claudeInbox,answer,attempt,()=>{});
+  assert.ok(changed.mock.calls.some(call=>call.arguments[0]===project.id));
+  assert.equal((await get()).claudeDelivery?.state,'submitted');
+  const submitted=await current();
+  assert.equal(submitted.thread.awaitingReceipt,true);
+  assert.equal(submitted.thread.claudeDelivery?.state,'submitted');
+  assert.equal(submitted.needsYou,false);
+  const version=await coord.checkAvailability(s.id);
+  assert.equal(await coord.checkAvailability(s.id),version);
+  const at=Date.now()+1;
+  t.mock.method(Date,'now',()=>at+100);
+  add(at,'user','<cross-session-message from="Nethos">'+answer+'</cross-session-message>',{isMeta:true});
+  assert.notEqual(await coord.checkAvailability(s.id),version);
+  const received=await get();
+  assert.deepEqual(received.deliver.claudeReceipt,{attempt,recorded:true});
+  assert.equal(received.claudeProgress?.state,'received');
+  assert.equal(received.claudeProgress?.at,at);
+  assert.deepEqual(received.messages.filter(m=>m.who==='you' && m.text===answer),[{who:'you',text:answer,at}]);
+  assert.equal(received.question,undefined);
+  add(at+1,'assistant',[
+    {type:'thinking',thinking:'private-thinking'},
+    {type:'tool_use',name:'Bash',id:'test',input:{command:'private-command'}},
+  ]);
+  const working=await get();
+  assert.equal(working.phase,'working');
+  assert.equal(working.claudeProgress?.activity,'command');
+  assert.equal(working.item,undefined);
+  assert.doesNotMatch(JSON.stringify(working),/private-thinking|private-command/);
+  add(at+2,'user',[{type:'tool_result',tool_use_id:'test',content:'private-output'}]);
+  add(at+3,'assistant',[{type:'text',text:'All cache tests passed.'}]);
+  add(at+4,'system',[],{subtype:'turn_duration'});
+  const done=await get();
+  assert.equal(done.phase,'finished');
+  assert.equal(done.claudeProgress?.state,'completed');
+  assert.equal(done.reply,'All cache tests passed.');
+  assert.equal(done.question,undefined);
+  assert.doesNotMatch(JSON.stringify(done),/private-output/);
+  assert.equal(s.updatedAt,before);
+  assert.equal(refresh.mock.callCount(),0);
+  add(at+5,'assistant',[{type:'tool_use',id:'next',name:'AskUserQuestion',input:{
+    questions:[{question:'Which report format?',options:[{label:'Text'},{label:'JSON'}]}],
+  }}]);
+  const next=await get();
+  assert.equal(next.phase,'asked');
+  assert.equal(next.question?.text,'Which report format?');
+  assert.notEqual(next.item?.id,original.item?.id);
+  assert.equal(next.deliver.claudeInbox,undefined);
+  await assert.rejects(coord.messageClaude(s.id,sendTarget,claudeInbox,'JSON',randomUUID(),()=>{}),/open question/);
+  s.updatedAt=at+5;
+  await coord.observe(snapshot,project);
+  const updated=await current();
+  assert.equal(updated.needsYou,true);
+  assert.ok(!updated.thread.awaitingReceipt && !updated.thread.claudeDelivery);
+  assert.equal(messages.length,1);
+});
+
+test('busy alone never acknowledges a send, but a late exact receipt can confirm it after the scan advances',async t=>{
+  const {s,coord,project,snapshot}=await coordinatorFixture(t);
+  await coord.observe(snapshot,project);
+  const {sendTarget,claudeInbox}=(await coord.thread(s.id)).deliver;
+  assert.ok(sendTarget && claudeInbox);
+  const attempt=randomUUID();
+  await coord.messageClaude(s.id,sendTarget,claudeInbox,'Use cache.',attempt,()=>{});
+  let now=Date.now()+95_000;
+  t.mock.method(Date,'now',()=>now);
+  s.busy=true;
+  s.status={...s.status!,seenAt:now,status:'working'};
+  const busy=await coord.thread(s.id);
+  assert.equal(busy.claudeDelivery?.state,'active');
+  assert.deepEqual(busy.deliver.claudeReceipt,{attempt,recorded:false});
+  s.updatedAt=++now;
+  appendFileSync(s.transcriptPath!,JSON.stringify({type:'user',sessionId:s.nativeId,
+    timestamp:new Date(now).toISOString(),message:{role:'user',content:'Use cache.'}})+'\n');
+  const late=await coord.thread(s.id);
+  assert.deepEqual(late.deliver.claudeReceipt,{attempt,recorded:true});
+  assert.equal(late.claudeProgress?.state,'received');
+  s.status.seenAt=++now;
+  assert.equal((await coord.thread(s.id)).claudeProgress?.state,'working');
+  s.cwd+='/different';
+  assert.equal((await coord.thread(s.id)).deliver.claudeReceipt,undefined);
+});
+
+test('an expired Claude write never hides a question indefinitely when scans stop',async t=>{
+  const {s,coord,project,snapshot}=await coordinatorFixture(t);
+  await coord.observe(snapshot,project);
+  const {sendTarget,claudeInbox}=(await coord.thread(s.id)).deliver;
+  assert.ok(claudeInbox && sendTarget);
+  await coord.messageClaude(s.id,sendTarget,claudeInbox,'Cache',randomUUID(),()=>{});
+  const current=()=>coord.threadsEverywhere().get(project.id)![0];
+  assert.equal(current().claudeDelivery?.state,'submitted');
+  const later=Date.now()+11*60_000;
+  t.mock.method(Date,'now',()=>later);
+  assert.equal(current().claudeDelivery,undefined);
+  assert.equal(current().awaitingReceipt,undefined);
+  assert.equal((await coord.view(project.id)).threads[0].claudeDelivery,undefined);
 });
 
 test('window API discovers a restarted Claude inbox, rejects a stale handle, and never repeats a POST', {skip:process.platform!=='darwin'},async t=>{

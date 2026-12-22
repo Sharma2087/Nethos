@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { RecordMessage } from '../record/schema';
+import type { BranchEvidence } from '../session-branches';
 import type { Session, ToolId, TurnQuestion } from '../types';
 
 /**
@@ -25,12 +26,11 @@ export interface WaitOn {
   remaining: number;
 }
 
-export interface ThreadView {
+export interface ThreadView extends BranchEvidence {
   status?: Session['status'];
   id: string;
   tool: ToolId;
   title: string;
-  branch?: string;
   cwd: string;
   live: boolean;
   phase: Phase;
@@ -57,6 +57,8 @@ export interface ThreadView {
   pinnedForReview?: boolean;
   /** A copied or dispatched reply is still missing from the transcript. */
   awaitingReceipt?: boolean;
+  /** Evidence for this exact conversation, scoped to the question at dispatch. */
+  claudeDelivery?: { at: number; state: ClaudeProgress['state'] | 'submitted' | 'unconfirmed' | 'active' };
   /** The prompt was set aside or closed. Keep it out of automated replies. */
   requestClosed?: boolean;
   send: { ok: boolean; why: string };
@@ -82,13 +84,27 @@ export interface CodexProgress {
   activity?: 'command' | 'editing' | 'search' | 'tool' | 'reply';
 }
 
+export type ClaudeProgress = Omit<CodexProgress, 'activity'> & {
+  activity?: CodexProgress['activity'] | 'reading' | 'delegating' | 'filesearch';
+};
+
 /** Everything about one thread, for its drawer. */
 export interface ThreadDetail {
+  claudeProgress?: ClaudeProgress;
+  /** Activity observed after a write, without a matching receipt. */
+  claudeThreadActivity?: ClaudeProgress;
+  claudeDelivery?: ThreadView['claudeDelivery'];
+  claudeReceiptAt?: number;
+  claudePromptAt?: number;
+  claudeNativePrompt?: boolean;
+  claudeSuperseded?: boolean;
+  claudeUnavailable?: boolean;
   codexProgress?: CodexProgress;
   codexUnavailable?: boolean;
   destinations: import('./destinations').ThreadDestination[];
   scannedAt: number;
   threadLinkIdentity?: string;
+  suggestionProvider?: { id: string; label: string; shortLabel?: string };
   replyEdit?: import('./reply-edits').ReplyEditView;
   session: Session;
   project?: { id: string; name: string };
@@ -193,15 +209,16 @@ export interface InboxItem {
   closedAt?: number;
 }
 
-export type EventKind = 'approval-handled' | 'asked' | 'approval' | 'answered' | 'resumed' | 'finished' | 'stopped' | 'unblocked' | 'feature-done' | 'merged' | 'sent' | 'queued' | 'delivered';
+export type EventKind = 'approval-handled' | 'asked' | 'possible' | 'approval' | 'answered' | 'resumed' | 'finished' | 'stopped' | 'unblocked' | 'feature-done' | 'merged' | 'sent' | 'queued' | 'delivered';
 
-export interface CoordEvent {
+export interface CoordEvent extends BranchEvidence {
   at: number;
   kind: EventKind;
+  /** Older 'asked' events also included guesses from reply text. */
+  explicitQuestion?: true;
   text: string;
   threadId?: string;
   tool?: ToolId;
-  branch?: string;
   feature?: string;
 }
 

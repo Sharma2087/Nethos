@@ -56,6 +56,7 @@ try {
     const parts = name.split('/');
     if (!/^[a-zA-Z0-9_./-]+$/.test(name) || parts.some(p=>!p || p==='.' || p==='..')
         || /(^|\/)(data|dist|remote|out|node_modules|reports|research_notes|release|output|\.git|\.env)(\/|$)/.test(name)
+        || /^docs\/(?:(?:handoff|plan|progress|spec)-|(?:open-source|product-plan|ux-audit)\.md$)/.test(name)
         || /\.(key|pem|sqlite|db|log|zip|dmg|p12)$/i.test(name)) throw Error('Excluded path: '+name);
     let parent = '';
     for (const part of parts.slice(0,-1)) {

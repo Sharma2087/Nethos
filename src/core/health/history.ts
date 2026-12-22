@@ -3,6 +3,8 @@
 
 import { git } from '../util';
 import { gitlab } from './ci';
+import { HEALTH_DAYS, historyStart } from './history-window';
+export { historyStart } from './history-window';
 
 export interface HistoryEntry {
   sha: string;
@@ -19,14 +21,6 @@ export interface TargetHistory {
   head?: string;
   issue?: string;
   entries: HistoryEntry[];
-}
-
-/** Calendar days including today, using local midnight even across a DST change. */
-export function historyStart(now: number, days: number) {
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - days + 1);
-  return start.getTime();
 }
 
 /** Git evidence, independent of agent filters and of the live state of any MR.
@@ -50,7 +44,7 @@ export async function targetHistory(
 
   // Syncing the target into an integration branch can move older target
   // merges off the first-parent line. Require both target and MR footer.
-  const start = historyStart(now, 10);
+  const start = historyStart(now, HEALTH_DAYS);
   const log = await git(root, ['--no-replace-objects', 'log', '--merges', '--no-show-signature',
     ...(project ? ['--max-parents=2', '--grep=^See merge request '] : ['--first-parent']),
     '--since-as-filter=' + Math.floor(start / 1000), '-z', '--format=%H%x00%ct%x00%s%x00%b', head, '--']);

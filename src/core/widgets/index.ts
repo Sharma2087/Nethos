@@ -30,6 +30,21 @@ import { METRICS, compute, metricInfo, type MetricContext, type PickedProject } 
 import { portfolioDigest } from './portfolio';
 import { DesignQuestion, type GroupBy, type MetricId, type WidgetResult, type WidgetSpec, type WidgetView } from './types';
 import { callWidgetTool, discoverWidgetTools, readWidgetTaskCounts, type WidgetToolRef } from '../widget-sources/providers';
+import { WidgetInventories } from '../widget-sources/inventory';
+import { activityComparison, activityStart, activitySummary, dailyCounts, validateActivity } from '../widget-sources/activity';
+import { readHostActivity } from '../widget-sources/activity-reads';
+import { gitLabHosts, parseGitLabIntent } from '../widget-sources/gitlab-intent';
+import { gitLabSources, readGitLabHistory } from '../widget-sources/gitlab-history';
+import { inventory, projectReaders, readConnectedActivity } from '../widget-sources/project-connections';
+import { availableSources, proposeWidget } from '../widget-sources/widget-planner';
+import { connectedResult } from '../widget-sources/connected-read';
+import { connectedTitle, validateConnected, type ConnectedFilter } from '../widget-sources/connected-plan';
+import { callClaudeRead, discoverClaudeReads } from '../widget-sources/claude-tools';
+import { proposeTools, readPin, resolveTools, reviewTools, validateToolFilter, type ReadCatalog } from '../widget-sources/tool-designer';
+import { collectToolCounts, toolArgs, toolResult } from '../widget-sources/tool-counts';
+import type { ToolFilter, ToolProposal } from '../widget-sources/tool-plan';
+import { validateWidgetArguments } from '../widget-sources/provider-schema';
+import { projectWidgetPage, type ProjectWidgetPage } from './placement';
 import { mapTaskResult, taskBindingKey, taskCacheFailure, taskCacheSuccess, taskData, taskSample, validateTaskArgs, validateTaskBinding, type TaskCacheEntry } from '../widget-sources/tasks';
 
 export * from './types';
@@ -57,13 +72,42 @@ function proofFor(result:Pick<WidgetResult,'spec'|'data'|'note'|'error'>) {
   ])).digest('hex');
 }
 
+const projectKey = (place:string, root:string) => crypto.createHash('sha256').update(JSON.stringify([place,root])).digest('hex');
+function sourceKey(spec:WidgetSpec) {
+  if (!spec.place) throw Error('Choose a project for this widget.');
+  if (spec.kind === 'activity') {
+    const binding = validateActivity(spec.activity);
+    if (!binding.pin) throw Error('Preview this source before saving.');
+    return crypto.createHash('sha256').update(JSON.stringify([spec.place,binding])).digest('hex');
+  }
+  return taskBindingKey(spec.connector!,spec.place);
+}
+
+/** An optional layout can only see the same aggregate as the built-in chart. */
+function toolView(result:WidgetResult, html=result.spec.html):WidgetResult {
+  if (html===undefined) return result;
+  let note='This layout couldn’t display the results. Showing the original view.';
+  try {
+    const layout=result.data && renderWidgetHtml(html,result.spec.title,result.data);
+    if (layout?.showsMeasure)
+      return {...result,spec:{...result.spec,html}};
+    if (!layout?.total) note='No results to display in the custom view.';
+  } catch {
+    // Keep the verified data and its receipt even if the proposed template is unusable.
+  }
+  // Keep a saved spec intact for edit conflicts and later refreshes. A draft can drop the layout.
+  return {...result,...(result.spec.html!==undefined && {layoutUnavailable:true}),
+    note:[result.note,note].filter(Boolean).join(' · ')};
+}
+
 function sameScope(a:WidgetSpec,b:WidgetSpec) {
   return a.place===b.place && isDeepStrictEqual([...a.projects].sort(),[...b.projects].sort()) &&
-    isDeepStrictEqual(a.connector,b.connector) && (a.kind==='brief')===(b.kind==='brief') &&
+    isDeepStrictEqual(a.activity,b.activity) && isDeepStrictEqual(a.connector,b.connector) && (a.kind==='brief')===(b.kind==='brief') &&
     a.prompt===b.prompt;
 }
 
 interface WidgetFile {
+  placement?:Record<string,ProjectWidgetPage>;
   studios?:Record<string,StudioRecord>;
   version: 1;
   widgets: WidgetSpec[];
@@ -82,7 +126,7 @@ function read(): WidgetFile {
     const f = JSON.parse(readFileSync(FILE(), 'utf8')) as WidgetFile;
     if (!Array.isArray(f?.widgets) || f.removed !== undefined && !Array.isArray(f.removed)) throw new Error('Invalid widget file');
     return {
-      version: 1, studios:f.studios, widgets: f.widgets, removed: f.removed ?? [], extents:f.extents ?? {},
+      version: 1, studios:f.studios, widgets: f.widgets, removed: f.removed ?? [], extents:f.extents ?? {}, placement:f.placement,
       briefs: f.briefs && typeof f.briefs === 'object' && !Array.isArray(f.briefs) ? f.briefs : {},
       taskResults: f.taskResults && typeof f.taskResults === 'object' && !Array.isArray(f.taskResults) ? f.taskResults : {},
     };
@@ -105,8 +149,8 @@ const nearest = (n: number, allowed: readonly number[]) => allowed.reduce((a, b)
 /** A widget as it may be saved: a known metric, a view that metric has, sane numbers, real projects. */
 export function cleanSpec(raw: unknown, projects: { id: string; name: string }[], prev?: WidgetSpec): WidgetSpec | undefined {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  if (r.kind !== undefined && !['data', 'brief', 'query', 'connector', 'snapshot'].includes(String(r.kind))) return undefined;
-  const kind = r.kind === 'brief' || r.kind === 'query' || r.kind === 'connector' || r.kind === 'snapshot' ? r.kind : 'data';
+  if (r.kind !== undefined && !['data', 'brief', 'query', 'connector', 'activity', 'snapshot'].includes(String(r.kind))) return undefined;
+  const kind = r.kind === 'brief' || r.kind === 'query' || r.kind === 'connector' || r.kind === 'activity' || r.kind === 'snapshot' ? r.kind : 'data';
   if ((kind !== 'snapshot' && r.localTable !== undefined) || (prev && (prev.kind === 'snapshot') !== (kind === 'snapshot')))
     throw Error('Create a separate widget to change between a file and a connected source.');
   if (typeof r.id === 'string' && Object.hasOwn(Object.prototype, r.id)) return undefined;
@@ -118,7 +162,7 @@ export function cleanSpec(raw: unknown, projects: { id: string; name: string }[]
   const named = Array.isArray(r.projectNames) ? r.projectNames.map((n) => byName.get(String(n).toLowerCase())).filter((x): x is string => !!x) : [];
   const picked = [...new Set([...(Array.isArray(r.projects) ? r.projects.map(String).filter((id) => ids.has(id)) : []), ...named])];
   if (!place && Array.isArray(r.projectNames) && r.projectNames.length && !picked.length) return undefined;
-  const every = Number.isFinite(Number(r.refreshMin)) ? Math.max(0, Number(r.refreshMin)) : kind === 'brief' ? 1440 : kind === 'connector' || kind === 'snapshot' ? 0 : 5;
+  const every = Number.isFinite(Number(r.refreshMin)) ? Math.max(0, Number(r.refreshMin)) : kind === 'brief' ? 1440 : kind === 'connector' || kind === 'activity' || kind === 'snapshot' ? 0 : 5;
   let refreshMin = every === 0 ? 0 : nearest(every, REFRESH.filter((x) => x > 0));
   if (kind === 'brief' && refreshMin > 0 && refreshMin < BRIEF_MIN) refreshMin = BRIEF_MIN;
   if (kind === 'connector' && ![0, 15, 60, 360, 1440].includes(every)) throw new Error('Choose a supported source refresh interval.');
@@ -151,6 +195,18 @@ export function cleanSpec(raw: unknown, projects: { id: string; name: string }[]
     const importedAt = prev?.importedAt && isDeepStrictEqual(prev.localTable, localTable) ? prev.importedAt : Date.now();
     return {...base, kind, title: text(r.title, 80) || 'Imported data', localTable, importedAt, view: 'table',
       projects: place ? [place] : [], refreshMin: 0};
+  }
+  if (kind === 'activity') {
+    if (!place || place !== r.place) throw Error('Choose a project for this chart.');
+    if (r.onChange || (r.refreshMin !== undefined && r.refreshMin !== 0) || r.connector || r.chart || r.query || r.prompt)
+      throw Error('Activity charts only update when you ask.');
+    const activity = validateActivity(r.activity);
+    if (base.html && activity.filter.service!=='tools') throw Error('Use the built-in chart for this activity.');
+    const gitlab = activity.filter.service === 'gitlab';
+    const compare = activity.filter.compare;
+    const connected=activity.filter.service==='connected' || activity.filter.service==='tools';
+    return {...base, kind, activity, ask:'', designer:undefined, view:!connected && !compare && r.view === 'line' && activity.filter.days > 1 ? 'line' : 'bars',
+      title:text(r.title,80) || (activity.filter.service==='connected' ? connectedTitle(activity.filter) : activity.filter.service==='tools' ? 'Project activity' : gitlab ? 'GitLab merge requests' : 'Messages per day'), refreshMin:0};
   }
   if (kind === 'connector') {
     if (!place || place !== r.place) throw new Error('Choose a project for this tool widget.');
@@ -284,6 +340,7 @@ export class Widgets extends EventEmitter {
   private timer?: NodeJS.Timeout;
   private running = new Map<string, AbortController>();
   private histories = new CommitHistories();
+  private inventories = new WidgetInventories(DATA_DIR);
   private base?: { at: number; value: Promise<Base> };
   private receipts = new Map<string, { id: string; entry: TaskCacheEntry; expires: number }>();
   private reads = new Map<string, { controller: AbortController; promise: Promise<void> }>();
@@ -297,6 +354,10 @@ export class Widgets extends EventEmitter {
     private source = { discover: discoverWidgetTools, call: callWidgetTool, counts: readWidgetTaskCounts },
     private catalog = modelCatalog,
     private hub?: import('../tool-hub/hub').ToolHub,
+    private hostActivity = readHostActivity,
+    private gitLab = {sources:gitLabSources,read:readGitLabHistory},
+    private readers=projectReaders,
+    private claudeReads={discover:discoverClaudeReads,call:callClaudeRead},
   ) {
     super();
   }
@@ -318,21 +379,105 @@ export class Widgets extends EventEmitter {
     this.receipts.clear();
   }
 
-  private async projectRoot(place: unknown): Promise<string> {
+  private async project(place: unknown) {
     if (typeof place !== 'string' || !place) throw new Error('Select a project before checking its tools.');
     const project = (await this.engine.current()).projects.find(p => p.id === place);
     if (!project?.root) throw new Error('This project is unavailable. Reopen its Overview and try again.');
-    return project.root;
+    return project;
+  }
+
+  private async projectRoot(place:unknown) {
+    return (await this.project(place)).root;
+  }
+
+  private projectSources(project:import('../types').Project) {
+    return this.gitLab.sources(project).map(source=>{
+      const {via}=source;
+      return (via==='claude' || via==='codex') && this.engine.settings?.sources?.[via]===false
+        ? {...source,available:false,reason:'Enable '+gitLabHosts[via]+' in Settings.'} : source;
+    });
+  }
+
+  async gitLabSources(place:unknown) {
+    return this.projectSources(await this.project(place));
+  }
+
+  private connections(project:import('../types').Project,signal:AbortSignal) {
+    return {project,signal,settings:this.engine.settings,hub:this.hub,gitlab:this.projectSources(project),
+      tools:(host:'codex'|'claude',refresh:boolean)=>this.tools(project.id,host,signal,refresh)};
+  }
+
+  async planSources(place:unknown,ask:string,choice?:WidgetSpec['designer'],signal?:AbortSignal,refresh=false,existing?:ConnectedFilter) {
+    const project=await this.project(place);
+    const stop=this.sourceSignal(signal);
+    if (!existing && (typeof ask!=='string' || !ask.trim() || ask.length>400)) throw Error('Describe your widget in 1–400 characters.');
+    const saved=existing && validateConnected(existing);
+    const list=await inventory(this.connections(project,stop),refresh);
+    if (project.root!==await this.projectRoot(place)) throw Error('The project changed. Try again.');
+    if (saved) return {filter:saved,catalog:saved.sources.map(s=>availableSources(list,s.service,''))};
+    const agent=await this.designerAgent(choice,await this.engine.current(),project.id);
+    const plan=await proposeWidget(ask,list,(system,context,question)=>widgetText(agent,system,context,question,stop));
+    stop.throwIfAborted();
+    return plan;
+  }
+
+  private async readCatalog(project:import('../types').Project,stop:AbortSignal,refresh:boolean,filter?:ToolFilter):Promise<ReadCatalog> {
+    const {id,root}=project;
+    const key=projectKey(id,root);
+    if (filter && filter.projectKey!==key) throw Error('Project location changed. Review the tools again.');
+    const catalog:ReadCatalog={inventories:[],unchecked:[]};
+    const hosts=['codex','claude'] as const;
+    const lists=await Promise.all(hosts.map(async host=>{
+      if (!this.engine.settings.sources[host] || filter && !filter.sources.some(s=>s.tool.provider===host)) return;
+      try {
+        const list=host==='codex' ? await this.tools(id,host,stop,refresh) :
+          await this.inventories.list(key,host,refresh,stop,s=>this.claudeReads.discover(root,s),'reads');
+        if (list.complete!==false) return list;
+      } catch {stop.throwIfAborted();}
+      catalog.unchecked.push(host==='claude' ? 'Claude Code' : 'Codex');
+    }));
+    stop.throwIfAborted();
+    if (root!==await this.projectRoot(id)) throw Error('Project location changed. Review the tools again.');
+    for (const list of lists) if (list) catalog.inventories.push(list);
+    return catalog;
+  }
+
+  async planTools(place:unknown,ask:string,choice?:WidgetSpec['designer'],signal?:AbortSignal,refresh=false,existing?:ToolFilter):Promise<ToolProposal> {
+    const project=await this.project(place);
+    const stop=this.sourceSignal(signal);
+    if (!existing && (typeof ask!=='string' || !ask.trim() || ask.length>400)) throw Error('Describe the widget in 1–400 characters.');
+    const saved=existing && validateToolFilter(existing);
+    const draft=saved && refresh && typeof ask==='string' && ask.length<=400 ? ask.trim() : undefined;
+    if (saved && saved.projectKey!==projectKey(project.id,project.root)) throw Error('Project location changed. Review the tools again.');
+    const catalog=await this.readCatalog(project,stop,refresh,draft ? undefined : saved);
+    if (saved) return reviewTools(saved,catalog,draft);
+    const agent=await this.designerAgent(choice,await this.engine.current(),project.id);
+    const plan=await proposeTools(ask,catalog,projectKey(project.id,project.root),
+      (system,context,question)=>widgetText(agent,system,context,question,stop));
+    stop.throwIfAborted();
+    return plan;
+  }
+
+  async issueScopes(place:unknown,service:unknown,host:unknown,signal?:AbortSignal) {
+    const project=await this.project(place);
+    const stop=this.sourceSignal(signal);
+    if ((host!=='claude' && host!=='codex') || !this.engine.settings.sources[host] || (service!=='linear' && service!=='jira'))
+      throw Error('Choose a connected tracker.');
+    const rows=await this.readers.scopes(service,host,project.root,stop);
+    if (project.root!==await this.projectRoot(place)) throw Error('The project changed. Try again.');
+    return rows;
   }
 
   private sourceSignal(signal?: AbortSignal): AbortSignal {
     return signal ? AbortSignal.any([this.lifetime.signal, signal]) : this.lifetime.signal;
   }
 
-  async tools(place: unknown, provider: unknown, signal?: AbortSignal) {
+  async tools(place: unknown, provider: unknown, signal?: AbortSignal, refresh = false) {
     if (provider === 'hub' && this.hub && typeof place === 'string') return this.hub.inventory(place);
     if (provider !== 'codex' && provider !== 'claude' && provider !== 'cursor') throw new Error('Choose Codex, Claude or Cursor.');
-    return this.source.discover(provider, await this.projectRoot(place), this.sourceSignal(signal));
+    const root = await this.projectRoot(place);
+    return this.inventories.list(projectKey(place as string, root), provider, refresh, this.sourceSignal(signal),
+      stop => this.source.discover(provider, root, stop));
   }
 
   async sample(place: unknown, tool: unknown, args: unknown, signal?: AbortSignal) {
@@ -363,6 +508,74 @@ export class Widgets extends EventEmitter {
   }
 
   private async readTasks(spec: WidgetSpec, signal?: AbortSignal, scheduled = false): Promise<TaskCacheEntry> {
+    if (spec.kind === 'activity') {
+      if (scheduled || !spec.place) throw Error('Open this project and refresh the chart manually.');
+      const activity = validateActivity(spec.activity);
+      const {filter,route,pin} = activity;
+      const project = await this.project(spec.place);
+      const root = project.root;
+      const rootKey = projectKey(spec.place,root);
+      if (activity.rootKey && activity.rootKey !== rootKey) throw Error('Project location changed. Preview this source again.');
+      const stop = AbortSignal.any([this.sourceSignal(signal),AbortSignal.timeout(180000)]);
+      const now = Date.now();
+      const days=filter.days*(filter.compare ? 2 : 1);
+      if (filter.service==='tools') {
+        const expected=readPin(filter);
+        if (pin && expected!==pin) throw Error('The saved read changed. Review this widget again.');
+        const catalog=await this.readCatalog(project,stop,false,filter);
+        const selected=resolveTools(filter,catalog);
+        // Check all inputs before reading anything. Each host then checks its live contract.
+        selected.forEach((t,i)=>validateWidgetArguments(toolArgs(filter.sources[i],activityStart(days,now),now+1),t.inputSchema));
+        const resolved=structuredClone(filter);
+        const counts=await collectToolCounts(filter,now,async ({tool},args)=>{
+          const host=tool.provider;
+          if ((host!=='codex' && host!=='claude') || !this.engine.settings.sources[host] || root!==await this.projectRoot(project.id))
+            throw Error('Review the selected tools for this project.');
+          const call=host==='codex' ? this.source.call : this.claudeReads.call;
+          return call(tool,args,root,stop);
+        },stop,(i,path)=>{
+          if (pin && path!==filter.sources[i].rows) throw Error('The returned fields changed. Review the widget again.');
+          if (path!==undefined) resolved.sources[i].rows=path;
+        });
+        stop.throwIfAborted();
+        if (root!==await this.projectRoot(spec.place)) throw Error('The project changed. Review the sources again.');
+        spec.activity={...activity,filter:resolved,pin:readPin(resolved),rootKey};
+        return {key:sourceKey(spec),activity:counts,successAt:now,attemptedAt:now};
+      }
+      if (filter.service==='connected') {
+        const result=await readConnectedActivity(this.connections(project,stop),filter,now,this.readers,this.hostActivity,this.gitLab.read);
+        if (root!==await this.projectRoot(spec.place) || (pin && pin!==result.pin))
+          throw Error('The project or source changed. Review this widget again.');
+        stop.throwIfAborted();
+        spec.activity={...activity,filter:result.filter,pin:result.pin,rootKey};
+        return {key:sourceKey(spec),activity:result.counts,successAt:now,attemptedAt:now};
+      }
+      if (filter.service === 'gitlab') {
+        const source=this.projectSources(project).find(s=>s.id===route && s.available);
+        if (!source) throw Error('This GitLab source changed. Edit the widget and review the repository.');
+        const result=await this.gitLab.read(project,route,filter,activityStart(days,now),pin,stop);
+        stop.throwIfAborted();
+        const current=await this.project(spec.place);
+        if (current.root!==root || (pin && result.pin!==pin) || !this.projectSources(current).some(s=>s.id===route && s.available))
+          throw Error('The GitLab project changed. Review its source and preview again.');
+        if (!result.complete) throw Error('GitLab returned only part of the history. Try a shorter window or a direct GitLab connection.');
+        spec.activity={...activity,pin:result.pin,rootKey};
+        const counts=dailyCounts({days},result.events,true,now);
+        counts.source=source.repository+' via '+gitLabHosts[source.via];
+        return {key:sourceKey(spec),activity:counts,successAt:now,attemptedAt:now};
+      }
+      const since = activityStart(days,now);
+      const result = route === 'codex' || route === 'claude'
+        ? await this.hostActivity(route, root, filter, since, pin, stop)
+        : await this.hub?.activity(spec.place,route,filter,since,pin,stop);
+      stop.throwIfAborted();
+      if (!result || (pin && result.pin !== pin) || root !== await this.projectRoot(spec.place))
+        throw Error('This project or connection changed. Review its source in Connected tools.');
+      spec.activity = {...activity,pin:result.pin,rootKey};
+      const counts = dailyCounts({...filter,days},result.events,result.complete,now);
+      if (filter.compare && !counts.complete) throw Error('The source returned only some messages. Shorten the window or turn off comparison.');
+      return {key:sourceKey(spec),activity:counts,successAt:now,attemptedAt:now};
+    }
     const binding = spec.connector!;
     if (binding.mode === 'snapshot') throw new Error('Import a new tool result to update this snapshot.');
     const root = await this.projectRoot(spec.place);
@@ -373,6 +586,27 @@ export class Widgets extends EventEmitter {
   }
 
   private taskResult(spec: WidgetSpec, entry?: TaskCacheEntry): WidgetResult {
+    if (spec.activity) {
+      const counts = entry?.activity;
+      const {route,filter} = spec.activity;
+      if (filter.service==='tools') return toolView({spec,at:entry?.successAt ?? 0,attemptedAt:entry?.attemptedAt,
+        running:this.reads.has(spec.id),error:entry?.error,...(counts && toolResult(filter,counts))});
+      if (filter.service==='connected') return {spec,at:entry?.successAt ?? 0,attemptedAt:entry?.attemptedAt,
+        running:this.reads.has(spec.id),error:entry?.error,...(counts && connectedResult(filter,counts))};
+      const compared=counts && filter.compare ? activityComparison(counts,filter.days) : undefined;
+      const via = route === 'codex' ? 'Codex' : route === 'claude' ? 'Claude' : 'Saved connection';
+      const gmail=filter.service==='gmail';
+      const gitlab=filter.service==='gitlab';
+      const unit=gitlab ? 'MRs' : gmail ? 'emails' : 'posts';
+      const label=gitlab ? (filter.event==='created' ? 'Created' : 'Merged') : gmail ? 'Emails' : 'Posts';
+      const scope=gitlab ? [filter.mine ? 'My requests' : filter.author ? '@'+filter.author : 'All authors',counts?.source] : [activitySummary(filter),via];
+      const note=[counts && !counts.complete && 'Partial results · only returned messages counted',
+        compared ? compared.values[1]+' '+(gitlab ? filter.event : unit) : gitlab && label,compared?.change,...scope].filter(Boolean).join(' · ');
+      return {spec,at:entry?.successAt ?? 0,attemptedAt:entry?.attemptedAt,error:entry?.error,running:this.reads.has(spec.id),note,
+        data:counts && {kind:'series',chart:spec.view==='line' ? 'line' : 'bars',x:compared?.x ?? counts.x,axis:compared ? 'category' : 'day',
+          series:[{key:gitlab ? 'mrs' : 'messages',label,slot:0,values:compared?.values ?? counts.values}],
+          unit,total:counts.values.reduce((a,b)=>a+b,0)} };
+    }
     const binding = spec.connector!;
     const source = binding.tool.server + ' · ' + binding.tool.tool;
     const counts = entry?.counts;
@@ -444,15 +678,14 @@ export class Widgets extends EventEmitter {
       try { return this.snapshotResult(spec); }
       catch (e) { return {spec, at: 0, error: (e as Error).message}; }
     }
-    if (spec.kind === 'connector') {
+    if (spec.kind === 'connector' || spec.kind === 'activity') {
       try {
-        if (!spec.connector || !spec.place) throw new Error();
-        const key = taskBindingKey(spec.connector, spec.place);
+        const key = sourceKey(spec);
         const entry = f.taskResults[spec.id];
         return this.taskResult(spec, entry?.key === key ? entry : undefined);
       } catch (error) {
         if (preview && error instanceof WidgetLayoutError) throw error;
-        return { spec, at: 0, error: 'Review this widget’s project and task mapping to reconnect its source.' };
+        return { spec, at: 0, error: spec.activity ? 'Review this source in Connected tools.' : 'Review this widget’s project and task mapping to reconnect its source.' };
       }
     }
     b ??= await this.context();
@@ -488,7 +721,7 @@ export class Widgets extends EventEmitter {
     const f = read();
     const widgets = inPlace(f.widgets, place);
     if (!widgets.length) return [];
-    const independent = (w: WidgetSpec) => w.kind === 'connector' || w.kind === 'snapshot';
+    const independent = (w: WidgetSpec) => w.kind === 'connector' || w.kind === 'activity' || w.kind === 'snapshot';
     let b: Base | undefined;
     try {
       if (!widgets.every(independent)) b = await this.context();
@@ -524,19 +757,22 @@ export class Widgets extends EventEmitter {
       if (!spec) throw Error('Choose an available project or Home for this file.');
       return this.snapshotResult(spec);
     }
-    if ((raw as Partial<WidgetSpec>)?.kind === 'connector') {
-      const spec = cleanSpec(raw, (await this.engine.current()).projects);
-      if (!spec?.connector || !spec.place) throw new Error('Choose an available project and a task source.');
-      if ((spec.connector.mode === 'snapshot') !== !!snapshot) throw new Error('Choose the matching source or import a new tool result.');
+    if (input?.kind === 'connector' || input?.kind === 'activity') {
+      // Validate the source independently. Only bind a proposed layout once we have verified numbers.
+      const custom=input.kind==='activity' && input.activity?.filter?.service==='tools' && input.html!==undefined;
+      const spec = cleanSpec(custom ? {...input,html:undefined} : raw, (await this.engine.current()).projects);
+      if ((!spec?.connector && !spec?.activity) || !spec.place) throw new Error('Choose an available project and a task source.');
+      if ((spec.connector?.mode === 'snapshot') !== !!snapshot) throw new Error('Choose the matching source or import a new tool result.');
       const entry = snapshot
-        ? taskCacheSuccess(taskBindingKey(spec.connector, spec.place), mapTaskResult(spec.connector, this.importPayload(snapshot.payload)), Date.now())
+        ? taskCacheSuccess(sourceKey(spec), mapTaskResult(spec.connector!, this.importPayload(snapshot.payload)), Date.now())
         : await this.readTasks(spec, signal);
       this.sourceSignal(signal).throwIfAborted();
       const receipt = crypto.randomUUID();
       for (const [key, item] of this.receipts) if (item.expires <= Date.now()) this.receipts.delete(key);
       if (this.receipts.size >= 128) this.receipts.delete(this.receipts.keys().next().value!);
       this.receipts.set(receipt, { id: spec.id, entry, expires: Date.now() + 10 * MINUTE });
-      return { ...this.taskResult(spec, entry), receipt };
+      const result=this.taskResult(spec,entry);
+      return { ...(custom ? toolView(result,input.html) : result), receipt };
     }
     if (snapshot) throw new Error('Choose a task snapshot before importing a result.');
     const b = await this.context();
@@ -555,9 +791,11 @@ export class Widgets extends EventEmitter {
     result: WidgetResult; how: 'model' | 'words'; provider?: string; model?: string;
   }> {
     const priorInput = previous as Partial<WidgetSpec> | undefined;
+    if (priorInput?.activity || priorInput?.kind === 'activity') throw Error('Edit the filters in the widget.');
     if (priorInput?.kind === 'snapshot' || priorInput?.localTable !== undefined)
       throw Error('File snapshots stay local. Edit the view or import new data.');
     const request = ask.trim();
+    if (!priorInput?.connector && parseGitLabIntent(request)) throw Error('Open the project and choose GitLab merge requests to preview its history.');
     if (!request || request.length > 400) throw new Error('Describe the widget or change in 1–400 characters.');
     const b = await this.context();
     if (place && !b.all.some(p => p.id === place)) throw new Error('Nothing from this project in the scan window.');
@@ -661,6 +899,7 @@ export class Widgets extends EventEmitter {
       const file=read();
       const spec=file.widgets.find(w=>w.id===id);
       if (!spec || !isDeepStrictEqual(spec,expected)) throw new WidgetConflict('This widget changed. Reopen the saved widget.');
+      if (spec.kind === 'activity') throw Error('Activity filters stay local. Edit them in the widget.');
       if (spec.kind === 'snapshot') throw Error('File snapshots stay local. Chat is unavailable for this widget.');
       const record:StudioRecord=file.studios?.[id] ?? {revision:'',turns:[],versions:[]};
       if (action!=='open' && record.revision!==revision) throw new WidgetConflict('The conversation changed. Reload it before continuing.');
@@ -817,10 +1056,40 @@ export class Widgets extends EventEmitter {
     return saveLayout({ sections });
   }
 
-  async save(raw: unknown, briefText?: string, expected?: unknown, receipt?: string, reviewed?:{revision:string; proof:string}): Promise<WidgetResult> {
+  placement(place:string) {
+    const f=read();
+    return Object.fromEntries(inPlace(f.widgets,place).map(w=>[w.id,f.placement?.[w.id] ?? 'overview']));
+  }
+
+  async arrange(place:unknown, arrangement:unknown, expected:unknown) {
+    const project=await this.project(place);
+    const f=read();
+    const current=inPlace(f.widgets,project.id);
+    if (!isDeepStrictEqual(expected,current.map(({id})=>({id,page:f.placement?.[id] ?? 'overview'}))))
+      throw new WidgetConflict('The page layout changed. Reopen Arrange to see the latest order.');
+    const remaining=new Map(current.map(w=>[w.id,w]));
+    if (!Array.isArray(arrangement) || arrangement.length!==current.length) throw Error('Include each project widget once.');
+    const ordered=arrangement.map(row=>{
+      const widget=remaining.get(row?.id);
+      if (!widget) throw Error('Include each project widget once.');
+      remaining.delete(widget.id);
+      (f.placement ??= {})[widget.id]=projectWidgetPage(row.page,!!project.commonDir);
+      return widget;
+    });
+    let i=0;
+    f.widgets=f.widgets.map(w=>w.place===project.id ? ordered[i++] : w);
+    write(f);
+    this.emit('changed');
+  }
+
+  async save(raw: unknown, briefText?: string, expected?: unknown, receipt?: string, reviewed?:{revision:string; proof:string}, page?:unknown, expectedPage?:unknown): Promise<WidgetResult> {
     const input = raw as Partial<WidgetSpec>;
-    const b = input?.kind === 'connector' || input?.kind === 'snapshot' ? undefined : await this.context();
-    const projects = b?.all ?? (input?.kind === 'snapshot' && !input.place ? [] : (await this.engine.current()).projects);
+    const b = input?.kind === 'connector' || input?.kind === 'activity' || input?.kind === 'snapshot' ? undefined : await this.context();
+    const liveProjects = b || (input?.kind === 'snapshot' && !input.place) ? [] : (await this.engine.current()).projects;
+    const projects = b?.all ?? liveProjects;
+    const destination=page===undefined ? undefined : projectWidgetPage(page,!!(b
+      ? b.picked.find(p=>p.id===input.place)?.repository
+      : liveProjects.find(p=>p.id===input.place)?.commonDir));
     let f = read();
     const id = (raw as { id?: string })?.id;
     if (f.removed.some(entry => entry.spec.id === id)) throw new WidgetConflict('Restore this widget from Removed widgets before editing it.');
@@ -830,6 +1099,7 @@ export class Widgets extends EventEmitter {
     }
     const spec = cleanSpec(raw, projects, prev);
     if (!spec) throw new Error('That isn’t something a widget can show yet.');
+    if (destination && (!spec.place || spec.place!==input.place)) throw Error('Choose a page in this project.');
     if (prev && !isDeepStrictEqual(prev.appearance,spec.appearance)) spec.previousAppearance=prev.appearance??null;
     else if (prev?.previousAppearance!==undefined) spec.previousAppearance=prev.previousAppearance;
     if (expected === null && prev) {
@@ -846,6 +1116,9 @@ export class Widgets extends EventEmitter {
       if (f.removed.some(entry => entry.spec.id === id) || !isDeepStrictEqual(f.widgets.find(w => w.id === id), prev)) throw new WidgetConflict('This widget changed while its data was being checked. Reopen the saved widget.');
       if (!prev && inPlace(f.widgets, spec.place).length >= max) throw new WidgetConflict('This dashboard filled up while the widget was being checked.');
     }
+    const previousPage=f.placement?.[spec.id] ?? 'overview';
+    if (expectedPage!==undefined && (!prev || previousPage!==expectedPage))
+      throw new WidgetConflict('This widget moved. Reopen it to see the current page.');
     if (reviewed) {
       const studio=f.studios?.[spec.id];
       if (!prev || !studio?.preview || studio.revision!==reviewed.revision || !isDeepStrictEqual(raw,studio.preview))
@@ -856,12 +1129,14 @@ export class Widgets extends EventEmitter {
         throw new WidgetConflict('The data changed. Reload the preview and check the new results.');
     }
     let reviewedSource = false;
-    if (spec.kind === 'connector') {
-      const key = taskBindingKey(spec.connector!, spec.place!);
-      if (receipt || prev?.kind !== 'connector' || f.taskResults[spec.id]?.key !== key) {
+    if (spec.kind === 'connector' || spec.kind === 'activity') {
+      const key = sourceKey(spec);
+      if (spec.activity && spec.activity.rootKey !== projectKey(spec.place!, liveProjects.find(p=>p.id === spec.place)?.root ?? ''))
+        throw Error('Project location changed. Preview this source again.');
+      if (receipt || prev?.kind !== spec.kind || f.taskResults[spec.id]?.key !== key) {
         const proof = receipt ? this.receipts.get(receipt) : undefined;
         if (!proof || proof.id !== spec.id || proof.entry.key !== key || proof.expires <= Date.now()) {
-          throw new Error('Preview this project and status mapping before saving the widget.');
+          throw new Error(spec.activity ? 'Preview these sources and filters before saving.' : 'Preview this project and status mapping before saving the widget.');
         }
         const latest = f.taskResults[spec.id];
         if (latest?.key !== key || latest.attemptedAt <= proof.entry.attemptedAt) f.taskResults[spec.id] = proof.entry;
@@ -870,7 +1145,10 @@ export class Widgets extends EventEmitter {
     } else delete f.taskResults[spec.id];
     const reviewedText = spec.kind === 'brief' ? briefText?.trim().slice(0, 6000) : undefined;
     if (spec.html && spec.kind === 'brief') renderWidgetHtml(spec.html,spec.title,{kind:'brief',text:reviewedText || f.briefs[spec.id]?.text || ''});
-    if (spec.html && spec.kind === 'connector') this.taskResult(spec,f.taskResults[spec.id]);
+    if (spec.html && (spec.kind === 'connector' || spec.kind === 'activity')) {
+      const checked=this.taskResult(spec,f.taskResults[spec.id]);
+      if (checked.layoutUnavailable) throw new WidgetLayoutError('Preview a layout that shows these values or use the original view.');
+    }
     const replaceBrief = reviewedText || spec.kind !== prev?.kind || spec.prompt !== prev?.prompt || !isDeepStrictEqual(spec.designer,prev?.designer) || !isDeepStrictEqual(spec.projects, prev?.projects);
     if (reviewedText) f.briefs[spec.id] = { at: Date.now(), text: reviewedText };
     else if (replaceBrief) delete f.briefs[spec.id];
@@ -893,7 +1171,7 @@ export class Widgets extends EventEmitter {
     // The definition, previous version and consumed preview commit in one file replacement.
     if (prev && !isDeepStrictEqual(prev, JSON.parse(JSON.stringify(spec)))) {
       const studios=f.studios ??= {};
-      if (local || !sameScope(prev,spec)) delete studios[spec.id];
+      if (local || spec.activity || !sameScope(prev,spec)) delete studios[spec.id];
       else {
         const old=studios[spec.id];
         const versions=changesBetween(prev,spec).length
@@ -902,14 +1180,16 @@ export class Widgets extends EventEmitter {
         studios[spec.id]={revision:crypto.randomUUID(),turns:old?.turns??[],versions};
       }
     }
-    f.widgets = prev ? f.widgets.map(w => w.id === spec.id ? spec : w) : [...f.widgets, spec];
+    if (destination) (f.placement ??= {})[spec.id]=destination;
+    if (prev && destination && destination!==previousPage) f.widgets=f.widgets.filter(w=>w.id!==spec.id).concat(spec);
+    else f.widgets = prev ? f.widgets.map(w => w.id === spec.id ? spec : w) : [...f.widgets, spec];
     try { write(f); } catch (error) {
       if (originalLayout) saveLayout(originalLayout);
       throw error;
     }
     if (replaceBrief) this.cancelBrief(spec.id);
-    if (reviewedSource || prev?.kind === 'connector' && spec.kind !== 'connector') {
-      this.invalidateSource(spec.id, !isDeepStrictEqual(prev?.connector, spec.connector));
+    if (reviewedSource || (prev?.connector || prev?.activity) && prev.kind !== spec.kind) {
+      this.invalidateSource(spec.id, !isDeepStrictEqual(prev?.connector, spec.connector) || !isDeepStrictEqual(prev?.activity,spec.activity));
     }
     this.emit('changed');
     if (spec.kind === 'brief' && !f.briefs[spec.id]) void this.run(spec.id);
@@ -959,6 +1239,7 @@ export class Widgets extends EventEmitter {
       }
     } else {
       forgetDrafts?.(id);
+      if (f.placement) delete f.placement[id];
       if (f.studios) delete f.studios[id];
       delete f.briefs[id];
       if (f.extents) delete f.extents[id];
@@ -985,11 +1266,11 @@ export class Widgets extends EventEmitter {
   refreshSource(id: string, scheduled = false): Promise<void> | undefined {
     const spec = read().widgets.find(w => w.id === id);
     if (spec?.kind === 'snapshot') throw new Error('Import a new file to update this snapshot.');
-    if (spec?.kind !== 'connector' || !spec.connector || !spec.place) return undefined;
-    if (spec.connector.mode === 'snapshot') throw new Error('Import a new tool result to update this snapshot.');
+    if (!spec?.place || !(spec.connector || spec.activity)) return undefined;
+    if (spec.connector?.mode === 'snapshot') throw new Error('Import a new tool result to update this snapshot.');
     const pending = this.reads.get(id);
     if (pending) return pending.promise;
-    const key = taskBindingKey(spec.connector, spec.place);
+    const key = sourceKey(spec);
     const controller = new AbortController();
     const promise = (async () => {
       let entry: TaskCacheEntry | undefined;
@@ -999,7 +1280,7 @@ export class Widgets extends EventEmitter {
       if (controller.signal.aborted || this.reads.get(id)?.controller !== controller) return;
       const f = read();
       const saved = f.widgets.find(w => w.id === id);
-      if (saved?.connector && saved.place && taskBindingKey(saved.connector, saved.place) === key) {
+      if (saved && (saved.connector || saved.activity) && sourceKey(saved) === key) {
         f.taskResults[id] = entry ?? taskCacheFailure(key, f.taskResults[id], failure!, Date.now());
         write(f);
         if (!entry) throw new Error(f.taskResults[id].error);
@@ -1015,7 +1296,7 @@ export class Widgets extends EventEmitter {
     return promise;
   }
 
-  private async designerAgent(choice: WidgetSpec['designer'], b: Base, place?: string) {
+  private async designerAgent(choice: WidgetSpec['designer'], b: Pick<Base,'sessions'>, place?: string) {
     const agent = this.engine.settings.agent;
     if (choice) {
       if (!['claude-cli','codex-cli'].includes(choice.provider)) throw Error('Choose Claude Code or Codex.');

@@ -3,7 +3,7 @@
 
 import { search as jira, jiraHost, jiraRead, jiraScope } from './jira';
 import { createHash } from 'node:crypto';
-import { discoverWidgetTools, withInboxReads } from '../widget-sources/providers';
+import { discoverWidgetTools, withInboxReads, type WidgetInventory } from '../widget-sources/providers';
 import { hubServices } from '../tools-discovery';
 import type { ConnectedScope, FollowItem, FollowSource, MailRules, ReadCatalog, ReaderDetail, ReaderPart } from './types';
 
@@ -31,17 +31,20 @@ function rows(value: unknown, field: string): Row[] {
 }
 
 const catalogs = new Map<string, { expires:number; pending:Promise<ReadCatalog> }>();
-export function readCatalog(root: string, refresh = false) {
+/** The optional loader is a fixture seam, never accepted from a client request. */
+export function readCatalog(root: string, refresh = false, discover: (root: string) => Promise<WidgetInventory> = root => discoverWidgetTools('codex', root)) {
   const cached = catalogs.get(root);
   if (!refresh && cached && cached.expires > Date.now()) return cached.pending;
-  const pending = discoverWidgetTools('codex',root).then(inv => {
+  const pending = discover(root).then(inv => {
     const names = new Set(inv.tools.filter(t => t.callable && t.server === 'codex_apps').map(t => t.tool));
     const services = [names.has(history) && 'slack', names.has(mail) && names.has(profile) && 'gmail', names.has(jira) && 'jira'].filter(Boolean) as string[];
-    return { services, hubServices: hubServices(inv), channelSearch:names.has(channels), workspaceSearch:names.has(workspaces), message:inv.message };
+    return { services, hubServices: hubServices(inv), channelSearch:names.has(channels), workspaceSearch:names.has(workspaces), message:inv.message,
+      ...(inv.complete === false ? { complete: false } : {}) };
   });
   if (catalogs.size >= 40) catalogs.delete(catalogs.keys().next().value!);
   catalogs.set(root,{ expires:Date.now()+60_000,pending });
   pending.catch(() => { if (catalogs.get(root)?.pending === pending) catalogs.delete(root); });
+  pending.then(value => { if (value.complete === false && catalogs.get(root)?.pending === pending) catalogs.delete(root); }, () => {});
   return pending;
 }
 
@@ -73,7 +76,7 @@ export function channelChoices(value: unknown, prefix: string, team = '') {
     .filter(c => idPattern.test(c.id) && c.name.toLowerCase().startsWith(prefix) && (!team || !c.team || team===c.team)).slice(0,50);
 }
 
-function channelPosts(value: unknown, channel: string): Row[] {
+export function channelPosts(value: unknown, channel: string): Row[] {
   const data = object(value);
   if (typeof data.messages !== 'string' || data.error || data.ok === false) return rows(value,'messages');
   const lines = data.messages.replace(/\r\n/g,'\n').split('\n');
@@ -135,6 +138,7 @@ export function cleanScope(value: unknown): ConnectedScope {
   return jiraScope(v);
 }
 
+export { date as connectedDate, rows as connectedRows };
 function date(value: unknown) {
   const raw = Number(value);
   const at = raw > 0 ? raw * (raw < 1e11 ? 1000 : 1) : Date.parse(str(value));

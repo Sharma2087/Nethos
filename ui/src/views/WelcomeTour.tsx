@@ -14,8 +14,8 @@ const Practice = lazy(() => import('./SampleWorkspace').then(m => ({default:m.Sa
 const scenes = [
   { label:'Threads', title:'One of your three agents needs an answer', next:'See overnight rules',
     copy:'Codex is waiting for an API decision. You can answer here with the branch and Jira issue in view.' },
-  { label:'Overnight loops', title:'Keep routine work moving overnight', next:'Review the morning log',
-    copy:'A saved rule tells Claude which test fixture to use. Codex is asking about API behavior, so the decision stays with you.' },
+  { label:'Overnight loops', title:'Keep agents working while you’re away', next:'Review the morning log',
+    copy:'Auto-answer can unblock a thread during a meeting or overnight. Here a rule answers Claude’s test question. You decide whether to change the API.' },
   { label:'Activity', title:'Review the decision left open', next:'Trace the Jira blocker',
     copy:'Claude got a reply after the test passed. Codex still needs an API decision. Open either question to see the evidence.' },
   { label:'Jira', title:'Trace the rollout delay to HARBOR-8', next:'Open sample sprint',

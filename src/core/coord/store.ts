@@ -21,7 +21,13 @@ export interface CoordState {
   version: 1;
   /** First time this project was watched; earlier activity raises no events. */
   since: number;
-  threads: Record<string, { phase: Phase; since: number; /** lastAskAt already logged as an answer. */ logged?: number }>;
+  threads: Record<string, {
+    phase: Phase;
+    since: number;
+    explicitQuestion?: boolean;
+    /** lastAskAt already logged as an answer. */
+    logged?: number;
+  }>;
   features: Record<string, { done: boolean; blockers: string[] }>;
   branches: Record<string, string>;
   items: InboxItem[];

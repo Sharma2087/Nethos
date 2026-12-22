@@ -55,6 +55,11 @@ function compile(source: unknown) {
   let canvas: ReturnType<typeof canvasDesign> | undefined;
   let plot: ReturnType<typeof widgetPlot> | undefined;
   let nodes = 0, repetitions = 0, live = false, repeatNodes = 0;
+  const boundFields = new Set<string>();
+  function bind(name: string) {
+    live = true;
+    if (name !== 'rows.count') boundFields.add(name.slice(name.indexOf('.') + 1));
+  }
   const check = (node: Node, inside: boolean, depth: number) => {
     if (++nodes > 300 || depth > 22) fail('Simplify the HTML layout before saving.');
     if (inside) repeatNodes++;
@@ -63,7 +68,7 @@ function compile(source: unknown) {
       const rest = text.replace(token, (_,name:string) => {
         if (name !== 'title') {
           if (!inside && (name === 'value' || name === 'label' || name.startsWith('row.'))) fail('Place live row fields inside widget-rows.');
-          live = true;
+          bind(name);
         }
         return '';
       });
@@ -75,7 +80,7 @@ function compile(source: unknown) {
       if (plot || canvas || depth !== 0 || el.namespaceURI || el.childNodes.length)
         fail('Use a single, empty widget-canvas at the top of your layout.');
       canvas = canvasDesign(Object.fromEntries(Array.from(el.attributes).map(a=>[a.name,a.value])));
-      live = true;
+      bind(canvas.measure);
       return;
     }
     if (tag === 'widget-plot') {
@@ -83,6 +88,7 @@ function compile(source: unknown) {
         fail('Use one top-level widget-plot containing only its JSON definition.');
       plot = widgetPlot(el.textContent || '');
       live = true;
+      for (const field of plot.fields) boundFields.add(field);
       return;
     }
     if (node.nodeType !== 1 || !tags.has(tag) || el.namespaceURI) fail('Use supported HTML elements and native controls.');
@@ -105,7 +111,7 @@ function compile(source: unknown) {
         if (!measurement || single?.length!==1 || single[0]!==a.value ||
           (!inside && /^{{(?:row\.|label|value)/.test(a.value)) || a.value==='{{title}}' || a.value==='{{label}}')
           fail('Use live fields only in text or a numeric meter or progress attribute.');
-        live = true;
+        bind(a.value.slice(2,-2));
       }
     }
     for (const child of Array.from(el.childNodes)) check(child,inside || tag === 'widget-rows',depth+1);
@@ -113,7 +119,7 @@ function compile(source: unknown) {
   const roots = Array.from(doc.documentElement!.childNodes);
   roots.forEach(n => check(n,false,0));
   if (!live) fail('Bind a row label or value so this widget updates with its data.');
-  return {roots,repeatNodes,nodes,searchable,sortable,plot,canvas,repetitions};
+  return {roots,repeatNodes,nodes,searchable,sortable,plot,canvas,repetitions,boundFields};
 }
 
 export function htmlHasArc(source:string, donut:boolean): boolean {
@@ -143,7 +149,7 @@ const activityPlot = {
 export const MONTHLY_WORKSPACE = '<widget-plot>'+JSON.stringify(activityPlot)+'</widget-plot><widget-rows searchable="true" sortable="true"><details><summary>{{label}}</summary><p>{{value}} commits</p></details></widget-rows>';
 const collator = new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 export function renderWidgetHtml(source: string, title: string, data: WidgetData, filter = '', order: WidgetOrder = 'source', picked: CanvasPick = {}) {
-  const {roots,repeatNodes,nodes,searchable,sortable,plot,canvas,repetitions} = compile(source);
+  const {roots,repeatNodes,nodes,searchable,sortable,plot,canvas,repetitions,boundFields} = compile(source);
   const sourceRows = items(data);
   const term = searchable ? filter.trim().toLocaleLowerCase() : '';
   const matches = term ? sourceRows.filter(row => [row.label,row.value,...Object.values(row.fields)]
@@ -234,7 +240,8 @@ export function renderWidgetHtml(source: string, title: string, data: WidgetData
     plotSource = JSON.stringify({...plot.spec,data:{values}});
     if (plotSource.length > MAX_VIEW_LENGTH) fail('Narrow the data for this plot to fit the interactive preview.');
   }
-  return {html, ...(grid ? {grid}:{}), plotSource, shown:renderedRows,total:rows.length,available:sourceRows.length,searchable,sortable,hasRows:repeatNodes > 0};
+  const showsMeasure=rows.length>0 && (boundFields.has('value') || boundFields.has('total'));
+  return {html, ...(grid ? {grid}:{}), plotSource, showsMeasure, shown:renderedRows,total:rows.length,available:sourceRows.length,searchable,sortable,hasRows:repeatNodes > 0};
 }
 
 export const THREAD_LAYOUT = '<style>.phases{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:10px}.phases details{padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}.phases summary{font-weight:600}.phases strong{font-size:1.65em;color:var(--accent);font-variant-numeric:tabular-nums}</style><section class="phases"><widget-rows searchable="true" sortable="true"><details><summary>{{label}}</summary><p><strong>{{value}}</strong> threads</p></details></widget-rows></section>';

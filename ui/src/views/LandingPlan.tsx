@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { MergePlanContext, MergeReviewAction } from './MergeReview';
-import { preferredRepository, connectionLabels } from '../../../src/core/repository-choice';
+import { preferredRepository, connectionLabels, repositoryLabel } from '../../../src/core/repository-choice';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { api, subscribe, type Project } from '../api';
 import type { LandingPolicy } from '../../../src/core/landing/plan';
@@ -10,7 +10,7 @@ import type { LandingAction, LandingView } from '../../../src/core/landing/store
 import { IntegrationRequests } from './IntegrationDesk';
 import { CombinedChecks } from './CombinedChecks';
 import { Icon } from '../icons';
-import { RepositoryEditor } from './HealthSources';
+import { RepositoryEditor, type RequestAccess } from './HealthSources';
 import type { Access } from '../../../src/core/health/routes';
 import './landing-plan.css';
 
@@ -71,15 +71,30 @@ function FindRequests({
   revision,
   draft,
   source,
+  managing,
+  initial,
+  onFailure,
+  onFind,
   add,
 }: {
   source?: Access;
+  managing: boolean;
+  initial?: Discovery;
+  onFailure: () => void;
+  onFind: () => void;
   project: Project;
   revision: number;
   draft: LandingPolicy;
   add: (branches: string[]) => void;
 }) {
-  const [result, show] = useState<Discovery>();
+  const [result, show] = useState<Discovery | undefined>(initial);
+  useEffect(() => {
+    if (initial) {
+      show(initial);
+      report('');
+      filterRemote(false);
+    }
+  }, [initial]);
   const [onlyRemote, filterRemote] = useState(false);
   const remoteRows = result?.rows.filter(r => r.match === 'missing') ?? [];
   const [error, report] = useState('');
@@ -88,7 +103,9 @@ function FindRequests({
     r.branch!==project.baseBranch && r.branch!==draft.production && !draft.order.includes(r.branch)).map(r=>r.branch))];
   const remaining = 16-draft.order.length;
   async function find() {
+    onFind();
     start(true);
+    filterRemote(false);
     report('');
     show(undefined);
     try {
@@ -104,13 +121,15 @@ function FindRequests({
       show(response.discovery);
     } catch (e) {
       report((e as Error).message);
+      onFailure();
     } finally {
       start(false);
     }
   }
+  if (managing) return null;
   return (
     <div className="landing-find">
-      <div>
+      {!error && <div>
         <button type="button" className="btn small" onClick={() => void find()} disabled={loading}>
           {loading ? 'Checking GitLab…' : result ? 'Refresh open MRs' : 'Find open MRs'}
         </button>
@@ -118,8 +137,15 @@ function FindRequests({
           Add {candidates.length>remaining?'first '+remaining:candidates.length} matching MRs
         </button>}
         <small>{source?.via === 'claude' ? 'Read-only · Checks may use several Claude turns' : 'Read-only'}</small>
-      </div>
-      {error && <div role="alert">{error}</div>}
+      </div>}
+      {error && <div role="alert" className="landing-mr-error">
+        <span>{error}</span>
+        <button type="button" className="btn small ghost" onClick={() => void find()} disabled={loading}>
+          Retry with {connectionLabels[source?.via ?? 'direct']}
+        </button>
+        <a href={draft.forge + '/-/merge_requests?state=opened&target_branch=' + encodeURIComponent(project.baseBranch)}
+          target="_blank" rel="noreferrer">View MRs in GitLab <Icon name="arrowUpRight" size={12}/></a>
+      </div>}
       {result && (
         <>
           <details open>
@@ -203,9 +229,25 @@ export function PlanEditor({
   const id = draftId(project, view);
   const [draft, setDraft] = useState<LandingPolicy>(() => drafts.get(id) ?? initialComparison(view));
   const [manage, setManage] = useState(false);
+  const [connectionNotice, setConnectionNotice] = useState('');
+  const [verified, setVerified] = useState<RequestAccess>();
+  const [failedSource, setFailedSource] = useState('');
+  const [localSelected, setLocalSelected] = useState(false);
   const source = view.sources?.[draft.forge];
   const remote = draft.forge || (view.targets.length === 1 ? view.targets[0] : '');
   const offline = source?.via === 'local';
+  const lookupKey = JSON.stringify([project.id, draft.forge, project.baseBranch, source?.id, view.sourceVersion]);
+  const suggest = !!(view.sources?.[remote]?.implicit && (draft.forge || (!localSelected && !view.revision))) ||
+    failedSource === lookupKey;
+  const initial = verified && verified.sourceId === source?.id && verified.sourceVersion === view.sourceVersion &&
+    verified.discovery?.base === project.baseBranch && verified.discovery?.forge === draft.forge ? verified.discovery :
+    view.discovery?.base === project.baseBranch && view.discovery.forge === draft.forge ? view.discovery : undefined;
+  // Verification may finish after the editor mounts. Never replace a local-only choice or a user draft.
+  useEffect(()=>{
+    if (localSelected || draft.forge || view.revision || drafts.has(id)) return;
+    const next = initialComparison(view);
+    if (next.forge) setDraft(next);
+  },[id,view,localSelected,draft.forge]);
   const previousSource = useRef(view.policy.forge === draft.forge ? view.source?.id ?? 'direct' : source?.id);
   useEffect(() => {
     if (source?.id !== previousSource.current && draft.watch) patch({watch:false});
@@ -244,30 +286,44 @@ export function PlanEditor({
         <select
           className="field"
           value={draft.forge}
-          onChange={(e) => { setManage(false); patch({ forge: e.target.value, waitForCI: !!e.target.value, environment: '', watch:false }); }}
+          onChange={(e) => {
+            setManage(false);
+            setVerified(undefined);
+            setFailedSource('');
+            setConnectionNotice('');
+            setLocalSelected(!e.target.value);
+            patch({ forge: e.target.value, waitForCI: !!e.target.value, environment: '', watch:false });
+          }}
         >
           <option value="">Local branches</option>
           {draft.forge && !view.targets.includes(draft.forge) && <option value={draft.forge} disabled>GitLab project unavailable</option>}
           {view.targets.map((t) => (
             <option key={t} value={t}>
-              {t.replace('https://', '')} · {connectionLabels[view.sources?.[t]?.via ?? 'direct']}{view.sources?.[t]?.primary && view.targets.length > 1 && ' · Default'}
+              {t.replace('https://', '')} · {repositoryLabel(view.sources?.[t])}{view.sources?.[t]?.primary && view.targets.length > 1 && ' · Default'}
             </option>
           ))}
         </select>
         </label>
-        {remote && view.targets.includes(remote) && <button className="btn small ghost" aria-expanded={manage} onClick={()=>setManage(!manage)}>
-          {manage ? 'Close' : !draft.forge || offline ? 'GitLab connection' : 'Change source'}
+        {remote && view.targets.includes(remote) && <button type="button" className="btn small ghost" aria-expanded={manage} onClick={()=>{setConnectionNotice(''); setManage(!manage);}}>
+          {manage ? 'Close' : view.sources?.[remote]?.implicit ? 'GitLab sources' : !draft.forge || offline ? 'GitLab connection' : 'Change source'}
         </button>}
-        {manage && remote && <RepositoryEditor key={remote} project={project} address={remote.replace('https://','')}
+        {(manage || suggest) && remote && view.targets.includes(remote) && <RepositoryEditor key={remote}
+          project={project} address={remote.replace('https://','')} suggest={!manage}
+          onRequests={result=>{setVerified(result); setFailedSource(''); setConnectionNotice('');}}
           close={()=>setManage(false)} changed={via=>{
             if (via && via !== 'local' && !draft.forge) patch({forge:remote,waitForCI:true,watch:false});
             reload();
-          }} notify={()=>{}}/>}
+          }} notify={()=>setConnectionNotice('Project access verified. Find open MRs again.')}/>}
       </div>}
+      {connectionNotice && !offline && <small role="status">{connectionNotice}</small>}
       {offline && <small role="status">Remote checks are off. Choose Local branches or connect GitLab.</small>}
-      {draft.forge && !offline && view.targets.includes(draft.forge) && (
+      {draft.forge && !offline && !source?.implicit && view.targets.includes(draft.forge) && (
         <FindRequests
-          key={JSON.stringify([draft.forge, project.baseBranch, source?.id])}
+          key={lookupKey}
+          managing={manage}
+          initial={initial}
+          onFailure={()=>setFailedSource(lookupKey)}
+          onFind={()=>{setConnectionNotice(''); setFailedSource(''); setVerified(undefined);}}
           source={source}
           project={project}
           revision={view.revision}
@@ -338,7 +394,8 @@ export function PlanEditor({
           </button>
         )}
       </div>
-      {draft.forge && (
+      {source?.noPipelines && <small className="muted">This source has no pipeline tool. Choose Local branches to test the order without GitLab checks.</small>}
+      {draft.forge && !source?.implicit && !offline && !source?.noPipelines && (
         <div>
           <label className="landing-permission">
             <input
@@ -397,7 +454,7 @@ export function PlanEditor({
       )}
         </div>
       </details>
-      {source?.via !== 'claude' && !offline && <label className="landing-permission">
+      {source?.via !== 'claude' && !source?.noPipelines && !source?.implicit && !offline && <label className="landing-permission">
         <input type="checkbox" checked={draft.watch} onChange={(e) => patch({ watch: e.target.checked })} /> Recheck {source?.via === 'codex' ? 'through Codex ' : ''}every five minutes while Nethos is open
       </label>}
       <label className="landing-permission">
@@ -417,7 +474,7 @@ export function PlanEditor({
         <button
           className="btn primary"
           disabled={
-            offline || (!draft.order.length && (draft.watch || !view.revision)) || (!!draft.forge && !view.targets.includes(draft.forge)) || includesBase || (changed && !confirmed)
+            offline || source?.implicit || source?.noPipelines || (!draft.order.length && (draft.watch || !view.revision)) || (!!draft.forge && !view.targets.includes(draft.forge)) || includesBase || (changed && !confirmed)
           }
           onClick={() => save({ ...draft, watch:source?.via !== 'claude' && draft.watch, base: project.baseBranch })}
         >
@@ -522,6 +579,23 @@ export function planContext(view: LandingView) {
       o.rows.length + ' ' + (o.rows.length === 1 ? 'branch' : 'branches') + ' → ' + o.base + ' · ' + time(o.at),
     text: summary.length > 15000 ? summary.slice(0, 14960) + '\n[Partial plan. Details truncated.]' : summary,
   };
+}
+
+/** A saved plan may cover just one of the open requests, or be local only. */
+export function OpenRequests({list}: {list:Discovery}) {
+  return <div className="landing-find">
+    <details open>
+      <summary>{list.rows.length}{list.limited ? '+' : ''} open {list.rows.length===1 && !list.limited ? 'MR' : 'MRs'} targeting <code>{list.base}</code>
+        {' · '}{list.forge.slice(8)}</summary>
+      <div className="landing-results">
+        {list.rows.map(row=><div key={row.request}>
+          <a href={row.url} target="_blank" rel="noreferrer">!{row.request} <Icon name="arrowUpRight" size={12}/></a>
+          <span>{row.branch}</span>{row.draft && <small>Draft</small>}
+        </div>)}
+      </div>
+      {list.limited && <small>Partial list. Check GitLab for other MRs.</small>}
+    </details>
+  </div>;
 }
 
 export function LandingPlan({ project, suggested, ask, openThread, openBranch }: Props) {
@@ -715,6 +789,7 @@ export function LandingPlan({ project, suggested, ask, openThread, openBranch }:
         </div>
       )}
       {edit && draftNotice && <p role="status">{draftNotice}</p>}
+      {!edit && view?.discovery && <OpenRequests list={view.discovery}/>}
       {edit && view ? (
         incoming ? <p role="status">Preparing the two branches…</p> : <PlanEditor
           project={project}
@@ -747,7 +822,8 @@ export function LandingPlan({ project, suggested, ask, openThread, openBranch }:
               <div className="landing-toolbar">
                 <span className="muted">
                   {o ? 'Checked ' + time(o.at) : 'Awaiting check'}
-                  {view.policy.forge && ' · GitLab via ' + connectionLabels[view.source?.via ?? 'direct']}
+                  {view.policy.forge && (view.sources?.[view.policy.forge]?.implicit ? ' · Choose GitLab source'
+                    : ' · GitLab via ' + connectionLabels[view.source?.via ?? 'direct'])}
                   {view.policy.watch && !view.error ? ' · checks every 5 min' : ''}
                 </span>
                 <button

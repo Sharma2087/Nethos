@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Session } from '../src/core/types';
@@ -88,8 +88,9 @@ test('set-up lists carry server names only, never what is configured inside them
   assert.deepEqual(cursorConfigured('not json'), []);
 });
 
-test('reading real files: a Claude transcript, a Codex session with its config, and a Cursor chat', async () => {
+test('reading real files: a Claude transcript, a Codex session with its config, and a Cursor chat', async t => {
   const tmp = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'nethos-context-')));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const lines = (rows: object[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
 
   const claude = path.join(tmp, 'c.jsonl');
@@ -107,6 +108,10 @@ test('reading real files: a Claude transcript, a Codex session with its config, 
   const x = await codexThreadContext(session({ id: 'codex:x1', tool: 'codex', transcriptPath: rollout }), home);
   assert.deepEqual([x?.percent, x?.runner.app, x?.configured, x?.configuredFrom], [25, 'terminal', ['linear'], 'Codex’s config']);
   assert.ok(!JSON.stringify(x).includes('SECRET'));
+  // Crossing the header boundary used to discard the first reported token count.
+  truncateSync(rollout, 256 * 1024 + 1);
+  const larger = await codexThreadContext(session({ id: 'codex:x1', tool: 'codex', transcriptPath: rollout }), home);
+  assert.deepEqual([larger?.percent, larger?.coverage], [25, 'the whole session file']);
 
   const cursorHome = path.join(tmp, 'home');
   mkdirSync(path.join(cursorHome, '.cursor'), { recursive: true });

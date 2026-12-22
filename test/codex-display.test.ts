@@ -3,7 +3,27 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codexDisplay } from '../ui/src/codexDisplay';
+import { codexDisplay, promptDisplay } from '../ui/src/codexDisplay';
+
+test('Codex prompt break markers render as lines and a single gap between paragraphs', () => {
+  for (const newline of ['\n', '\r\n']) {
+    const text = ['First paragraph.', '\\', '\\', 'Second paragraph.\\', '\\', 'Third\\', 'line.', '', 'Last.'].join(newline);
+    assert.equal(promptDisplay('codex', text),
+      ['First paragraph.', '', 'Second paragraph.', '', 'Third', 'line.', '', 'Last.'].join(newline));
+    assert.equal(promptDisplay('claude', text), text);
+    assert.equal(promptDisplay('cursor', text), text);
+  }
+});
+
+test('Codex user messages keep literal paths, code and shell continuations', () => {
+  const example = [
+    'C:\\work\\src\\', 'C:\\', 'C:\\Program Files\\', '..\\', '\\\\host\\share\\', 'literal\\\\', 'echo hello \\', '  world',
+    '    indented\\', '~~~sh', 'line\\', '\\', '~~~', '```text', 'raw\\', '```',
+    'Keep \\n and `\\t` literally.', 'End\\',
+  ].join('\n');
+  assert.equal(promptDisplay('codex', 'A\\\n\\\n' + example), 'A\n\n' + example);
+  assert.equal(promptDisplay('codex', 'A\n\n\nB'), 'A\n\n\nB');
+});
 
 const notification = (text: string) =>
   '<heartbeat> <automation_id>600bfa60-5452-4cd9-962a-c747fcbea149</automation_id>\n' +

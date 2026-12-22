@@ -363,10 +363,14 @@ test('Home layout: only known sections, sane sizes, saved where the data lives',
   assert.deepEqual(loadLayout().sections, []);
 });
 
-test('Appearance: only known themes, glass only when true, saved where the desktop app reads it', async () => {
+test('Appearance defaults to light and remembers an explicit system or dark preference', async () => {
   const { cleanAppearance, loadAppearance, saveAppearance } = await import('../src/core/appearance');
-  assert.deepEqual(cleanAppearance({ theme: 'neon', glass: 'yes' }), { theme: 'system', glass: false });
-  assert.deepEqual(cleanAppearance(null), { theme: 'system', glass: false });
+  assert.deepEqual(loadAppearance(), { theme: 'light', glass: false });
+  for (const entry of [null, {}, { theme: 'neon', glass: 'yes' }]) {
+    assert.deepEqual(cleanAppearance(entry), { theme: 'light', glass: false });
+  }
+  saveAppearance({ theme: 'system' });
+  assert.deepEqual(loadAppearance(), { theme: 'system', glass: false });
   assert.deepEqual(saveAppearance({ theme: 'dark', glass: true, extra: '<script>' }), { theme: 'dark', glass: true });
   assert.deepEqual(loadAppearance(), { theme: 'dark', glass: true });
   assert.deepEqual(JSON.parse(readFileSync(path.join(DATA, 'appearance.json'), 'utf8')), { theme: 'dark', glass: true });

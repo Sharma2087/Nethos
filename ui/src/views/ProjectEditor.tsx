@@ -142,7 +142,7 @@ export function ProjectEditor({
           </div>
 
           <div className="section-title">
-            Folders <span className="hint">every Claude, Codex and Cursor thread in these folders belongs to the project · {chosen.size} chosen</span>
+            Folders <span className="hint">New threads in these folders join automatically · {chosen.size} chosen</span>
           </div>
           <input className="field" aria-label="Filter folders" value={q} placeholder="Filter folders" onChange={(e) => setQ(e.target.value)} style={{ marginBottom: 8 }} />
           <div className="folder-list">

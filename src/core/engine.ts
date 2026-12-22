@@ -3,14 +3,20 @@
 
 import { projectCounts, workingAt, STATUS_LIMITS } from './status';
 import { StatusScan } from './status-scan';
+import { cliSource } from './agent/cli-discovery';
+import { threadOwners } from './thread-space';
 import { EventEmitter } from 'node:events';
-import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { Activity, Branch, FolderInfo, Project, ProjectSummary, Session, Snapshot, SourceHealth, Worktree } from './types';
 import { landedOnBase } from './landed';
 import { changePriority, heldFor, priorityFor, reconcilePriority, type PriorityChange } from './merge-priority';
 import { SOURCES, sourceById, type ProjectHint } from './sources';
+import { claudeMetadataCached } from './sources/claude';
+import { threadContextCached } from './sources/threadContext';
 import { ProjectThreadLinks, projectKey } from './project-links';
+import { addProjectThreads, assignedRoots, assignProjectThreads, type AddProjectThreads } from './project-members';
 import { DATA_DIR, loadSettings, saveSettings, type ProjectDef, type Settings } from './settings';
 import {
   aheadBehind,
@@ -33,7 +39,7 @@ import { runRules } from './drift';
 import { DAY, HOME, HOUR, MINUTE, git, isDir, pool } from './util';
 import { projectSlug, recordLedger } from './memory';
 import { applyLifecycle, isOpen } from './lifecycle';
-import { changeMissingTracking, changeTracking, readTracking, retainedIds, setBranchesClosed, setSessionsClosed } from './tracking';
+import { applyThreadTracking, changeMissingTracking, changeTracking, readTracking, retainedIds, setBranchesClosed, setSessionsClosed } from './tracking';
 import { buildWork, readPlan, writePlan, type PlanFile, type WorkView } from './work';
 import { checkIssueSource, createTrackerTicket, forgetTrackers, previewTracker, readTrackerAccess, readTrackerTicket, saveTrackerSecret, testTracker, trackedJiraDetail, trackerById, trackerCacheExpiry, trackerConfig, trackerCreateOptions, trackerSetupOptions, updateTrackerConfig, type TrackerConfig, type TrackerRefresh } from './work/trackers';
 import { cleanTicketCreateInput, TrackerCreateNotSentError, type TrackerCreateSelection, type TrackerTicketCreateInput } from './work/trackers/action-types';
@@ -45,6 +51,7 @@ import { cleanup, type CleanupView } from './cleanup';
 import { explainReadError, judgeScan } from './record/canary';
 import type { RecordOverlap } from './record/schema';
 import { isReady } from './lifecycle';
+import { clearFolderAccessIssues, folderAccessDenied, folderAccessIssues, folderPresence, recordFolderAccess } from './folder-access';
 
 export function activityOf(updatedAt: number, live: boolean | undefined, now: number): Activity {
   if (live) return 'live';
@@ -141,6 +148,22 @@ const inside = (dir: string, folder: string) => dir === folder || dir.startsWith
 
 /** App internals and scratch space, not anyone's project. */
 const INTERNAL = [path.join(HOME, 'Library'), '/private/tmp', '/tmp', '/private/var/folders', '/var/folders'];
+const DEFAULT_FOLDERS = new Set(['Desktop', 'Downloads', 'Documents'].map(name => path.join(HOME, name)));
+const SYSTEM_FOLDERS = ['/Library', '/System', '/Applications', '/usr', '/etc', '/private/etc'];
+
+/** A cwd is evidence of a project, except generic launch directories and tool state. */
+function discoverable(root: string) {
+  return path.isAbsolute(root) && !inside(HOME, root) && !DEFAULT_FOLDERS.has(root) && !root.startsWith(HOME + path.sep + '.')
+    && !INTERNAL.some(d => inside(root, d)) && !inside(root, DATA_DIR)
+    && !SYSTEM_FOLDERS.some(dir => inside(root, dir));
+}
+
+function availableFolder(root: string) {
+  try {
+    // A symlink to a home or private directory is still too broad to infer.
+    return isDir(root) && discoverable(realpathSync(root));
+  } catch (error) { recordFolderAccess(error, root, 'realpath'); return false; }
+}
 
 /** The folders the tools work in: a repository once (worktrees and all), else the thread's own folder. */
 function folderList(sessions: Session[], commonOf: WeakMap<Session, string>, named: Map<string, string>, settings: Settings): FolderInfo[] {
@@ -156,16 +179,57 @@ function folderList(sessions: Session[], commonOf: WeakMap<Session, string>, nam
   for (const s of sessions) {
     if (s.kind !== 'main') continue;
     const common = commonOf.get(s);
-    add(common ? repoRoot(common) : s.cwd, !!common, s);
+    if (common) add(repoRoot(common), true, s);
+    else if (path.isAbsolute(s.cwd)) add(path.resolve(s.cwd), false, s);
   }
-  for (const [root] of named) if (existsSync(root)) add(root, !!locateRepo(root));
-  for (const r of settings.pinnedRepos) if (existsSync(r)) add(r, true);
+  for (const [root] of named) add(root, !!locateRepo(root));
+  for (const r of settings.pinnedRepos) if (isDir(r)) add(repoRoot(locateRepo(r)?.commonDir ?? r), true);
   return [...out.values()].sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+}
+
+/**
+ * Only the unmapped threads outside Git reach this step. A named workspace owns
+ * its subdirectories, with the nearest named root winning. Otherwise use the
+ * actual folder of a main thread. Never infer a parent from a shared prefix.
+ */
+export function detectFolderProjects(outside: Session[], folders: FolderInfo[], defs: ProjectDef[], extraRoots: string[] = [], present = availableFolder) {
+  const byFolder = new Map<string, Session[]>();
+  const named = new Set<string>();
+  const candidates = new Set<string>();
+  const eligible = (root: string) => !folderAccessDenied(root) && discoverable(root) && !defs.some(d => d.folders.some(f => inside(root, f))) && present(root);
+  for (const folder of folders) {
+    if (folder.repo || !eligible(folder.path)) continue;
+    candidates.add(folder.path);
+    if (folder.named) {
+      named.add(folder.path);
+      byFolder.set(folder.path, []);
+    }
+  }
+  for (const root of extraRoots) {
+    if (!byFolder.has(root) && eligible(root) && !locateRepo(root)) byFolder.set(root, []);
+  }
+  const unassigned: string[] = [];
+  for (const session of outside) {
+    const cwd = path.resolve(session.cwd);
+    if (session.meta?.cwdAccessDenied || !path.isAbsolute(session.cwd) || !candidates.has(cwd)) {
+      unassigned.push(session.id);
+      continue;
+    }
+    let root = cwd;
+    if (named.size) {
+      for (let dir = cwd; dir !== path.dirname(dir); dir = path.dirname(dir)) {
+        if (named.has(dir)) { root = dir; break; }
+      }
+    }
+    const group = byFolder.get(root) ?? byFolder.set(root, []).get(root)!;
+    group.push(session);
+  }
+  return { byFolder, unassigned };
 }
 
 function claimProjects(defs: ProjectDef[], sessions: Session[], commonOf: WeakMap<Session, string>, pinnedRepos: string[]) {
   const byCommon = new Map<string, Session[]>();
-  const unassigned: string[] = [];
+  const unassigned: Session[] = [];
   const defFor = (dir: string) => defs.find((d) => d.folders.some((f) => inside(dir, f)));
   const claimed = new Map<string, { sessions: Session[]; repos: Map<string, Session[]> }>(defs.map((d) => [d.id, { sessions: [], repos: new Map() }]));
   const addRepo = (repos: Map<string, Session[]>, common: string, s?: Session) => {
@@ -195,7 +259,7 @@ function claimProjects(defs: ProjectDef[], sessions: Session[], commonOf: WeakMa
       if (common && (!owner || owner === def)) addRepo(c.repos, common, s);
     } else if (common) {
       addRepo(byCommon, common, s);
-    } else unassigned.push(s.id);
+    } else unassigned.push(s);
   }
   for (const r of pinnedRepos) {
     const loc = existsSync(r) ? locateRepo(r) : undefined;
@@ -206,6 +270,21 @@ function claimProjects(defs: ProjectDef[], sessions: Session[], commonOf: WeakMa
   }
 
   return { claimed, byCommon, unassigned };
+}
+
+/** Preview and scan use the same membership rules. Only the new group lists are mutated. */
+function groupProjects(defs: ProjectDef[], sessions: Session[], commonOf: WeakMap<Session, string>, folders: FolderInfo[], settings: Settings, tracking: ReturnType<typeof readTracking>) {
+  const roots = assignedRoots(tracking);
+  const { claimed, byCommon, unassigned: outside } = claimProjects(defs, sessions, commonOf, [...settings.pinnedRepos, ...roots.repos]);
+  const { byFolder, unassigned } = detectFolderProjects(outside, folders, defs, roots.folders);
+  for (const f of folders) {
+    if (!f.repo || !f.named || !discoverable(f.path) || defs.some(d => d.folders.some(folder => inside(f.path, folder)))) continue;
+    const common = locateRepo(f.path)?.commonDir;
+    if (common && !byCommon.has(common) && !defs.some(d => claimed.get(d.id)?.repos.has(common))) byCommon.set(common, []);
+  }
+  const groups = { byFolder, unassigned, claimed, byCommon };
+  const extras = assignProjectThreads(tracking, sessions, groups, id => !!settings.projects[id]?.hidden);
+  return { ...groups, extras };
 }
 
 function primaryRepository(def: ProjectDef, repos: Map<string, Session[]>) {
@@ -223,11 +302,27 @@ export class Engine extends EventEmitter {
   snapshot?: Snapshot;
   private sessionRepos = new WeakMap<Session, string>();
 
+  get scanningThreads() { return !!this.inflight; }
+
+  /** Count rebuildable lookups only. Dropping a reference doesn't predict process RAM savings. */
+  threadMemory(s: Session, release = false, checked?: ReturnType<typeof threadOwners>): number {
+    const sessions = this.snapshot?.sessions;
+    if (!sessions || (release && this.inflight)) return 0;
+    const owners = checked ?? threadOwners(sessions, [s]);
+    if (owners.sessions !== sessions || owners.ids.get(s.id) !== s) return 0;
+    let entries = Number(this.statusScan.turnCached(s.id, release));
+    if (s.transcriptPath && owners.paths.get(s.transcriptPath) === s) {
+      entries += Number(threadContextCached(s, release));
+      if (s.tool === 'claude') entries += Number(claudeMetadataCached(s, release));
+    }
+    return entries;
+  }
+
   async projectPreview(defs: ProjectDef[], id: string) {
     const snap = await this.current();
     const def = defs.find(item => item.id === id);
     if (!def) throw new Error('Choose folders for this project.');
-    const { claimed } = claimProjects(defs, snap.sessions, this.sessionRepos, this.settings.pinnedRepos);
+    const { claimed } = groupProjects(defs, snap.sessions, this.sessionRepos, snap.folders, this.settings, readTracking());
     const group = claimed.get(id)!;
     const tools: Record<string, number> = {};
     const threads = new Map(group.sessions.filter(s => s.kind === 'main').map(s => [s.id, s]));
@@ -325,6 +420,8 @@ export class Engine extends EventEmitter {
     const now = Date.now();
     const since = now - settings.windowDays * DAY;
     clearLocateCache();
+    clearFolderAccessIssues();
+    const previousSessions = new Map(this.snapshot?.sessions.map(s => [s.id, s]) ?? []);
 
     // 1. Sessions from every enabled tool.
     const tracking = readTracking();
@@ -384,51 +481,115 @@ export class Engine extends EventEmitter {
     // 2. Map every session to a repository by walking up from its folder.
     const rootNames = new Map<string, string>();
     for (const s of sessions) {
-      if (!existsSync(s.cwd)) continue;
+      if (folderPresence(s.cwd) !== 'present') continue;
       const loc = locateRepo(s.cwd);
       if (loc) rootNames.set(path.basename(path.dirname(loc.commonDir)).toLowerCase(), loc.commonDir);
     }
     const commonOf = this.sessionRepos;
     for (const s of sessions) {
-      const exists = existsSync(s.cwd);
+      s.meta = { ...s.meta, cwdMissing: undefined, cwdAccessDenied: undefined };
+      const presence = folderPresence(s.cwd);
       let common: string | undefined;
-      if (exists) {
+      if (presence === 'present') {
         const loc = locateRepo(s.cwd);
         if (loc) {
           common = loc.commonDir;
           s.worktreePath = loc.toplevel;
         }
-      } else {
+      } else if (presence === 'missing' && !folderAccessDenied(s.cwd)) {
         s.meta = { ...s.meta, cwdMissing: true };
         common = guessRepoForMissing(s.cwd, rootNames);
+      }
+      if (presence === 'blocked' || folderAccessDenied(s.cwd)) {
+        s.meta.cwdAccessDenied = true;
+        s.meta.cwdMissing = undefined;
+        // A previous successful correlation is identity evidence. A folder name
+        // alone on first launch is not enough to invent a repository identity.
+        const previous = previousSessions.get(s.id);
+        const project = previous?.cwd === s.cwd ? this.snapshot?.projects.find(p => p.id === previous.projectId) : undefined;
+        if (project?.commonDir) {
+          common = project.commonDir;
+          s.worktreePath = previous?.worktreePath;
+          s.branch = s.reportedBranch ?? previous?.branch;
+        }
       }
       s.activity = activityOf(s.updatedAt, s.live, now);
       if (common) commonOf.set(s, common);
     }
-    const hintByRoot = new Map(hints.map((h) => [path.resolve(h.root), h.name]));
+    // Named workspaces can have no recent threads. Collapse linked checkouts
+    // to one repository, and prefer the main checkout's label when available.
+    const hintByRoot = new Map<string, string>();
+    for (const hint of hints) {
+      if (typeof hint?.root !== 'string' || !path.isAbsolute(hint.root) || typeof hint.name !== 'string' || !hint.name.trim()) continue;
+      const folder = path.resolve(hint.root);
+      if (!isDir(folder)) continue;
+      const common = locateRepo(folder)?.commonDir;
+      const root = common ? repoRoot(common) : folder;
+      if (root === folder || !hintByRoot.has(root)) hintByRoot.set(root, hint.name.trim());
+    }
     const folders = folderList(sessions, commonOf, hintByRoot, settings);
 
-    // 3. Your projects claim the threads in their folders, and the repositories there; the rest
-    //    go to their repository as before, or stay unassigned outside any.
+    // 3. Explicit mappings and Git checkouts take priority over inferred folders.
     const defs = settings.myProjects.filter((d) => d.folders.length);
-    const { claimed, byCommon, unassigned } = claimProjects(defs, sessions, commonOf, settings.pinnedRepos);
+    const { claimed, byCommon, byFolder, unassigned, extras } = groupProjects(defs, sessions, commonOf, folders, settings, tracking);
+    // Pinned repositories can have no recent threads. Retain their established
+    // identity while blocked, without turning a denied checkout into a folder.
+    for (const previous of this.snapshot?.projects ?? []) {
+      if (!previous.commonDir || previous.def || !folderAccessDenied(previous.root)) continue;
+      if (!settings.pinnedRepos.some(root => inside(root, previous.root) || inside(previous.root, root)) && !byCommon.has(previous.id)) continue;
+      if (!settings.projects[previous.id]?.hidden && !byCommon.has(previous.id)) byCommon.set(previous.id, []);
+    }
     for (const [id, members] of byCommon) for (const session of members) session.projectId = id;
 
-    // 4. Build each project from git.
+    // 4. Build each project, loading Git only for repositories.
     const sessionMap = new Map(sessions.map((s) => [s.id, s]));
     const projects: Project[] = [];
     await pool([...byCommon], 3, async ([commonDir, projSessions]) => {
       const override = settings.projects[commonDir] ?? {};
       if (override.hidden) return;
       const root = repoRoot(commonDir);
+      if (folderAccessDenied(root) || folderAccessDenied(commonDir) || projSessions.some(s => s.meta?.cwdAccessDenied)) {
+        const previous = this.snapshot?.projects.find(p => p.id === commonDir);
+        const project = this.blockedProject(previous ?? { ...this.folderProject(commonDir, root, override.name || path.basename(root)), commonDir, slug: projectSlug(path.basename(root), commonDir) }, now);
+        this.attachThreads(project, [...projSessions, ...(extras.get(commonDir) ?? [])]);
+        this.judge(project, sessionMap, now);
+        projects.push(project);
+        return;
+      }
       const repo = await loadRepo(root, override.baseBranch, this.sessionBase(commonDir));
-      projects.push(await this.buildProject(commonDir, root, repo, projSessions, sessionMap, override.name || hintByRoot.get(root) || path.basename(root), now));
+      const name = override.name || hintByRoot.get(root) || path.basename(root);
+      let project = folderAccessDenied(root)
+        ? this.blockedProject(this.snapshot?.projects.find(p => p.id === commonDir) ?? { ...this.folderProject(commonDir, root, name), commonDir, slug: projectSlug(path.basename(root), commonDir) }, now)
+        : await this.buildProject(commonDir, root, repo, projSessions, sessionMap, name, now);
+      if (folderAccessDenied(root) && !project.access) project = this.blockedProject(project, now);
+      this.attachThreads(project, projSessions);
+      const added = extras.get(commonDir);
+      if (added) {
+        this.attachThreads(project, added);
+        this.judge(project, sessionMap, now);
+      }
+      if (project.access) this.judge(project, sessionMap, now);
+      projects.push(project);
     });
-    projects.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+    for (const [root, members] of byFolder) {
+      const id = `folder:${root}`;
+      const override = settings.projects[id] ?? {};
+      const name = override.name || hintByRoot.get(root) || path.basename(root);
+      const project = this.folderProject(id, root, name);
+      this.attachThreads(project, members);
+      if (override.hidden) continue;
+      project.folders = [root];
+      this.judge(project, sessionMap, now);
+      projects.push(project);
+    }
+    projects.sort((a, b) => b.lastActivityAt - a.lastActivityAt || a.root.localeCompare(b.root));
     groupClones(projects);
     const mine = await Promise.all(defs.map((d) => this.buildDefined(d, claimed.get(d.id)!, sessionMap, now)));
     projects.unshift(...mine);
     for (const f of folders) f.project = defs.find((d) => d.folders.some((x) => inside(f.path, x)))?.name;
+    for (const session of sessions) if (folderAccessDenied(session.cwd)) {
+      session.meta = { ...session.meta, cwdMissing: undefined, cwdAccessDenied: true };
+    }
 
     return {
       generatedAt: now,
@@ -437,7 +598,8 @@ export class Engine extends EventEmitter {
       folders,
       sessions,
       unassigned,
-      sources: health.sort((a, b) => a.label.localeCompare(b.label)),
+      sources: health.sort((a, b) => a.label.localeCompare(b.label)).map(s => ({ ...s, cli: cliSource(s, settings.agent) })),
+      accessIssues: folderAccessIssues(),
       durationMs: Date.now() - t0,
     };
   }
@@ -555,10 +717,42 @@ export class Engine extends EventEmitter {
       lastActivityAt: Math.max(0, ...projSessions.map((s) => s.updatedAt)),
       landed,
     };
+    if (folderAccessDenied(root)) {
+      const blocked = this.blockedProject(this.snapshot?.projects.find(p => p.id === commonDir) ?? project, now);
+      this.attachThreads(blocked, projSessions);
+      this.judge(blocked, sessionMap, now);
+      return blocked;
+    }
     await reconcilePriority(project).catch(() => { /* An inconclusive Git check cannot release a hold. */ });
     this.judge(project, sessionMap, now);
     this.repoInputsByProject.set(project, repoInputs(repo));
     return project;
+  }
+
+  private folderProject(id: string, root: string, name: string): Project {
+    // Hash the entire path. Different parent folders often have identical names.
+    const slug = id.startsWith('folder:') ? 'folder-' + createHash('sha256').update(id).digest('hex').slice(0, 24) : projectSlug('project', id);
+    return { id, name, slug, root, commonDir: '', baseBranch: '', remotes: [], worktrees: [], branches: [], sessionIds: [], signals: [], lastActivityAt: 0 };
+  }
+
+  /** Keep known project identity, withholding Git facts that could now be stale. */
+  private blockedProject(previous: Project, now: number): Project {
+    const lastReadAt = previous.access?.lastReadAt ?? (this.snapshot?.projects.includes(previous) ? this.snapshot.generatedAt : undefined);
+    return { ...previous, access: { state: 'blocked', lastReadAt },
+      branches: [], worktrees: [], landed: undefined, mergePriority: undefined,
+      sessionIds: [], signals: [], lastActivityAt: Math.min(previous.lastActivityAt, now) };
+  }
+
+  private attachThreads(project: Project, members: Session[]) {
+    const ids = new Set(project.sessionIds);
+    for (const session of members) {
+      session.projectId = project.id;
+      if (ids.has(session.id)) continue;
+      // Threads outside the primary repository keep the branch their tool recorded.
+      session.branch ??= session.reportedBranch;
+      project.sessionIds.push(session.id);
+      project.lastActivityAt = Math.max(project.lastActivityAt, session.updatedAt);
+    }
   }
 
   /**
@@ -570,23 +764,26 @@ export class Engine extends EventEmitter {
   private async buildDefined(def: ProjectDef, claimed: { sessions: Session[]; repos: Map<string, Session[]> }, sessionMap: Map<string, Session>, now: number): Promise<Project> {
     const primary = primaryRepository(def, claimed.repos);
     let project: Project;
-    if (primary) {
+    const previous = this.snapshot?.projects.find(p => p.def === def.id);
+    const blocked = def.folders.some(folderAccessDenied) || (primary && folderAccessDenied(primary[0]));
+    if (blocked && previous) {
+      project = this.blockedProject(previous, now);
+      project.name = def.name;
+    } else if (primary && !blocked) {
       const [commonDir, own] = primary;
       const root = repoRoot(commonDir);
       const repo = await loadRepo(root, this.settings.projects[commonDir]?.baseBranch, this.sessionBase(commonDir));
-      project = await this.buildProject(commonDir, root, repo, own, sessionMap, def.name, now);
+      project = folderAccessDenied(root)
+        ? this.blockedProject(previous ?? { ...this.folderProject(commonDir, root, def.name), commonDir, slug: projectSlug(path.basename(root), commonDir) }, now)
+        : await this.buildProject(commonDir, root, repo, own, sessionMap, def.name, now);
+      if (folderAccessDenied(root) && !project.access) project = this.blockedProject(project, now);
     } else {
       const id = `def:${def.id}`;
       const root = def.folders[0];
-      project = { id, name: def.name, slug: projectSlug('project', id), root, commonDir: '', baseBranch: '', remotes: [], worktrees: [], branches: [], sessionIds: [], signals: [], lastActivityAt: 0 };
+      project = this.folderProject(id, root, def.name);
+      if (blocked) project.access = { state: 'blocked' };
     }
-    const ids = new Set(project.sessionIds);
-    for (const s of claimed.sessions) {
-      s.projectId = project.id;
-      // Threads in another repository keep the branch their tool recorded.
-      if (!ids.has(s.id)) project.sessionIds.push(s.id), (s.branch ??= s.reportedBranch);
-    }
-    project.lastActivityAt = Math.max(project.lastActivityAt, ...claimed.sessions.map((s) => s.updatedAt));
+    this.attachThreads(project, claimed.sessions);
     Object.assign(project, { def: def.id, folders: def.folders });
     // The mapping, including sessions outside the primary repo, is now complete.
     this.judge(project, sessionMap, now);
@@ -595,6 +792,13 @@ export class Engine extends EventEmitter {
 
   /** Lifecycle states, then drift rules; closed branches raise no signals. */
   private judge(project: Project, sessionMap: Map<string, Session>, now: number): void {
+    if (project.access?.state === 'blocked') {
+      applyThreadTracking(project, sessionMap, readTracking());
+      project.mergePriority = undefined;
+      project.signals = [{ id: 'folder-access:' + project.id, rule: 'folder-access', severity: 'warn',
+        title: 'Folder access is blocked', detail: 'Thread history is still available. Restore folder access to read Git state, then scan again.' }];
+      return;
+    }
     applyLifecycle(project, sessionMap, this.settings, now);
     project.mergePriority = priorityFor(project);
     const base = comparisonInputs(project);
@@ -644,6 +848,15 @@ export class Engine extends EventEmitter {
     return project.mergePriority;
   }
 
+  async addThreads(change: AddProjectThreads) {
+    const snap = await (this.inflight ?? this.current());
+    if (this.inflight || this.snapshot !== snap) throw new Error('Projects are updating. Try again after the scan.');
+    addProjectThreads(snap, change);
+    const refreshed = await this.refresh();
+    const members = new Set(refreshed.projects.find(p => projectKey(p) === change.key)?.sessionIds);
+    return { added: change.selections.filter(item => members.has(item.id)).length };
+  }
+
   async trackThread(change: import('./types').ThreadTrackingChange): Promise<void> {
     const snap = await (this.inflight ?? this.current());
     const project = this.projectOf(snap, change.project);
@@ -656,7 +869,10 @@ export class Engine extends EventEmitter {
     } else {
       const matches = snap.sessions.filter(s => s.id === change.id);
       if (matches.length !== 1) throw new Error('The original thread is unavailable or ambiguous.');
-      changeTracking(project, matches[0], change);
+      if (changeTracking(project, matches[0], change)) {
+        await this.rescan();
+        return;
+      }
     }
     this.judge(project, new Map(snap.sessions.map(s => [s.id,s])), Date.now());
     this.version++;
@@ -701,6 +917,7 @@ export class Engine extends EventEmitter {
       const snap = await (this.inflight ?? this.current());
       const project = this.projectOf(snap, projectId);
       if (!project.commonDir) return;
+      if (project.access?.state === 'blocked') throw new Error('Restore folder access and scan again before reading Git state.');
       if (!existsSync(project.commonDir)) throw new Error('Could not read the project’s local Git repository. Check the folder and try again.');
       const override = this.settings.projects[projectId]?.baseBranch;
       const temporary = this.sessionBase(projectId);
@@ -711,10 +928,15 @@ export class Engine extends EventEmitter {
       if (this.repoInputsByProject.get(project) === repoInputs(repo)) return;
 
       const projectIds = new Set(project.sessionIds);
-      const sessions = new Map(snap.sessions.filter(s => projectIds.has(s.id)).map(s => [s.id, { ...s }]));
+      const sessions = new Map(snap.sessions.filter(s => projectIds.has(s.id)).map(s => {
+        const copy = { ...s };
+        const common = this.sessionRepos.get(s);
+        if (common) this.sessionRepos.set(copy, common);
+        return [s.id, copy] as const;
+      }));
       const branchIds = new Set(project.branches.flatMap(b => b.sessionIds));
       const trees = new Set([...project.worktrees, ...repo.worktrees].map(w => w.path));
-      const primary = [...sessions.values()].filter(s => !project.def || branchIds.has(s.id) || (s.worktreePath && trees.has(s.worktreePath)));
+      const primary = [...sessions.values()].filter(s => branchIds.has(s.id) || (s.worktreePath && trees.has(s.worktreePath)) || this.sessionRepos.get(s) === project.commonDir);
       const fresh = await this.buildProject(project.commonDir, project.root, repo, primary, sessions, project.name, Date.now());
       if (superseded()) continue;
       // A mapped project can also own threads in unrelated folders. Keep its full membership.
@@ -996,6 +1218,7 @@ export class Engine extends EventEmitter {
     const project = snap.projects.find((p) => p.id === projectId);
     if (!project) throw new Error('Unknown project');
     if (!project.commonDir) throw new Error('This project has no git repository to clean up');
+    if (project.access?.state === 'blocked') throw new Error('Restore folder access and scan again before checking cleanup.');
     // A single-branch review must never reuse a project-wide result or scan unrelated checkouts.
     if (branch) {
       const worktrees = project.worktrees.filter(w => w.branch === branch && w.exists && !w.isMain);
@@ -1028,6 +1251,7 @@ export class Engine extends EventEmitter {
         lastActivityAt: p.lastActivityAt,
         group: p.group,
         def: p.def,
+        access: p.access,
         workingSeenAt: ss.flatMap(s => workingAt(s.status, now) ? [s.status!.seenAt] : []),
         counts: {
           ...projectCounts(ss.map(s => s.status), now),

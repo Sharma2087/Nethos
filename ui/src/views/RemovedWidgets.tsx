@@ -21,7 +21,7 @@ export function RemovedWidgets({items, place, changed, notify}: {
       await api.manageRemovedWidget(action,item.id,place,item.token);
       if (action === 'restore') restoredId = item.id;
       setConfirm('');
-      notify(action === 'restore' ? 'Restored '+item.title+' to '+(place ? 'Overview.' : 'Home.') : 'Permanently deleted '+item.title+'.');
+      notify(action === 'restore' ? 'Restored '+item.title+' to '+(place ? 'this project.' : 'Home.') : 'Permanently deleted '+item.title+'.');
       heading.current?.focus();
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(''); changed(restoredId); }

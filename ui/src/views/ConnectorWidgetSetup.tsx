@@ -1,14 +1,16 @@
 // Copyright (c) 2026 Rahul Sharma and Nethos contributors
 // SPDX-License-Identifier: MIT
 
-import { BrandMark } from '../BrandMark';
-import { useEffect, useId, useRef, useState } from 'react';
-import { SavedReads } from './InboxSummary';
+import { HostChoice, WidgetToolPicker } from './WidgetToolPicker';
+import { widgetServices, widgetSourceLabel, type WidgetService } from './widgetToolGroups';
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { RepositoryContext } from './RepositoryCheck';
+import { repositoryInputs } from './widgetSourceForm';
 import { api, type WidgetResult, type WidgetSpec } from '../api';
 import { Spinner } from '../bits';
 import type { WidgetHost, WidgetInventory, WidgetSourceTool, WidgetToolRef } from '../../../src/core/widget-sources/providers';
 import { isTaskScopeArgument, type TaskBinding, type TaskSample } from '../../../src/core/widget-sources/types';
-import { argumentFields, hostNames, matchesSource, readArguments, requestedHost, savedWidgetPreference, scalarArguments, snapshotLimit, snapshotValue, sourceFilter, statusLines, suggestedPath, suggestedStatuses, suggestedTool, toolRef, typedArguments, withSavedFields } from './widgetSourceForm';
+import { argumentFields, hostNames, missingTaskSource, readArguments, requestedHost, savedWidgetPreference, scalarArguments, snapshotLimit, snapshotValue, sourceFilter, statusLines, suggestedPath, suggestedStatuses, suggestedTool, toolRef, typedArguments, withSavedFields } from './widgetSourceForm';
 
 import { localRecipeSpec, type WidgetRecipe } from '../../../src/core/widgets/recipe';
 
@@ -36,7 +38,9 @@ function FieldChoice({ label, fields, value, change }: {
 export function ArgumentInput({ field, value, change }: {
   field: ReturnType<typeof argumentFields>[number]; value: string; change: (value: string) => void;
 }) {
-  return <label>{field.name}{field.required ? '' : ' (optional)'}
+  const names:Record<string,string>={repo:'Repository',repository_full_name:'Repository (owner/name)',owner:'Owner',project_id:'Project ID'};
+  const name=field.name.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_-]+/g,' ').replace(/^./,c=>c.toUpperCase());
+  return <label title={field.name}>{Object.hasOwn(names,field.name) ? names[field.name] : name}{field.required ? '' : ' (optional)'}
     {field.choices.length || field.type === 'boolean' ?
       <select className="field" value={value} onChange={e => change(e.target.value)}>
         <option value="">Choose a value</option>
@@ -57,13 +61,27 @@ export function ConnectorWidgetSetup(props: Props) {
 /** Each step narrows the read. A changed source or argument invalidates its old sample. */
 function WidgetSourceForm({ place, ask, prior, share, back, reviewed }: Props) {
   const previous = prior?.connector;
+  const repository=useContext(RepositoryContext)?.result;
   const scopeFields = previous ?? share?.fields;
-  const [host, setHost] = useState<WidgetHost>(previous?.tool.provider ?? requestedHost(ask));
+  const hostKey = 'nethos-widget-host:' + place.id;
+  const [host, setHost] = useState<WidgetHost>(() => {
+    if (previous) return previous.tool.provider;
+    if (!ask && !share) {
+      try {
+        const last = localStorage.getItem(hostKey);
+        if (last && Object.hasOwn(hostNames, last)) return last as WidgetHost;
+      } catch { /* The saved catalog works without browser preferences. */ }
+    }
+    return requestedHost(ask);
+  });
+  const [automatic, setAutomatic] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [inventory, setInventory] = useState<WidgetInventory>();
+  const groups = useMemo(() => inventory ? widgetServices(inventory) : [], [inventory]);
   const [tool, setTool] = useState<WidgetSourceTool>();
-  const [filter, setFilter] = useState('');
   const [manual, setManual] = useState(previous?.mode === 'snapshot');
   const [sourceName, setSourceName] = useState(previous?.tool.server ?? '');
+  const [importService, setImportService] = useState<WidgetService>();
   const [toolName, setToolName] = useState(previous?.tool.tool ?? '');
   const [raw, setRaw] = useState('');
   const [fileName, setFileName] = useState('');
@@ -84,24 +102,13 @@ function WidgetSourceForm({ place, ask, prior, share, back, reviewed }: Props) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const controller = useRef<AbortController>();
-  useEffect(() => () => controller.current?.abort(), []);
-  const preference = useRef<AbortController>();
-  const touched = useRef(false);
-  function keepChoice() {
-    touched.current = true;
-    preference.current?.abort();
-  }
+  const discovery = useRef<AbortController>();
   useEffect(() => {
-    if (prior || share || touched.current) return;
-    const next = new AbortController();
-    preference.current = next;
-    void savedWidgetPreference(place.id, ask, next.signal, api.widgetTools).then(saved => {
-      if (!saved || next.signal.aborted || touched.current) return;
-      setHost('hub');
-      setInventory(saved.inventory);
-      selectTool(saved.tool);
-    }).catch(() => { /* The manual picker stays available if local metadata is unavailable. */ });
-    return () => next.abort();
+    if (!manual) void loadTools(host, 'initial');
+    return () => {
+      controller.current?.abort();
+      discovery.current?.abort();
+    };
   }, [place.id, ask, prior, share]);
 
   async function request(message: string, fn: (signal: AbortSignal) => Promise<void>) {
@@ -118,22 +125,95 @@ function WidgetSourceForm({ place, ask, prior, share, back, reviewed }: Props) {
     t.provider === previous.tool.provider && t.server === previous.tool.server && t.tool === previous.tool.tool && t.fingerprint === previous.tool.fingerprint;
   function selectTool(next?: WidgetSourceTool) {
     setTool(next);
-    setInputs(next && matchesPrior(next) ? typedArguments(next, previous?.args) : {});
+    setInputs(next && matchesPrior(next) ? typedArguments(next, previous?.args) : next ? repositoryInputs(next,repository) : {});
     setSample(undefined);
     setError('');
   }
-  function discover() {
-    const current = host === 'hub' ? tool : undefined;
-    setInventory(undefined);
-    selectTool();
-    void request('Finding connected tools…', async signal => {
-      const found = await api.widgetTools(place.id, host, signal);
+  async function loadTools(provider: WidgetHost, mode: 'initial' | 'switch' | 'refresh') {
+    discovery.current?.abort();
+    const next = new AbortController();
+    discovery.current = next;
+    const { signal } = next;
+    setLoading(true);
+    setError('');
+    try {
+      // Resolve the project's chosen route before touching a host. A late
+      // lookup must never override a host switch or a manual import.
+      if (mode === 'initial' && !prior && !share) {
+        let choices: WidgetInventory | undefined;
+        const saved = await savedWidgetPreference(place.id, ask, signal, api.widgetTools,
+          route => { provider = route; }, true, inventory => { choices = inventory; });
+        if (signal.aborted) return;
+        if (saved || choices) {
+          setHost('hub');
+          setInventory(saved?.inventory ?? choices);
+          selectTool(saved?.tool);
+          setAutomatic(!!saved);
+          return;
+        }
+        setHost(provider);
+      }
+      const found = await api.widgetTools(place.id, provider, signal, mode === 'refresh');
       if (signal.aborted) return;
       setInventory(found);
-      setFilter(current ? filter : previous && found.tools.some(t => t.server === previous.tool.server) ? previous.tool.server : sourceFilter(found.tools, ask));
-      selectTool(suggestedTool(found.tools, ask, current ?? previous?.tool));
-    });
+      if (mode === 'refresh' && inventory) {
+        if (!tool) return;
+        const same = suggestedTool(found.tools, ask, tool);
+        if (same) setTool(same); // Preserve arguments and the reviewed sample.
+        else {
+          selectTool();
+          setAutomatic(false);
+          setError('The selected tool changed or is unavailable. Choose a read tool and review its fields again.');
+        }
+        return;
+      }
+      const priorTool = previous?.tool.provider === provider ? previous.tool : undefined;
+      // A second account may still be starting. Only restore an exact prior
+      // identity until discovery has completed.
+      const candidate = found.complete === false && !priorTool ? undefined : suggestedTool(found.tools, ask, priorTool);
+      selectTool(candidate);
+      setAutomatic(!!candidate && mode === 'initial' && !prior && !share);
+      if (priorTool && !candidate) setError('The saved tool changed or is unavailable. Refresh tools or choose another read.');
+    } catch (e) {
+      if (!signal.aborted) setError((e as Error).message);
+    } finally {
+      if (!signal.aborted) setLoading(false);
+    }
   }
+  function changeHost(next: WidgetHost) {
+    setHost(next);
+    setInventory(undefined);
+    setAutomatic(false);
+    selectTool();
+    setManual(false);
+    setRaw('');
+    setFileName('');
+    setToolName('');
+    setSourceName('');
+    setImportService(undefined);
+    try { localStorage.setItem(hostKey, next); } catch { /* Optional UI preference. */ }
+    void loadTools(next, 'switch');
+  }
+  function startImport(row?: WidgetService) {
+    discovery.current?.abort();
+    setLoading(false);
+    setManual(true);
+    selectTool();
+    setSourceName(row?.server ?? '');
+    setImportService(row);
+  }
+  function leaveImport() {
+    if (!manual || previous?.mode === 'snapshot') return back();
+    controller.current?.abort();
+    setBusy('');
+    setManual(false);
+    selectTool();
+    setFileName('');
+    setRaw('');
+    setToolName('');
+    if (!inventory) void loadTools(host, 'switch');
+  }
+
   function setCollection(col: Collection, currentArgs: Record<string, unknown>, fixedRead?: TaskSample['fixedRead']) {
     const binding = matchesPrior(activeTool) && previous?.rowsPath === col.path ? previous : undefined;
     const fieldChoice = (priorPath: string | undefined, role: 'id' | 'status' | 'scope') =>
@@ -196,7 +276,7 @@ function WidgetSourceForm({ place, ask, prior, share, back, reviewed }: Props) {
     };
     void request(manual ? 'Counting imported tasks…' : 'Reading the task counts…', async signal => {
       const spec: Partial<WidgetSpec> = {
-        id: prior?.id, createdAt: prior?.createdAt, title: prior?.title || share?.title || activeTool.server + ' task status',
+        id: prior?.id, createdAt: prior?.createdAt, title: prior?.title || share?.title || widgetSourceLabel(activeTool).label + ' task status',
         kind: 'connector', ask: ask || prior?.ask || 'Open and finished tasks', place: place.id, projects: [place.id],
         html: share?.html ?? prior?.html, chart: prior?.chart ?? (share?.chart ? localRecipeSpec(share,[],place.id,[]).chart : undefined), cols: prior?.cols ?? share?.cols, refreshMin: previous && !manual ? prior!.refreshMin : 0, connector,
       };
@@ -206,60 +286,44 @@ function WidgetSourceForm({ place, ask, prior, share, back, reviewed }: Props) {
       reviewed(result);
     });
   }
-  const available = inventory?.tools.filter(t => t.callable) ?? [];
-  const choices = available.filter(t => matchesSource(t, filter));
-  const unavailable = inventory?.tools.filter(t => !t.callable && matchesSource(t, filter)) ?? [];
+  const source = tool && widgetSourceLabel(tool);
+  const missing = !manual && !loading && !tool && !error && inventory && missingTaskSource(inventory, ask);
   return <div className="wm-source">
     <div className="wm-source-heading">
       <h4>{manual ? 'Import a task snapshot' : 'Track tasks from a connected tool'}</h4>
-      <button className="btn ghost small" onClick={back}>Back</button>
+      <button className="btn ghost small" onClick={leaveImport}>Back</button>
     </div>
-    {!manual && !share && !prior && <SavedReads key={place.id} project={place.id}/>}
-    <p className="help">{manual ? 'Use a JSON result from your tool. Each update comes from a new import.' : 'Choose where the tool is connected, then match its tasks to ' + place.name + '.'}</p>
+    {manual && <p className="help">Use a JSON result from your tool. Each update comes from a new import.</p>}
+    {!prior && /\b(?:histor\w*|compar\w*|previous|versus|vs|\d+[ -](?:day|week)s?)\b/i.test(ask) &&
+      <p className="help" role="status">This tracker shows current task status. Historical comparisons need a source with dated events.</p>}
     {share && <p className="help">Set this connection’s project and tool filters. Shared field names are suggested when they match your sample. Review the open and finished values before saving.</p>}
-    <fieldset disabled={!!busy} onChangeCapture={keepChoice} onClickCapture={keepChoice} onPointerDownCapture={keepChoice}>
-      <div className="wm-source-pick">
-        <label><span className="field-identity"><BrandMark name={host} size={15}/>Connection</span>
-          <select autoFocus className="field" value={host} onChange={e => {
-            setHost(e.target.value as WidgetHost); setInventory(undefined); selectTool(); setManual(false); setRaw(''); setFileName(''); setToolName(''); setSourceName('');
-          }}>
-            {Object.entries(hostNames).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select>
-        </label>
-        {!manual && <button className="btn" onClick={discover}>{inventory ? 'Check again' : 'Find tools'}</button>}
-      </div>
-      {host === 'hub' && <p className="help">Uses the filters and refresh permissions saved in Connected tools for {place.name}.</p>}
-      {!manual && inventory && <>
-        {inventory.message && <p className="help" role="status">{inventory.message}</p>}
-        {!available.length && !inventory.message && <p className="help" role="status">No compatible read tools were found in {hostNames[host]}. Check your connection or choose another provider.</p>}
-        {inventory.servers.length > 0 && !available.length && <p className="help">Connections found · {inventory.servers.join(', ')}</p>}
-        {(inventory.tools.length > 6 || filter) && <label>Filter tools
-          <input className="field" type="search" placeholder="Connection or tool name" value={filter} onChange={e => {
-            setFilter(e.target.value); if (tool && !matchesSource(tool, e.target.value)) selectTool();
-          }} />
-        </label>}
-        {available.length > 0 && <label>Read tool
-          <select className="field" value={tool ? String(choices.indexOf(tool)) : ''} onChange={e => selectTool(e.target.value === '' ? undefined : choices[Number(e.target.value)])}>
-            <option value="">Choose a tool</option>
-            {choices.map((t, i) => <option key={i} value={i}>{t.server} / {t.tool}</option>)}
-          </select>
-        </label>}
-        {available.length > 0 && !choices.length && <p className="help">No read tools match this filter.</p>}
-        {unavailable.length > 0 && <details className="wm-source-unavailable"><summary>Unavailable tools ({unavailable.length})</summary>
-          <ul>{unavailable.slice(0, 30).map(t => <li key={t.server + '/' + t.tool}><strong>{t.server} / {t.tool}</strong> · {t.reason || 'Unavailable'}</li>)}</ul>
-          {unavailable.length > 30 && <p className="help">Filter by name to see more.</p>}
-        </details>}
-      </>}
-      {!manual && host !== 'hub' && (host !== 'codex' || inventory || error) && <button className="btn small" onClick={() => {
-        setManual(true); setSample(undefined); setError('');
-        if (inventory?.servers.length === 1) setSourceName(inventory.servers[0]);
-      }}>Import tool result</button>}
+    <fieldset disabled={!!busy || (loading && !!inventory)}>
+      {missing && <p className="help" role="status">No {missing} read tool in {hostNames[host]} for {place.name}. Refresh tools or choose another connection.</p>}
+      {automatic && source ? <div className="wm-source-heading">
+        <div><strong>{source.label}</strong>
+          <p className="help">{hostNames[host]} · {source.action}</p></div>
+        <button className="btn small ghost" onClick={() => setAutomatic(false)}>Change source</button>
+      </div> : !manual && <WidgetToolPicker key={host} host={host} inventory={inventory} groups={groups} loading={loading} tool={tool}
+        suggested={inventory ? sourceFilter(inventory.tools, ask) : ''}
+        changeHost={changeHost} refresh={() => void loadTools(host, 'refresh')} select={selectTool} startImport={startImport}/>}
+      {!manual && host === 'hub' && <p className="help">Uses the filters and refresh permissions saved in Connected tools for {place.name}.</p>}
       {manual && <>
+        <div className="wm-source-pick"><HostChoice host={host} changeHost={changeHost}/></div>
         <div className="wm-source-inputs">
-          <label>Connection name<input className="field" list={sourceList} maxLength={80} value={sourceName} onChange={e => { setSourceName(e.target.value); setSample(undefined); }} placeholder="e.g. BugX" /></label>
-          <datalist id={sourceList}>{inventory?.servers.map(s => <option key={s} value={s} />)}</datalist>
-          <label>Tool name<input className="field" list={sourceList + '-tools'} maxLength={80} value={toolName} onChange={e => { setToolName(e.target.value); setSample(undefined); }} placeholder="e.g. list_tasks" /></label>
-          <datalist id={sourceList + '-tools'}>{inventory?.tools.filter(t => t.server === sourceName).map(t => <option key={t.tool} value={t.tool} />)}</datalist>
+          {importService ? <label>Service<select className="field" title={sourceName} value={importService.key} onChange={e => {
+            const row = groups.find(g => g.key === e.target.value);
+            setImportService(row); setSourceName(row?.server ?? ''); setToolName(''); setSample(undefined);
+          }}>
+            {groups.map(({ key, label, via }) => <option key={key} value={key}>{label}{via && ' · ' + via}</option>)}
+            <option value="">Other connection…</option>
+          </select></label> : <>
+            <label>Connection name<input className="field" list={sourceList} maxLength={80} value={sourceName} onChange={e => { setSourceName(e.target.value); setSample(undefined); }} placeholder="e.g. BugX" /></label>
+            <datalist id={sourceList}>{inventory?.servers.map(s => <option key={s} value={s} />)}</datalist>
+          </>}
+          <label>Tool name<input autoFocus={!!importService} className="field" list={sourceList + '-tools'} maxLength={80} value={toolName} onChange={e => { setToolName(e.target.value); setSample(undefined); }} placeholder="e.g. list_tasks" /></label>
+          <datalist id={sourceList + '-tools'}>{importService ?
+            [...importService.reads, ...importService.unavailable].map(({ tool, label }) => <option key={tool.tool} value={tool.tool}>{label}</option>) :
+            inventory?.tools.filter(t => t.server === sourceName).map(t => <option key={t.tool} value={t.tool} />)}</datalist>
         </div>
         {!paste ? <label>JSON file<input type="file" accept=".json,application/json" onChange={e => {
           const file = e.target.files?.[0];
@@ -280,7 +344,7 @@ function WidgetSourceForm({ place, ask, prior, share, back, reviewed }: Props) {
           setPaste(!paste); setRaw(''); setFileName(''); setSample(undefined); setError('');
         }}>{paste ? 'Choose a file instead' : 'Paste JSON instead'}</button>
         <p className="help">{fileName && fileName + ' · '}Up to 256 KiB. Nethos saves the mapping and counts when you add the widget.</p>
-        {!sample && <button className="btn" disabled={!activeTool || !raw.trim()} onClick={readFields}>Check imported fields</button>}
+        {!sample && <button className="btn primary" disabled={!activeTool || !raw.trim()} onClick={readFields}>Check imported fields</button>}
       </>}
       {!manual && tool && <>
         {tool.description && <p className="help">{tool.description}</p>}
@@ -288,7 +352,7 @@ function WidgetSourceForm({ place, ask, prior, share, back, reviewed }: Props) {
         {!!extraFields.length && <details className="wm-source-filters"><summary>Additional filters ({extraFields.length})</summary>
           <div className="wm-source-inputs">{extraFields.map(inputFor)}</div>
         </details>}
-        {!sample && <button className="btn" onClick={readFields}>Read task fields</button>}
+        {!sample && <button className="btn primary" onClick={readFields}>Read task fields</button>}
       </>}
       {sample && <div className="wm-source-mapping">
         {sample.coverageWarning && <p className="help" role="status">{sample.coverageWarning}</p>}

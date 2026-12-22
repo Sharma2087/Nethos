@@ -3,6 +3,8 @@
 
 import type { Phase } from '../coord/types';
 import type { RecordPacket, RecordReport } from './schema';
+import type { PipelineReview } from './pipeline';
+import { judgeReady } from './ready';
 
 /**
  * The review packet: for one branch, what its agent says beside what is true whoever says so,
@@ -17,22 +19,34 @@ export interface MismatchInput {
   head?: string;
   /** Commits on the branch after the report's head; undefined when that cannot be counted. */
   movedBy?: number;
-  ci?: { verdict: string; newFailures: string[]; hasRun: boolean };
+  ci?: { verdict: string; newFailures: string[]; hasRun?: boolean };
 }
 
 /** Where the claim and the evidence disagree, one sentence each. */
 export function mismatches(i: MismatchInput): string[] {
   const out: string[] = [];
-  const passed = i.report?.checks.filter((c) => c.result === 'pass') ?? [];
+  const passed = i.head && i.report?.head === i.head ? i.report.checks.filter(c => c.result === 'pass') : [];
   if (passed.length && i.ci?.verdict === 'failing' && i.ci.newFailures.length) {
-    out.push(`The report says ${passed.length === 1 ? `\`${passed[0].command}\` passed` : `${passed.length} checks passed`}; CI shows ${i.ci.newFailures.length} new failure${i.ci.newFailures.length === 1 ? '' : 's'} on this branch.`);
+    out.push(`The agent reported ${passed.length} passing check${passed.length === 1 ? '' : 's'}. CI found ${i.ci.newFailures.length} new failure${i.ci.newFailures.length === 1 ? '' : 's'} on this commit.`);
   }
   if (i.phase === 'finished' && i.dirty > 0) out.push(`The thread finished with ${i.dirty} uncommitted file${i.dirty === 1 ? '' : 's'}.`);
-  if (i.report?.checks.some((c) => c.result !== 'not-run') && i.ci && !i.ci.hasRun) out.push('The report lists checks it ran; the tip commit has no CI run to compare them with.');
   if (i.report?.head && i.head && i.report.head !== i.head) {
     out.push(i.movedBy ? `The branch has ${i.movedBy} commit${i.movedBy === 1 ? '' : 's'} made after the report was filed.` : 'The branch moved after the report was filed.');
   }
   return out;
+}
+
+/** A recheck changes only pipeline evidence. Discard responses for a superseded review. */
+export function withPipeline(packet: RecordPacket, result: PipelineReview & Pick<RecordPacket,'branch'|'head'|'base'|'baseHead'>): RecordPacket {
+  const {branch,head,base,baseHead,evidence,says} = packet;
+  if (!head || result.head !== head || result.branch !== branch || result.base !== base || result.baseHead !== baseHead ||
+      result.check?.id !== 'ci' || !result.ci) return packet;
+  const checks = evidence.readiness.checks.map(c => c.id === 'ci' ? result.check : c);
+  const report = says.report?.branch === branch && says.report.head === head ? says.report : undefined;
+  const compare = (ci: typeof evidence.ci) => mismatches({head, report, dirty:0, ci});
+  const previous = compare(evidence.ci);
+  return {...packet, evidence:{...evidence, ci:result.ci, readiness:judgeReady(branch,head,checks)},
+    mismatches:[...compare(result.ci), ...packet.mismatches.filter(m => !previous.includes(m))]};
 }
 
 const day = (at: number) => new Date(at).toISOString().slice(0, 16).replace('T', ' ');
@@ -56,8 +70,11 @@ export function packetMarkdown(p: RecordPacket, project: string): string {
   const e = p.evidence;
   if (e.size) out.push(`- size: ${e.size.files} file${e.size.files === 1 ? '' : 's'}, +${e.size.insertions} −${e.size.deletions}`);
   out.push(`- commits: ${e.commits.count}${e.behind ? `, ${e.behind} behind ${p.base}` : ''}`);
-  if (e.ci?.url) out.push(`- CI: ${e.ci.verdict} ${e.ci.url}`);
+  if (e.ci?.sources && e.ci.sources.length > 1) {
+    for (const s of e.ci.sources) out.push(`  - ${s.label} · ${s.detail}${s.url ? ' ' + s.url : ''}`);
+  } else if (e.ci?.url) out.push(`- CI: ${e.ci.verdict} ${e.ci.url}`);
   for (const f of e.ci?.newFailures.slice(0, 8) ?? []) out.push(`  - new failure: ${f}`);
+  if (e.ci?.docker) out.push(`- Loop Docker command · ${e.ci.docker.outcome === 'passed' ? 'exited successfully' : 'needs attention'} · ${day(e.ci.docker.at)} UTC`);
   out.push('');
   if (e.commits.newest.length) out.push('Newest commits:', '', ...e.commits.newest.map((c) => `- ${c.sha.slice(0, 9)} ${c.subject}`), '');
   if (e.overlaps.length) {

@@ -13,6 +13,7 @@ import type { RunAction, RunMember, RunRule } from './run-types';
 
 const digest = (...v: unknown[]) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const REVIEW_REPLY_LIMIT = 1800;
+export const RECEIPT_PENDING = 'Waiting for the reply to appear in this thread.';
 export interface Reading {
   member: RunMember;
   cwd: string;
@@ -112,7 +113,8 @@ export function readings(snap: Snapshot, projectId: string, views: ThreadView[],
     else if (t.phase === 'stopped' || status.status === 'stopped')
       issue = 'The turn was interrupted. Check the original conversation before resuming.';
     else if (t.phase === 'asked') {
-      if (status.status !== 'needs-you' || status.reason !== 'question' || !t.item || !question ||
+      if (t.awaitingReceipt && !t.requestClosed && t.item && question) issue=RECEIPT_PENDING;
+      else if (status.status !== 'needs-you' || status.reason !== 'question' || !t.item || !question ||
           t.requestClosed || t.awaitingReceipt || t.queued || s.busy || !t.replyAt || t.replyAt > now + 5000 ||
           (t.lastAskAt && t.lastAskAt >= t.replyAt) || !status.sources.some(x => x.kind === 'session-file'))
         issue = 'No confirmed, unanswered end-of-turn question. Check the conversation.';
@@ -145,6 +147,24 @@ export function readings(snap: Snapshot, projectId: string, views: ThreadView[],
       listed:!!listed, awaitingReceipt:t.awaitingReceipt, requestClosed:t.requestClosed,
       lastAsk:t.lastAsk?.slice(0,REQUEST_LIMIT), lastAskAt:t.lastAskAt, context:t.reply?.slice(-REVIEW_REPLY_LIMIT) }];
   });
+}
+
+// Used to reject duplicates and conflicting reviews, never to authorize a reply.
+export function meaningKey(question:string) {
+  return question.trim().toLowerCase().replace(/\s+/g,' ');
+}
+
+// Literal hits can stop a reply. Only the reviewer can exclude paraphrases,
+// and it must do so explicitly on every review.
+function topicKey(value:string) {
+  return value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}+#]+/gu,' ').trim();
+}
+
+export function topicHold(topics:string[] | undefined, ...values:(string | undefined)[]) {
+  if (!topics?.length) return;
+  const fields=values.map(value=>' '+topicKey(value ?? '')+' ');
+  const match=topics.find(topic=>fields.some(value=>value.includes(' '+topicKey(topic)+' ')));
+  if (match) return 'You asked to review “'+match+'” yourself. No reply sent.';
 }
 
 function field(value: unknown, max: number) {
@@ -187,6 +207,11 @@ export function prepare(action: Extract<RunAction,{action:'start'}>, candidates:
       (d.confidence!==undefined && ![85,90,95].includes(d.confidence)) ||
       (d.allowGoal!==undefined && typeof d.allowGoal!=='boolean'))
     throw Error('Choose a matching method and confidence level.');
+  if (d.alwaysAsk!==undefined && (d.mode!=='auto' || !Array.isArray(d.alwaysAsk) || d.alwaysAsk.length>6))
+    throw Error('Choose up to six topics for automatic replies.');
+  const alwaysAsk=Array.from(d.alwaysAsk ?? [],topic=>field(topic,120));
+  if (alwaysAsk.some(topic=>!topicKey(topic) || /[\r\n]/.test(topic)))
+    throw Error('Use one topic per line in Always ask me.');
   const meaning = d.mode==='auto' && d.match==='meaning';
   const allowGoal = meaning && d.allowGoal===true;
   const rules = d.rules.map(r => {
@@ -196,7 +221,7 @@ export function prepare(action: Extract<RunAction,{action:'start'}>, candidates:
     return {question:field(r.question,600), answer:field(r.answer,600), test:r.test === true,
       ...(r.sourceProject ? {sourceProject:r.sourceProject} : {})};
   });
-  if (new Set(rules.map(r => meaning ? r.question.toLowerCase().replace(/\s+/g,' ') : r.question)).size !== rules.length)
+  if (new Set(rules.map(r => meaning ? meaningKey(r.question) : r.question)).size !== rules.length)
     throw Error('Keep one answer for each question.');
   if (d.mode==='auto' && d.allowGoal && (!meaning || rules.some(r=>r.test)))
     throw Error('Goal replies require meaning matching and cannot skip a required test.');
@@ -206,6 +231,7 @@ export function prepare(action: Extract<RunAction,{action:'start'}>, candidates:
   return { members:choices.map(r => r.member), draft:{
     scope:d.scope, ids:[...d.ids], project, minutes:d.minutes, goal:field(d.goal,1600), mode:d.mode, share:d.share,
     reviewer:d.reviewer, rules, test, keepAwake:d.keepAwake === true,
+    ...(alwaysAsk.length ? {alwaysAsk} : {}),
     ...(meaning ? {match:'meaning' as const, confidence:d.confidence ?? 90, allowGoal} : {}),
   }};
 }

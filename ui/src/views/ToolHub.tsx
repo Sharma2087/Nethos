@@ -2,15 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 import { BrandMark } from '../BrandMark';
-import { codexService } from '../../../src/core/tools-discovery';
-import { useEffect, useRef, useState } from 'react';
+import { codexService, type DetectedService } from '../../../src/core/tools-discovery';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { Icon } from '../icons';
 import { Spinner } from '../bits';
 import { since } from '../format';
 import type {
   Catalog,
-  Connection,
   Draft,
   Grants,
   HubRequest,
@@ -408,9 +407,19 @@ function Setup({ send, busy, cancel, target }: { send: Send; busy: string; cance
   );
 }
 
-type ReportRows = (view:{project:string;rows:Connection[]})=>void;
+export type HubDirectory = Pick<HubView, 'connections' | 'defaults'> & {
+  project: string;
+  root: string;
+  busy: boolean;
+  loadFailed: boolean;
+  refresh: () => void;
+  defaultError?: { service: DetectedService; message: string };
+  setDefault: (service: DetectedService, route: string) => void;
+};
+type ReportRows = (view: HubDirectory) => void;
 function HubProject({ scope, selector, reportRows, request }: { scope: Scope; selector: React.ReactNode; reportRows?:ReportRows; request?:HubIntent }) {
-  const [rows, setRows] = useState<Connection[]>([]);
+  const [{ connections: rows, defaults }, setDirectory] = useState<Pick<HubView, 'connections' | 'defaults'>>({connections:[]});
+  const [defaultError, setDefaultError] = useState<HubDirectory['defaultError']>();
   const [adding, open] = useState(false);
   const [target, setTarget] = useState<HubIntent>();
   const handled = useRef<HubIntent>();
@@ -423,7 +432,6 @@ function HubProject({ scope, selector, reportRows, request }: { scope: Scope; se
   const task = useRef<AbortController | null>(null);
   const staged = useRef('');
   const project = scope.id;
-  useEffect(()=>{reportRows?.({project,rows});},[project,rows,reportRows]);
   function release() {
     task.current?.abort();
     task.current = null;
@@ -442,13 +450,16 @@ function HubProject({ scope, selector, reportRows, request }: { scope: Scope; se
     edit('');
     confirm('');
   }
-  const send: Send = async (req, message) => {
+  const send: Send = useCallback(async (req, message) => {
     if (task.current) return;
     const ctrl = new AbortController();
     task.current = ctrl;
     progress(message);
-    report('');
-    show(undefined);
+    setDefaultError(undefined);
+    if (req.action !== 'default') {
+      report('');
+      show(undefined);
+    }
     try {
       const data = await api.toolHub({ ...req, project }, ctrl.signal);
       if (ctrl.signal.aborted) return;
@@ -461,17 +472,21 @@ function HubProject({ scope, selector, reportRows, request }: { scope: Scope; se
         edit('');
         confirm('');
       }
-      setRows(data.connections);
+      setDirectory({connections:data.connections, defaults:data.defaults});
       loaded(true);
-      show(data.preview);
+      if (req.action !== 'default') show(data.preview);
       return data;
     } catch (e) {
       if (ctrl.signal.aborted) return;
+      if (req.action === 'default' && req.service) {
+        setDefaultError({service:req.service, message:(e as Error).message || 'Couldn’t save the widget default.'});
+        return;
+      }
       report((e as Error).message || 'Could not read the connection.');
       if (req.id) {
         try {
           const data = await api.toolHub({ project, action: 'list' }, ctrl.signal);
-          if (!ctrl.signal.aborted) setRows(data.connections);
+          if (!ctrl.signal.aborted) setDirectory({connections:data.connections, defaults:data.defaults});
         } catch {
           /* Keep the original error. */
         }
@@ -482,7 +497,17 @@ function HubProject({ scope, selector, reportRows, request }: { scope: Scope; se
         progress('');
       }
     }
-  };
+  }, [project]);
+  // Share the same request queue with the directory. A late list or permission change
+  // must never overwrite a newer choice, even when the advanced panel is collapsed.
+  useEffect(() => {
+    if (!ready && !error) return;
+    reportRows?.({
+      project, root:scope.root, connections:rows, defaults, busy:!!busy, loadFailed:!ready, defaultError,
+      refresh: () => { if (!adding && !editing) void send({action:'list'}, 'Loading connections…'); },
+      setDefault: (service, route) => { void send({action:'default', service, route}, 'Saving widget default…'); },
+    });
+  }, [reportRows, project, scope.root, rows, defaults, busy, ready, error, defaultError, adding, editing, send]);
   function reload() {
     close();
     void send({ action: 'list' }, 'Loading connections…');
@@ -507,11 +532,11 @@ function HubProject({ scope, selector, reportRows, request }: { scope: Scope; se
     <>
       <div className="th-line th-head">
         <div>
-          <h2 id="th-title">Tools hub</h2>
+          <h2 id="th-title">Saved connections</h2>
           <p>
             {rows.length
               ? rows.length + ' saved · ' + schedules + ' allowed to refresh on schedule'
-              : 'Choose an account, a read and when it can run.'}
+              : 'Save a filter and decide whether you can use it manually, in widgets or on a schedule.'}
           </p>
         </div>
         <div className="th-actions">
@@ -643,7 +668,7 @@ function HubProject({ scope, selector, reportRows, request }: { scope: Scope; se
                 )}
                 <Permissions value={grants} change={update} disabled={disabled || !!removing} />
                 {grants.widgets && (
-                  <p>Open {scope.name} → Overview → Ask for a widget → Use a connected tool → Tools hub.</p>
+                  <p>Ask for a widget in {scope.name}’s Overview. This connection uses the filters saved here.</p>
                 )}
                 {removing === id ? (
                   <>
@@ -682,8 +707,7 @@ function HubProject({ scope, selector, reportRows, request }: { scope: Scope; se
         );
       })}
       <p className="th-foot">
-        Access applies to this project’s hub only. Agent settings, Inbox rules and previously connected sources
-        keep their own permissions.
+        These permissions apply only to saved connections in {scope.name}. Agent settings and Inbox rules stay the same.
       </p>
     </>
   );
@@ -699,7 +723,7 @@ export function ToolHub({ projects, initialProject, report, request }: { project
           key={JSON.stringify([selected.id, selected.root])}
           scope={selected} reportRows={report} request={request}
           selector={
-            <select
+            projects.length > 1 && <select
               aria-label="Tools hub project"
               className="field"
               value={selected.id}
@@ -715,7 +739,7 @@ export function ToolHub({ projects, initialProject, report, request }: { project
         />
       ) : (
         <>
-          <h2 id="th-title">Tools hub</h2>
+          <h2 id="th-title">Saved connections</h2>
           <p>Add a project to connect an account or a tool.</p>
         </>
       )}

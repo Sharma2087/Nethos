@@ -6,6 +6,11 @@ import { JiraFilters, groupedRows, IssueLine } from './JiraFollow';
 import { api } from '../api';
 import type { ConnectedScope, MailRules, ReadCatalog, ReadPreview } from '../../../src/core/follow/types';
 
+export function readCatalogError(error: unknown): string {
+  const message = error instanceof Error ? error.message.trim() : '';
+  return message || 'Couldn’t list Codex reads. Check the CLI and account in this workspace.';
+}
+
 export function useReadCatalog(id: string) {
   const [state,set] = useState<{ project:string; data?:ReadCatalog; error?:string }>();
   const [tick,check] = useState(0);
@@ -13,7 +18,7 @@ export function useReadCatalog(id: string) {
     let current = true;
     set(undefined);
     api.followCatalog(id,tick > 0).then(data => { if(current) set({project:id,data}); },
-      () => { if(current) set({project:id,error:'Couldn’t list Codex reads. Check the CLI and account in this workspace.'}); });
+      error => { if(current) set({project:id,error:readCatalogError(error)}); });
     return () => { current = false; };
   },[id,tick]);
   return { ...(state?.project === id ? state : {}), retry:() => check(v => v+1) };

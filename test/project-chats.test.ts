@@ -47,6 +47,66 @@ test('opening a tool is distinct from an observed working turn or approval', () 
   assert.deepEqual(rows.map(r => r.group), ['Recent','Working','Needs you','Recent']);
 });
 
+test('reader delivery moves a nested recipient out of Needs you without losing its open path', () => {
+  const owner = session('owner', {tool:'claude'});
+  const child = session('lane', {tool:'claude', parentId:owner.id, meta:{desktopSpawn:true}});
+  const peer = session('peer', {tool:'claude'});
+  const coord = {
+    generatedAt:190,
+    items:[child,peer].map(s => ({ id:'ask-' + s.id, threadId:s.id, kind:'asked', status:'open', tool:s.tool, at:100, question:'Keep the fixture?' })),
+    threads:[child,peer].map(s => ({ ...s, phase:'asked', item:'ask-' + s.id, lastAskAt:60, question:{text:'Keep the fixture?'}, pinnedForReview:s === child })),
+  } as unknown as CoordView;
+  const reply = {id:child.id, item:'ask-lane', previousAskAt:60, at:150, kind:'paused', label:'Submitted'};
+  const view = (kind:string, needsOnly:boolean, selected = child.id) =>
+    projectSessionTree([owner,child,peer],coord,'',200,selected,3,needsOnly,{...reply,kind});
+  for (const needsOnly of [true,false]) {
+    for (const [kind,section] of [['paused','Paused'],['running','Working']]) {
+      const {roots,waiting,next} = view(kind,needsOnly);
+      const path = roots.find(r=>r.selectedPath)!;
+      assert.equal(path.session.id,owner.id);
+      assert.equal(path.section,section);
+      assert.equal(path.pendingChildren,0);
+      assert.equal(path.reviewPriority,undefined);
+      assert.equal(threadChildren(path,false).shown[0].session.id,child.id);
+      assert.deepEqual(waiting.map(r=>r.session.id),[peer.id]);
+      assert.equal(next?.session.id,peer.id);
+    }
+  }
+  assert.equal(view('running',true,peer.id).waiting.length,2);
+  coord.threads[0].awaitingReceipt = true;
+  coord.threads[0].claudeDelivery = {state:'submitted',at:160};
+  const refreshed = view('running',false,peer.id);
+  assert.deepEqual(refreshed.waiting.map(r=>r.session.id),[peer.id]);
+  assert.equal(refreshed.roots.find(r=>r.session.id===owner.id)?.section,'Paused');
+  assert.equal(view('running',true).roots.find(r=>r.selectedPath)?.section,'Paused');
+  coord.items[1].status = 'answered';
+  assert.equal(view('running',true).next,undefined);
+  assert.deepEqual(projectSessionTree([owner,child,peer],coord,'',200,undefined,3,true).roots,[]);
+});
+
+test('reader delivery cannot obscure a different question or approval on the same thread', () => {
+  const s = session('lane', {tool:'claude', live:true,
+    status:{status:'needs-you', strength:'single', sources:[], since:100, seenAt:190, reason:'question'}});
+  const item = { id:'new', threadId:s.id, tool:s.tool, kind:'asked', status:'open', at:100, question:'Keep the fixture?' };
+  const turn = { ...s, phase:'asked', item:item.id, lastAskAt:60, question:{text:item.question} };
+  const coord = {generatedAt:190, items:[item], threads:[turn]} as unknown as CoordView;
+  const reply = {id:s.id, item:'old', previousAskAt:60, at:150, kind:'running', label:'Working'};
+  const row = () => projectSessionTree([s],coord,'',200,s.id,3,true,reply).roots[0];
+  assert.equal(row().group,'Needs you');
+  assert.equal(row().live,undefined);
+  turn.item = item.id = reply.item;
+  turn.lastAskAt = 90;
+  assert.equal(row().group,'Needs you');
+  turn.lastAskAt = 60;
+  turn.phase = item.kind = 'approval';
+  assert.equal(row().group,'Needs you');
+  turn.phase = 'asked';
+  coord.threads[0].item = undefined;
+  assert.equal(row().group,'Working');
+  turn.lastAskAt = 120;
+  assert.equal(row().group,'Needs you');
+});
+
 test('shared replies render tables, nested lists, checked tasks and readable code', () => {
   const html = markup('| Tool | Count |\n| :--- | ---: |\n| Codex | **2** |\n\n- [x] Done\n  - Detail\n\n```js\nconst x = 1;\n```');
   for (const tag of ['<table>', '<thead>', '<tbody>', '<strong>2</strong>', 'type="checkbox"', 'disabled', 'language-js']) assert.ok(html.includes(tag), tag);

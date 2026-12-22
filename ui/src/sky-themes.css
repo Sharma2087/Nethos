@@ -32,7 +32,7 @@
   --sky-dark-strength: .78;
 }
 :root[data-sky] .app {
-  --sky-side: 264px;
+  --sky-side: var(--side-width);
   isolation: isolate;
   background-color: var(--sky-paper);
 }

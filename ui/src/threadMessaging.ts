@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 import type { RecordMessage, ThreadDetail, ThreadMessage } from './api';
+import { STATUS_LIMITS } from '../../src/core/status';
+import { since } from './format';
 
-export function replyRoute(d: Pick<ThreadDetail, 'session' | 'phase' | 'deliver' | 'checkoutBranch'>) {
-  if (d.phase === 'approval' || d.session.waiting || d.session.closed || d.session.tracking === 'stopped' ||
+export function replyRoute(d: Pick<ThreadDetail, 'session' | 'phase' | 'deliver' | 'checkoutBranch' | 'claudeNativePrompt'>) {
+  if (d.phase === 'approval' || d.claudeNativePrompt || d.session.waiting || d.session.closed || d.session.tracking === 'stopped' ||
       d.session.kind !== 'main' || (d.checkoutBranch && d.session.reportedBranch && d.checkoutBranch !== d.session.reportedBranch)) return 'native';
   if (d.session.tool === 'codex' && d.deliver.codexQueue && d.deliver.queue.ok) return 'codex';
   if (d.session.tool === 'claude' && d.session.live && !d.session.busy && d.phase !== 'working' &&
@@ -23,10 +25,78 @@ export interface OutgoingReply {
   text: string;
   started: number;
   previousAskAt?: number;
+  item?: string;
+  replyKey?: string;
+  target?: string;
   revision: number;
   kind: 'send' | 'codex' | 'claude' | 'uncertain';
   attempt?: string;
   codexHash?: string;
+}
+
+const activities = {
+  command: 'Running a command', editing: 'Applying changes', search: 'Searching the web',
+  tool: 'Using a tool', reply: 'Writing a reply', reading: 'Reading files',
+  delegating: 'Delegating a task', filesearch: 'Searching files',
+};
+
+/** A successful socket write, transcript receipt and agent work are three
+ * distinct events. The list and reader use the same vocabulary for each. */
+export function claudeStatus(event: NonNullable<ThreadDetail['claudeDelivery']>, now: number) {
+  const {state, at} = event;
+  const row = (kind:string, label:string, detail:string, inline?:string) => ({kind,label,detail,inline,at});
+  if (state === 'unconfirmed' || (state === 'submitted' && now - at >= 90_000))
+    return row('unknown','Delivery unconfirmed','Check the conversation before retrying.');
+  if (state === 'submitted') return row('paused','Sent to inbox','Waiting for your message to appear in Claude.');
+  if (state === 'active') return now - at > STATUS_LIMITS.recentWriteMs
+    ? row('unknown','Delivery unconfirmed','Check the conversation before retrying.')
+    : row('running','Thread active','Claude is active. Receipt of this message is still unconfirmed.');
+  if (state === 'completed') return row('finished','Finished turn','Claude finished this turn.');
+  if (state === 'interrupted') return row('stopped','Interrupted','Claude recorded an interruption.', 'Turn interrupted');
+  if (state === 'failed') return row('stopped','Turn failed','Claude reported a failed turn.', 'Turn failed');
+  if (now - at > STATUS_LIMITS.recentWriteMs)
+    return row('unknown','Status unconfirmed','No recent activity in the conversation.', 'Last update ' + since(at,now));
+  if (state === 'received') return row('paused','Received','Your message appears in Claude.', 'Waiting to start');
+  return row('running','Working','Claude started this turn.', 'Working');
+}
+
+export function replacedClaudeReply(d: ThreadDetail, pending: OutgoingReply): boolean {
+  return !!pending.attempt && (d.phase === 'approval' || !!d.session.waiting || !!d.claudeNativePrompt ||
+    !!d.claudeSuperseded || (!!d.item && d.item.id !== pending.item) || (d.claudePromptAt ?? 0) > pending.started ||
+    (!!d.deliver.claudeReceipt && pending.attempt !== d.deliver.claudeReceipt.attempt));
+}
+
+export function claudeFeedback(d: ThreadDetail, now: number, pending?: OutgoingReply, disconnected = false, sending = false) {
+  if (d.session.tool !== 'claude') return;
+  // A structured request may arrive while the project still says "working".
+  // A previously dismissed or already answered item stays with the coordinator.
+  if (!d.item && d.claudePromptAt && d.claudePromptAt > d.session.updatedAt && (d.phase === 'approval' || d.phase === 'asked')) {
+    return {kind:'waiting',label:'Waiting for you',detail:d.phase === 'approval' ? 'Approval requested' : 'Question',
+      at:d.claudePromptAt,inline:undefined};
+  }
+  if (d.phase === 'approval' || d.session.waiting || d.claudeNativePrompt) return;
+  if (sending) return {kind:'paused', label:'Sending', detail:'Checking the recipient.', at:now, inline:undefined};
+  if (pending && replacedClaudeReply(d,pending)) pending = undefined;
+  const progress = d.claudeProgress;
+  if (disconnected || d.claudeUnavailable) {
+    return {kind:'unknown',label:'Reconnecting',detail:'Checking the conversation again.',
+      inline:'Waiting for a fresh update',at:pending?.started ?? progress?.at};
+  }
+  if (pending) {
+    if (d.claudeDelivery?.state === 'active' && d.deliver.claudeReceipt?.attempt === pending.attempt) {
+      const status = claudeStatus(d.claudeDelivery,now);
+      if (status.kind === 'running' && d.claudeThreadActivity?.activity) status.inline = activities[d.claudeThreadActivity.activity];
+      return status;
+    }
+    if (pending.kind === 'send') return {kind:'paused', label:'Turn requested', detail:'Waiting for Claude to record the prompt.', at:pending.started, inline:undefined};
+    return claudeStatus({state:pending.kind === 'uncertain' ? 'unconfirmed' : 'submitted', at:pending.started},now);
+  }
+  if (progress?.state === 'completed' && d.phase === 'asked') return;
+  const event = progress ?? d.claudeDelivery;
+  if (!event) return;
+  const status = claudeStatus(event,now);
+  if (status.kind === 'running' && progress?.activity) status.inline = activities[progress.activity];
+  return status;
 }
 
 export async function codexInputHash(text: string) {

@@ -24,11 +24,29 @@ interface ListProps {
   detail?: (session: Session) => ReactNode;
   viewSwitch?: ReactNode;
   resetFilters?: () => void;
+  heading?: ReactNode;
+}
+
+/** Keep the thread list and its per-row summary observers idle until opened.
+ * Project filters should immediately reveal all matching threads. */
+export function ProjectActivity(props:ListProps) {
+  const [shown,setShown] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const fold = !!props.focusDays && !props.resetFilters;
+  const heading = fold && <button ref={toggle} className="recent-disclosure" type="button"
+    aria-expanded={shown} onClick={()=>{
+      setShown(!shown);
+      requestAnimationFrame(()=>toggle.current?.focus({preventScroll:true}));
+    }}>
+    <Icon name={shown?'chevronDown':'chevronRight'} size={15}/>Recent sessions
+  </button>;
+  if (fold && !shown) return <div className="activity-title recent-closed"><h3>{heading}</h3></div>;
+  return <ActivityList {...props} heading={heading} focusDays={fold ? props.focusDays : undefined}/>;
 }
 
 /** A single disclosure across requests and ordinary threads. Only
  * extract reply lines or mount branch details for entries the reader can see. */
-export function ActivityList({ focus, open, projectId, project, focusDays, detail, viewSwitch, resetFilters }: ListProps) {
+export function ActivityList({ focus, open, projectId, project, focusDays, detail, viewSwitch, resetFilters, heading }: ListProps) {
   const [expanded, expand] = useState<string>();
   const [choice, setScope] = useState<string>();
   const scope = !focusDays && (choice === 'current' || choice === 'recent') ? 'all'
@@ -55,7 +73,7 @@ export function ActivityList({ focus, open, projectId, project, focusDays, detai
     expand(undefined);
   }}>
     <div className="activity-title">
-      <h3>{recent ? 'Recent sessions' : 'Threads'}</h3>
+      <h3>{heading || (recent ? 'Recent sessions' : 'Threads')}</h3>
       <select aria-label="Filter activity" value={scope} onChange={event => change(event.target.value)}>
         {focusDays && project && <option value="recent">Last {focusDays} {focusDays === 1 ? 'day' : 'days'} + active</option>}
         {focusDays && <option value="current">Current work</option>}
@@ -110,7 +128,7 @@ export function ActivityList({ focus, open, projectId, project, focusDays, detai
             </span>
             <span className="activity-heading">
               <strong className={status.kind === 'waiting' ? 'activity-prompt' : undefined}>{request?.kind === 'approval' ? status.detail + ' · ' + copy.title : active && request ? copy.question : copy.headline}
-                {similar && <small className="agent-id"> · {session.branch && session.branch + ' · '}{session.id.slice(-8)}</small>}
+                {similar && <small className="agent-id"> · {session.branch && (!recent || active || showOrigin) && session.branch + ' · '}{session.id.slice(-8)}</small>}
                 {parent?.title && !showOrigin && <small className="agent-id"> · Under {parent.title}</small>}
               </strong>
               <ThreadLine session={session} choice={request || first || clashes || landed || copy.report ? undefined : summaries.active}>

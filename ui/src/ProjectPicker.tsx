@@ -14,7 +14,7 @@ interface PickerProps {
   select: (id: string) => void;
   create: () => void;
   openAll: boolean;
-  purpose?: 'browse' | 'tracker' | 'workflow';
+  purpose?: 'browse' | 'tracker' | 'workflow' | 'assign';
   closeAll: () => void;
   showAll: () => void;
 }
@@ -51,7 +51,8 @@ export function ProjectPicker({ projects, current, select, create, openAll, purp
   const dialog = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const open = openAll || !!anchor;
-  const title = purpose === 'tracker' ? 'Choose a project for your tracker'
+  const title = purpose === 'assign' ? 'Choose a project for unassigned threads'
+    : purpose === 'tracker' ? 'Choose a project for your tracker'
     : purpose === 'workflow' ? 'Choose a project for your loop' : 'All projects';
 
   useEffect(() => {

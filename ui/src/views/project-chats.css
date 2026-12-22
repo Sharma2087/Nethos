@@ -16,6 +16,11 @@
 }
 .chat-list, .chat-reader { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .chat-list { border-inline-end: 1px solid var(--line); }
+.chat-needs { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; font-size: 12px; }
+.chat-needs h3 { display: flex; gap: 6px; margin: 0; font: 550 13px/20px var(--sans); color: var(--ink); }
+.chat-needs h3 span { font-weight: 450; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.chat-needs ~ .chat-rows .chat-row-context:has(.chat-row-prompt) > :not(.chat-row-prompt) { display: none; }
+.chat-needs ~ .chat-rows .chat-row-prompt { display: -webkit-box; }
 .chat-search { display: flex; align-items: center; gap: 7px; padding: 9px; margin: 10px; color: var(--ink-3); border: 1px solid var(--line); border-radius: 8px; }
 .chat-search:focus-within { outline: 2px solid var(--accent); }
 .chat-search input { width: 100%; min-width: 0; background: transparent; border: 0; color: var(--ink); font: inherit; outline: 0; }
@@ -114,6 +119,8 @@
 .thread-log-toggle:hover { color: var(--ink); background: var(--hover); }
 
 .chat-list .chat-search { padding: 8px; margin: 12px; gap: 8px; }
+.chat-list .thread-list-actions { justify-content: space-between; padding: 9px 12px 0; }
+.chat-list .thread-list-actions + .chat-search { margin-top: 6px; }
 .chat-list .chat-rows h3, .thread-recent {
   display: flex; align-items: center; gap: 8px; font: 500 12px/20px var(--sans);
   color: var(--ink-2); margin: 16px 8px 4px; letter-spacing: normal; text-transform: none;
@@ -127,7 +134,9 @@
 .thread-undo button { flex: none; }
 .chat-list .project-thread-links, .chat-list .hidden-threads { margin: 8px; padding-block: 4px; color: var(--ink-2); font-size: 12px; }
 .chat-list .project-thread-links > summary, .chat-list .hidden-threads > summary { font-weight: 500; padding-block: 8px; }
-.chat-list .project-link-body, .chat-list .project-link-search { min-width: 0; grid-template-columns: minmax(0,1fr); }
+.chat-list .project-link-body { min-width: 0; grid-template-columns: minmax(0,1fr); }
+.chat-list .project-link-body input { scroll-margin-block-end: min(240px, 35vh); }
+.chat-list .project-link-body p .link-quiet { font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
 .chat-list .project-link-body input, .chat-list .project-link-row > div { width:100%; min-width:0; overflow-wrap:anywhere; }
 .thread-follow-notice {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-block: 8px;

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { branchCi, ciTargetKey, compareFailures, directBranchTargets, judgeCommit } from '../src/core/health/branches';
 import { gitlab, type CiRun } from '../src/core/health/ci';
 import { healthRoutes, type Access } from '../src/core/health/routes';
-import { readBaseCi } from '../src/core/health';
+import { baseHealth, readBaseCi } from '../src/core/health';
 import type { Project } from '../src/core/types';
 
 const run = (id: string, status: CiRun['status'], name?: string): CiRun => ({ id, status, sha: 'abc', at: Number(id), name });
@@ -35,6 +35,25 @@ test('automatic checks respect a saved agent source, local only and a primary re
   origin={via:'direct',id:'direct',primary:true};
   assert.deepEqual(directBranchTargets(project).map(t=>t.remote),['origin']);
   assert.equal(direct.mock.callCount()+agent.mock.callCount(),0);
+});
+
+test('unselected GitLab and GitHub both wait for verified access before probing Direct',async t=>{
+  const project=connectedProject('unselected');
+  const {WorkRecord}=await import('../src/core/record');
+  const record=new WorkRecord({} as never,{} as never);
+  t.mock.method(healthRoutes,'route',()=>({id:'direct',via:'direct',implicit:true} as const));
+  const bySha=t.mock.method(gitlab,'runsForSha',async()=>[]);
+  const byBranch=t.mock.method(gitlab,'runs',async()=>[]);
+  const target=gitlab.target('origin',project.remotes[0].url)!;
+  const tips=new Map([[ciTargetKey(target),new Map([['one','one-tip']])]]);
+  assert.deepEqual(directBranchTargets(project),[]);
+  assert.deepEqual(await branchCi(project,['one'],tips,true),[]);
+  const review=await record.refreshPipeline(project,'one','one-tip');
+  assert.equal(review?.check.state,'unknown');
+  assert.deepEqual(review?.ci.sources?.map(s=>s.implicit),[true,true]);
+  assert.equal(bySha.mock.callCount()+byBranch.mock.callCount(),0);
+  project.remotes.push({name:'hub',url:'https://github.com/team/project.git'});
+  assert.deepEqual(directBranchTargets(project),[]);
 });
 
 test('base Health lists an implicit sibling without reading it until Direct is chosen explicitly',async t=>{
@@ -111,7 +130,7 @@ test('branch CI: failures base has too are told apart from new ones', () => {
   assert.deepEqual(compareFailures(['a::b'], []), { sameAsBase: [], newHere: ['a::b'] });
 });
 
-test('branch CI: reads each tip commit, compares failures with base, notices unpushed commits', async () => {
+test('branch CI: reads each tip commit, compares failures with base, notices unpushed commits', async t => {
   const { execFileSync } = await import('node:child_process');
   const { mkdtempSync, realpathSync, rmSync, writeFileSync } = await import('node:fs');
   const os = await import('node:os');
@@ -120,7 +139,7 @@ test('branch CI: reads each tip commit, compares failures with base, notices unp
   const { branchCi } = await import('../src/core/health/branches');
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'nethos-bci-')));
   const g = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim();
-  let jobsVisible = false;
+  let jobsVisible = false, rerun = false, hasTests = false;
   let baseRuns: CiRun[] = [];
   const fake = {
     id: 'fake',
@@ -129,7 +148,8 @@ test('branch CI: reads each tip commit, compares failures with base, notices unp
     target: (remote: string, url: string) => (url.startsWith('fake:') ? { provider: 'fake', host: 'fake.invalid', project: 'p', remote } : undefined),
     runs: async (_t: unknown, ref: string) => (ref === 'base' ? baseRuns : []),
     runsForSha: async (_t: unknown, sha: string) =>
-      sha === shas.a ? [{ id: 'a1', status: 'failed' as const, sha, at: 2 }] : sha === shas.b ? [{ id: 'b2', status: 'success' as const, sha, at: 3 }] : [],
+      sha === shas.a ? [{ id: 'a1', status: 'failed' as const, sha, at: 2 }] : sha === shas.b ? [{ id: 'b2', status: rerun ? 'running' as const : 'success' as const, sha, at: 3 }] : [],
+    failedTests: async () => hasTests ? ['shared test'] : [],
     failedJobs: async (_t: unknown, r: CiRun) => {
       if (!jobsVisible && r.id === 'a1') throw new Error('private provider response');
       return r.id === 'b1' ? ['lint'] : ['lint', 'test: api'];
@@ -204,6 +224,61 @@ test('branch CI: reads each tip commit, compares failures with base, notices unp
         ['c', 'none', false, [], []],
       ],
     );
+
+    // A matching test name must never hide a separate failing job without a test report.
+    hasTests = true;
+    const [extraJob] = await branchCi(project,['a'],verified);
+    assert.equal(extraJob.unit,'jobs');
+    assert.deepEqual(extraJob.newHere,['test: api']);
+    const {WorkRecord}=await import('../src/core/record');
+    const record=new WorkRecord({} as never,{} as never);
+    const denied=await record.refreshPipeline(project,'b',shas.b);
+    assert.equal(denied?.check.state,'unknown');
+    assert.ok(denied?.ci.sources?.[0].setup);
+    assert.equal(await record.refreshPipeline(project,'b',shas.a),undefined);
+    assert.equal((await record.refreshPipeline(project,'c',shas.c))?.ci.pushed,false);
+    // A manual refresh under a fresh Health snapshot replaces the older cached green.
+    const health=await baseHealth(project,true);
+    rerun=true;
+    const updated=await record.refreshPipeline(project,'b',shas.b);
+    assert.equal(updated?.ci.verdict,'running');
+    t.mock.method(Date,'now',()=>health.checkedAt + 91_000);
+    assert.equal((await branchCi(project,['b']))[0].verdict,'running');
+
+    // An explicit branch check is shared by Health and readiness. Passive reads
+    // only consume the result for the same project, source and published SHA.
+    const lab = {...project, remotes: [{name:'ci',url:'https://gitlab.com/team/project.git'}],
+      branches:project.branches.map(b=>({...b,exists:true}))};
+    let access:Access = {via:'codex',id:'fixture'};
+    t.mock.method(healthRoutes,'route',()=>access);
+    const direct=t.mock.method(gitlab,'runsForSha',async()=>{throw Error('Unexpected Direct read')});
+    let fail = false;
+    const reader=t.mock.method(healthRoutes,'checkBranch',async()=>{
+      if (fail) throw Error('Connection unavailable');
+      return [{id:'1',sha:shas.b,at:4,status:'success' as const,url:'https://gitlab.com/team/project/-/pipelines/1'}];
+    });
+    const review = () => record.refreshPipeline(lab,'b',shas.b);
+    const source=(await review())!.ci.sources![0];
+    assert.equal(source.agent?.via,'codex');
+    assert.equal(reader.mock.callCount(),0);
+    const check = () => healthRoutes.previewBranch(lab,source.agent!.target,'b',shas.b,access.id);
+    await check();
+    assert.equal((await review())!.check.state,'pass');
+    assert.equal((await branchCi(lab,['a','b']))[0].url,'https://gitlab.com/team/project/-/pipelines/1');
+    assert.equal(reader.mock.callCount(),1);
+    assert.equal((await record.refreshPipeline(lab,'c',shas.c))!.ci.sources![0].agent,undefined);
+    fail = true;
+    await assert.rejects(check(),/unavailable/);
+    assert.equal((await review())!.check.state,'unknown');
+    fail = false;
+    await check();
+    healthRoutes.invalidate(lab);
+    assert.equal((await review())!.check.state,'unknown');
+    access = {...access, noPipelines:true};
+    const limitedSource=(await review())!.ci.sources![0];
+    assert.ok(limitedSource.setup);
+    assert.equal(limitedSource.agent,undefined);
+    assert.equal(direct.mock.callCount(),0);
   } finally {
     CI_PROVIDERS.splice(CI_PROVIDERS.indexOf(fake), 1);
     rmSync(root, { recursive: true, force: true });
@@ -240,4 +315,23 @@ test('pipeline setup verifies the web project before saving and reports inaccess
   await assert.rejects(verifyCiProject(target,'fixture'),/does not match/);
   status=404;
   await assert.rejects(verifyCiProject(target,'fixture'),error=>/repository path and account access/.test(explainCiError(error,true)));
+});
+
+test('explicit refresh bypasses a settled result and preserves pending workflows on the exact commit',async t=>{
+  const project=connectedProject('manual-refresh');
+  project.remotes=project.remotes.slice(0,1);
+  t.mock.method(healthRoutes,'route',()=>({id:'direct',via:'direct'} as const));
+  const [target]=directBranchTargets(project);
+  const verified=new Map([[ciTargetKey(target),new Map([['one','one-tip']])]]);
+  let first=true;
+  const reads=t.mock.method(gitlab,'runsForSha',async()=>first?[{...run('1','success'),sha:'one-tip'}]:[]);
+  t.mock.method(gitlab,'runs',async()=>[{...run('2','pending'),sha:'one-tip'},{...run('1','success'),sha:'other-tip'}]);
+  assert.equal((await branchCi(project,['one'],verified))[0].verdict,'passing');
+  first=false;
+  assert.equal((await branchCi(project,['one'],verified))[0].verdict,'passing');
+  assert.equal(reads.mock.callCount(),1);
+  const [updated]=await branchCi(project,['one'],verified,true);
+  assert.equal(updated.verdict,'running');
+  assert.ok(!updated.stale);
+  assert.equal(reads.mock.callCount(),2);
 });

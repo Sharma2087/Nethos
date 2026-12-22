@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { claudeReceipt, observedClaudeReceipt } from '../src/core/coord/claude-receipt';
+import { claudeSource, readClaudeConversation } from '../src/core/sources/claude';
 import type { Session } from '../src/core/types';
 
 const nativeId = 'aaaaaaaa-bbbb-4444-8888-111111111111';
@@ -83,4 +84,135 @@ test('only a bounded readable tail can confirm a message', async t => {
   assert.equal(await observed(),false);
   write('x'.repeat(600 * 1024), row(answer), 'partial record');
   assert.equal(await observed(),true);
+});
+
+const pending = {at:since, digest};
+const inbox = row('A message from another session. <cross-session-message>' + answer + '</cross-session-message>');
+const stamp = (offset:number) => new Date(since + offset).toISOString();
+const assistant = (offset:number, content:unknown[], stop_reason?:string|null) => ({
+  type:'assistant', sessionId:nativeId, timestamp:stamp(offset), message:{role:'assistant', content, stop_reason},
+});
+const tool = (name:string, input:unknown = {}, id='call') => ({type:'tool_use', name, input, id});
+const result = (offset:number, id='call') =>
+  row([{type:'tool_result', tool_use_id:id, content:'hidden tool output'}], {timestamp:stamp(offset)});
+const stop = (offset:number) => ({type:'system', subtype:'stop_hook_summary', sessionId:nativeId, timestamp:stamp(offset)});
+
+test('only the scoped conversation renders a matched peer send and tracks public activity', async t => {
+  const {session,write} = fixture(t);
+  const read = () => readClaudeConversation(session,pending);
+  write(inbox);
+  assert.deepEqual(await claudeSource.messages!(session), []);
+  assert.equal((await claudeSource.turn!(session))?.lastAsk, undefined);
+  assert.deepEqual((await read())?.messages, [{who:'you',text:answer,at:since}]);
+  assert.deepEqual((await read())?.progress, {state:'received', at:since});
+  for (const [name,activity] of Object.entries({Read:'reading', Agent:'delegating', Grep:'filesearch',
+    WebSearch:'search', Edit:'editing', Bash:'command', private_plugin_name:'tool'})) {
+    const call = assistant(1,[tool(name,{command:'private command'})]);
+    write(inbox,call,result(2,'unrelated'),assistant(3,[{type:'thinking',thinking:'private block'}]));
+    const live = await read();
+    assert.deepEqual(live?.progress,{state:'working',at:since+1,activity});
+    assert.equal(live?.currentReply,false);
+    assert.doesNotMatch(JSON.stringify(live), /private|hidden/);
+    write(inbox,call,result(2));
+    assert.deepEqual((await read())?.progress,{state:'working',at:since+2});
+  }
+});
+
+test('receipt and live updates exclude unrelated, replayed, stale and future events', async t => {
+  const {session,write,observed} = fixture(t);
+  const future = new Date(Date.now()+60000).toISOString();
+  write({...inbox,timestamp:future},assistant(1,[tool('Read')]));
+  assert.equal(await observed(),false);
+  const unrelated = await readClaudeConversation(session,pending);
+  assert.equal(unrelated?.receiptAt,undefined);
+  assert.equal(unrelated?.progress,undefined);
+  assert.deepEqual(unrelated?.threadActivity,{state:'working',activity:'reading',at:since+1});
+  const call = assistant(1,[tool('Bash')]);
+  write(inbox, ...[{isReplay:true},{agentId:'other'},{sessionId:'other'},{sessionId:undefined},{isHistory:true},
+    {isSidechain:true},{timestamp:stamp(-1)},{timestamp:future},{timestamp:'bad'}].map(patch => ({...call,...patch})),
+    result(2), stop(3));
+  assert.deepEqual((await readClaudeConversation(session,pending))?.progress,{state:'received',at:since});
+  write(row(answer,{sessionId:undefined}), {...assistant(1,[{type:'text',text:'Older reply.'}]),timestamp:'invalid'});
+  const legacy = await readClaudeConversation(session,pending);
+  assert.deepEqual(legacy?.messages,[{who:'you',text:answer},{who:'thread',text:'Older reply.'}]);
+  assert.equal(legacy?.currentReply,false);
+  assert.equal(legacy?.receiptAt,undefined);
+  assert.equal(legacy?.progress,undefined);
+});
+
+test('a verified send survives a rolling transcript without guessing from older or unrelated activity', async t => {
+  const {session,write} = fixture(t);
+  const verified = {...pending,receiptAt:since};
+  const call = assistant(2,[tool('Read')]);
+  const padding = 'x'.repeat(1024*1024);
+  write(inbox,padding,call);
+  assert.equal((await readClaudeConversation(session,pending))?.receiptAt,undefined);
+  assert.deepEqual((await readClaudeConversation(session,verified))?.progress,{state:'working',activity:'reading',at:since+2});
+  write(padding,assistant(-1,[tool('Edit')]),call);
+  assert.equal((await readClaudeConversation(session,verified))?.progress,undefined);
+  write(inbox,row('Separate request',{timestamp:stamp(1)}),call);
+  assert.equal((await readClaudeConversation(session,verified))?.superseded,true);
+  write(row('Separate request',{timestamp:stamp(1)}),assistant(2,[{type:'text',text:'Which tests?'}]));
+  const other=await readClaudeConversation(session,pending);
+  assert.equal(other?.superseded,true);
+  assert.equal(other?.receiptAt,undefined);
+  assert.equal(other?.progress?.state,'completed');
+});
+
+test('a genuine new response supersedes a desktop wrap-up without inventing a typed prompt', async t => {
+  const {session,write} = fixture(t);
+  const ask = assistant(-1,[tool('mcp__ccd_turn__wrap_up',{ask:'Which suite?'})]);
+  const user = row('Run tests.',{timestamp:stamp(-2)});
+  write(user,ask,inbox);
+  assert.equal((await claudeSource.turn!(session))?.question?.text,'Which suite?');
+  const reply = assistant(1,[{type:'text',text:'Running both suites.'}],null);
+  write(user,ask,inbox,reply);
+  const turn = await claudeSource.turn!(session);
+  assert.equal(turn?.question,undefined);
+  assert.equal(turn?.lastAsk,'Run tests.');
+  assert.equal((await readClaudeConversation(session))?.structuredAt,undefined);
+  assert.deepEqual((await readClaudeConversation(session,pending))?.progress,{state:'working',activity:'reply',at:since+1});
+  write(user,ask,inbox,reply,stop(2));
+  assert.deepEqual((await readClaudeConversation(session,pending))?.progress,{state:'completed',at:since+2});
+  const next = assistant(3,[tool('mcp__ccd_turn__wrap_up',{ask:'Publish results?'})]);
+  for (const records of [[user,ask,inbox,reply,next],[user,next]]) {
+    write(...records,result(4),stop(5));
+    const detail = await readClaudeConversation(session,pending);
+    assert.equal(detail?.progress,undefined);
+    assert.equal(detail?.structuredAt,since+3);
+    assert.equal(detail?.structuredQuestion?.text,'Publish results?');
+    assert.equal(detail?.nativePrompt,false);
+  }
+});
+
+test('an outstanding Claude form survives a peer receipt, other tools and stop hooks until its result', async t => {
+  const {session,write} = fixture(t);
+  for (const name of ['AskUserQuestion','ExitPlanMode']) {
+    const form = assistant(-1,[tool(name,{questions:[{question:'Which suite?'}]})]);
+    const records = [form,inbox,assistant(1,[tool('Read',{},'other')]),result(2,'other'),stop(3)];
+    write(...records);
+    const detail = await readClaudeConversation(session,pending);
+    assert.equal(detail?.nativePrompt,true);
+    assert.equal(detail?.structuredAt,since-1);
+    assert.equal(detail?.progress,undefined);
+    assert.equal((await claudeSource.turn!(session))?.pending?.tool,name);
+    write(...records,result(4));
+    assert.deepEqual((await readClaudeConversation(session,pending))?.progress,{state:'working',at:since+4});
+  }
+});
+
+test('terminal reply, failure and interruption cannot leave the conversation working', async t => {
+  const {session,write} = fixture(t);
+  const read = () => readClaudeConversation(session,pending);
+  const call = assistant(1,[tool('Read')]);
+  write(inbox,call,assistant(2,[{type:'text',text:'Want details?'}],'end_turn'),result(3));
+  const completed = await read();
+  assert.equal(completed?.currentReply,true);
+  assert.deepEqual(completed?.progress,{state:'completed',at:since+2});
+  write(inbox,call,{...assistant(2,[]),isApiErrorMessage:true},stop(3));
+  assert.deepEqual((await read())?.progress,{state:'failed',at:since+2});
+  write(inbox,call,row([{type:'text',text:'[Request interrupted by user for tool use]'}],{timestamp:stamp(2)}),stop(3));
+  const interrupted = await read();
+  assert.deepEqual(interrupted?.progress,{state:'interrupted',at:since+2});
+  assert.deepEqual(interrupted?.messages,[{who:'you',text:answer,at:since}]);
 });

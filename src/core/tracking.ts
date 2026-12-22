@@ -19,6 +19,8 @@ export interface Tracking {
   preferences?: Record<string, {
     owner: string; id: string; nativeId: string; title: string; tool: Session['tool'];
     mode: 'kept' | 'stopped'; wasKept?: boolean;
+    /** Explicit membership follows this exact conversation even outside the project's folders. */
+    assignment?: { source: string; root: string };
   }>;
   /** Keyed by `${projectId}::${branch}`; `head` is the commit it was closed at. */
   branches: Record<string, { at: number; head?: string }>;
@@ -37,7 +39,7 @@ export function readTracking(): Tracking {
   }
 }
 
-function write(t: Tracking): void {
+export function writeTracking(t: Tracking): void {
   ensureDataDir();
   const temp = file() + '.' + randomUUID();
   writeFileSync(temp, JSON.stringify(t, null, 1), { mode: 0o600 });
@@ -57,7 +59,7 @@ export function changeTracking(project: Project, session: Session, change: Threa
   const preferences = t.preferences ??= {};
   const old = preferences[identity];
   if ((old?.mode ?? 'auto') !== change.expected) throw new Error('Tracking changed. Refresh this thread.');
-  const ref = { owner: projectKey(project), id: session.id, nativeId: session.nativeId, title: session.title, tool: session.tool };
+  const ref = { owner: projectKey(project), id: session.id, nativeId: session.nativeId, title: session.title, tool: session.tool, assignment: old?.assignment };
   switch (change.action) {
     case 'restore':
       if (old?.mode !== 'stopped') throw new Error('This thread is no longer stopped.');
@@ -70,7 +72,8 @@ export function changeTracking(project: Project, session: Session, change: Threa
     default: throw new Error('Unknown tracking action.');
   }
   delete t.sessions[session.id];
-  write(t);
+  writeTracking(t);
+  return old?.assignment && change.action === 'auto';
 }
 
 /** When a thread ages out, manage only its original preference. A new scan
@@ -87,7 +90,7 @@ export function changeMissingTracking(project: Project, change: ThreadTrackingCh
   } else if (change.action === 'forget' && ref.mode === 'kept') {
     delete t.preferences![change.identity];
   } else throw new Error('This tracking action is unavailable.');
-  write(t);
+  writeTracking(t);
 }
 
 export function applyThreadTracking(project: Project, sessions: Map<string, Session>, t: Tracking) {
@@ -113,7 +116,7 @@ export function setSessionsClosed(ids: string[], closed: boolean): void {
     if (closed) t.sessions[id] = { at: Date.now() };
     else delete t.sessions[id];
   }
-  write(t);
+  writeTracking(t);
 }
 
 export function setBranchesClosed(projectId: string, branches: { name: string; head?: string }[], closed: boolean): void {
@@ -123,7 +126,7 @@ export function setBranchesClosed(projectId: string, branches: { name: string; h
     if (closed) t.branches[k] = { at: Date.now(), head: b.head };
     else delete t.branches[k];
   }
-  write(t);
+  writeTracking(t);
 }
 
 export function sessionClosed(t: Tracking, s: Session): boolean {

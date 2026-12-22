@@ -59,6 +59,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   let result;
   switch(method){
     case 'initialize':result={};break;
+    case 'configRequirements/read':result={requirements:null};break;
     case 'thread/start':
       if(!p.ephemeral || p.approvalPolicy!=='never' || p.sandbox!=='read-only') process.exit(2);
       result={thread:{id:'catalog',ephemeral:true,cwd:p.cwd},cwd:p.cwd,approvalPolicy:'never',sandbox:{type:'readOnly'}}; break;
@@ -79,7 +80,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   assert.deepEqual(catalog.hubServices,['jira','slack','gmail','linear','outlook']);
   assert.deepEqual(claudeServices(claude),['linear']);
   assert.doesNotMatch(JSON.stringify([catalog,claudeServices(claude)]),/private/);
-  const expected=['initialize','initialized','thread/start','mcpServerStatus/list'];
+  const expected=['initialize','initialized','configRequirements/read','thread/start','mcpServerStatus/list'];
   assert.deepEqual(read('codex.log'), expected);
   assert.deepEqual(read('claude.log'), ['mcp list']);
   await lookup(true);
