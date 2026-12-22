@@ -22,7 +22,7 @@ pdf = canvas.Canvas(str(OUTPUT), pagesize=letter, pageCompression=1, invariant=1
 pdf.setTitle("Nethos Field Guide")
 pdf.setAuthor("Nethos")
 pdf.setCreator("Nethos")
-pdf.setSubject("Working with coding agents, Git branches and project trackers")
+pdf.setSubject("Review decisions on Home, reply in the right thread and build project widgets")
 W, H = letter
 LEFT, RIGHT = 46, 566
 WIDTH = RIGHT - LEFT
@@ -40,7 +40,7 @@ SECTIONS = [
         ("sample", "Answer a sample question"),
         ("info", "Learn a view with the info button"),
         ("map", "Set up a project"),
-        ("reply", "Send a reply and confirm delivery"),
+        ("reply", "Answer a request from Home"),
         ("guide-and-usage", "Ask the guide and check usage")]),
     ("Thread loops", "#764635", "#fbf0e6", [
         ("run", "Watch threads overnight"),
@@ -61,8 +61,9 @@ SECTIONS = [
         ("conflict-intent", "Review a branch conflict")]),
     ("Ask and widgets", "#655635", "#f6f2ea", [
         ("ask", "Ask a question at the right scope"),
-        ("widget-app", "Build an interactive HTML app"),
-        ("tool-widget", "Track tasks from a connected tool")]),
+        ("widget-app", "Design an interactive widget"),
+        ("project-widget", "Track data from a connected tool"),
+        ("tool-widget", "Map task statuses for a tracker")]),
     ("Harbor walkthrough", "#315546", "#edf5f0", [
         ("guided-setup", "Prepare a review in Harbor"),
         ("review-queue", "Pick the next decision"),

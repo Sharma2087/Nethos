@@ -88,26 +88,26 @@ def mapping():
 
 def reply():
     page = "reply"
-    t = start(page, "Reply to the right thread",
-              "Open <b>Home → Waiting on you</b> or <b>Threads → Needs you</b> in a project. Check the tool and branch. With no open requests, use <b>Recent sessions</b> to resume work.")
-    t = group(t, "Find the conversation that owns the decision",
-              "Expand a parent to inspect a subthread. <b>Background and history</b> holds extra logs. For a read-only child, open <b>Parent thread</b> to check where to reply.")
-    t = group(t, "Read the action beside your draft",
-              "Choose <b>Enable sending</b> once for all projects. Check the delivery option beside <b>Send</b>. Enabling this setting leaves the draft unsent.")
+    t = start(page, "Answer a request from Home",
+              "In <b>Waiting on you</b>, click a question or press <b>Enter</b> to open its thread. If nothing needs an answer, resume work in <b>Recent sessions</b>.")
+    t = group(t, "Catch up after a break",
+              "After 30 minutes away, open <b>Daily summary → Since your visit</b>. Decisions come first, then reported failures and blockers. Follow a link to check the evidence.")
+    t = group(t, "Check the branch and prepare your answer",
+              "<b>Thread reported</b> names the branch in the conversation. <b>Checkout</b> shows the branch at the last scan. For a read-only child, open <b>Parent thread</b>. Choose an option or <b>Something else</b> to draft a reply. <b>Enable sending</b> applies to all projects and leaves the draft unsent.")
     t = choice_table(t, ("If the button says", "What happens"), [
         ("Send", "<b>Turn requested</b> starts a background turn. In Codex, <b>Received</b> confirms the message. <b>Working</b> confirms the turn started."),
-        ("Live in Claude", "Send uses the open chat’s inbox. Look for <b>Reply recorded in Claude</b>. If you choose <b>Send when available</b>, keep the chat visible for up to five minutes."),
-        ("Queue for check-in", "Holds the message locally for up to seven days. The agent must call <b>my_context</b> or <b>inbox</b>. Check <b>Delivery history</b> for a receipt or cancel a waiting message."),
+        ("Live in Claude", "<b>Sent to inbox</b> means Nethos wrote to the chat. <b>Received</b> confirms the message appears in Claude. <b>Working</b> shows activity."),
+        ("Queue for check-in", "Waits up to seven days for the agent to call <b>my_context</b> or <b>inbox</b>. Check <b>Delivery history</b> for a receipt or cancel a waiting message."),
     ])
     t = sequence(t, [
         ("Waiting for check-in", "The queue won’t wake an agent."),
         ("Returned at check-in", "The tool returned the text."),
         ("Check the outcome", "Read the agent’s new answer."),
     ])
-    t = note(t, "An approval is still open",
-             "Handle the approval in the original tool. If the link opens only the app or checkout, find the conversation by title and verify the branch before replying.")
-    group(t,"Enable check-ins when useful",
-          "Open <b>Connected tools → Advanced connections and agent permissions → Set up an agent</b>. Review the command and check-in instructions before use.")
+    t = note(t, "Plans, permissions and multiple selections",
+             "Open the original chat to approve a plan, grant permission or select several answers. If the link opens only the app, find the conversation by title and verify its branch.")
+    group(t,"Leave a question for later",
+          "Choose <b>More actions → Set aside</b>. Press <b>Escape</b> to return to the queue on Home. To bring back a deferred question, choose <b>Threads → Set aside → Restore</b>.")
     foot(page)
 
 
@@ -124,8 +124,14 @@ def sources():
 
 def linked_evidence():
     t = start("linked-evidence", "Trace a blocker across tools", "A Claude thread asks how to cache a result. A Cursor thread owns a related change. Follow the connection and review your earlier decision before answering.")
-    t = shot(t, "linked-evidence.png", "In the fictional Alpha project, Ask shows the cache question, its dependency and a dated decision.", width=WIDTH * 0.79, x=LEFT + WIDTH * 0.105, inset=268, trim_top=42)
-    t = step(t, 1, "Find the other work", "In <b>Threads → Needs you</b>, select a question. Open <b>Context</b> to check which other threads depend on this answer.")
+    t = choice_table(t, ("Source", "Alpha project   /   Example"), [
+        ("Claude", "<b>Make the cache faster</b><br/>Should I keep results in memory or write them to disk?"),
+        ("Project plan", "<b>Cache release</b> depends on <b>Date library</b>, which is still open.<br/>Cursor is working on “Choose a date library.”"),
+        ("Your decision", "<b>Cache policy · June 8</b><br/>Wait for the API review."),
+    ])
+    t = note(t, "What still needs an answer?",
+             "The plan says which work is open. It doesn’t say whether the API review happened. Ask “Did the review settle whether we can store results on disk?”")
+    t = step(t, 1, "Find the other work", "In <b>Threads → Needs you</b>, select a question. Open <b>Context → Show dependencies</b> to check which work this thread depends on.")
     t = step(t, 2, "Prepare a decision", "Choose <b>Ask about this thread → Review linked evidence</b>. Check the source and read date. Choose <b>Use these sources in Ask</b> and edit the question. To reply to the agent, return to the thread.")
     step(t, 3, "Keep just one shared conversation", "In the destination project, expand <b>Threads → Linked threads</b>. Find the title and choose <b>Link</b>. Later, <b>Open original</b> returns to its conversation. Removing the link only removes the project reference.")
     foot("linked-evidence")
@@ -137,34 +143,35 @@ def shared_context():
     t = step(t, 1, "Name the behavior to protect", "Open <b>Coordinate → Shared context</b>. Choose <b>Set goal</b> or <b>Edit brief</b>. In Harbor, the goal is to ship API v2 while preserving the error format for older clients.")
     t = step(t, 2, "Share one verified answer", "In <b>Coordinate → History</b>, filter by <b>Replies to questions</b>. Open an answer, choose <b>Share with project…</b>, check the wording, then choose <b>Share decision</b>.")
     t = step(t, 3, "See who picked it up", "Open <b>Shared context</b> and check who received this version. The circled <b>i</b> shows an example.")
-    left = shot(t, "context-help.png", "Codex received the brief. Claude still needs to check in.", width=276)
+    left = shot(t, "context-help.png", "Only Codex has received this version.", width=276)
     x, w = LEFT+296, WIDTH-296
     y = group(t, "Codex received it", "Check that requests with the API v2 header get the new format. Older clients still need the original response.",x,w)
     y = group(y, "Claude is waiting", "Use <b>Ask a thread</b> to request the legacy test result. The question waits for Claude’s next check-in.",x,w)
     t = max(y,left)+12
-    group(t, "Verify the outcome", "In <b>Requests → Review reply</b>, compare the reply with the test output. If a thread has never checked in, inspect its changes directly before relying on them.")
+    t = group(t, "Verify the outcome", "In <b>Requests → Review reply</b>, compare the reply with the test output. If a thread has never checked in, inspect its changes directly before relying on them.")
+    note(t, "Enable check-ins", "Open <b>Connected tools → Advanced connections and agent permissions → Set up an agent</b>. Review the command and check-in instructions before use.")
     foot(page)
 
 
 def widget_app():
     page = "widget-app"
-    t = start(page, "Build an interactive HTML app",
+    t = start(page, "Design an interactive widget",
               "Which branches need a reply? Open <b>Home → Ask for a widget → Agent workload</b>. Choose <b>Waiting</b>, then <b>Codex</b>. The info button shows a worked example.")
     left = shot(t, "widget-canvas.png", "Three of the six waiting threads are in Codex. All three report the same branch.", width=278)
     x = LEFT + 298
     y = group(t, "Try your own data",
-              "Choose <b>Preview with my data</b>. In <b>Source data</b>, check the projects and counts before choosing <b>Add to Home</b>.", x, 222)
+              "Choose <b>Preview with my data</b>. Check the projects and counts in <b>Source data</b> before choosing <b>Add to Home</b>.", x, 222)
     y = group(y, "Build without a model",
               "In a project, open <b>Overview → Ask for a widget → Browse templates → Branch directory</b>. Search by name. The total follows your search. Shared commits can count on several branches.", x, 222)
     t = max(y, left) + 5
     t = step(t, 1, "Describe one interaction",
-             "For a custom app, start a new widget. Try “Group open Plan tickets by feature and status. When I select a feature, show ticket counts by owner.” Check <b>Designer</b>, then choose <b>Create preview</b>.")
+             "Try “Group open Plan tickets by feature and status. When I select a feature, show ticket counts by owner.” Check <b>Designer</b>, then choose <b>Create preview</b>.")
     t = step(t, 2, "Check the source and save",
              "The model designs the view. Nethos supplies the rows. Use <b>Chart &amp; HTML</b> to change the layout. Set <b>Widget settings → Refresh</b> and choose <b>Add to Overview</b>. The design survives restart. Schedules run while Nethos is open.")
     t = step(t, 3, "Ask about a number",
              "Choose <b>Expand widget → Chat → Ask</b>. Open the provider row and <b>Inspect outgoing context</b>. A chart selection leaves the outgoing rows unchanged. Filter them in chat, review recent turns and check the answer against the cited rows.")
     note(t, "What the app can do",
-         "Combine search, sorting, expandable details and a chart. Scripts and external requests are disabled. File snapshots stay out of model chat. For connected task counts, see " + see("tool-widget") + ".")
+         "Combine search, sorting and charts. Scripts and external requests are disabled. File snapshots stay out of model chat. For connected tools, see " + see("project-widget") + ".")
     foot(page)
 
 
@@ -186,11 +193,11 @@ def guide_and_usage():
 if __name__ == "__main__":
     from planning import sprint, jira_updates, scope, estimate
     from harbor import setup, queue, evidence, explorer
-    from tasks import tickets, ask, run, activity, loop, triage, workflow_map, tool_widget, conflict_intent
+    from tasks import tickets, ask, run, activity, loop, triage, workflow_map, project_widget, tool_widget, conflict_intent
     for page in (cover, contents, launch, sample, info, mapping, reply, guide_and_usage,
                  run, activity, sprint, jira_updates, scope, estimate,
                  tickets, sources, loop, triage, workflow_map, linked_evidence, shared_context,
-                 conflict_intent, ask, widget_app, tool_widget, setup, queue, evidence, explorer):
+                 conflict_intent, ask, widget_app, project_widget, tool_widget, setup, queue, evidence, explorer):
         page()
     pdf.save()
     print(OUTPUT)

@@ -4,16 +4,16 @@ Open **Threads → Needs you** and choose a conversation. **Context** shows depe
 
 **More actions → Set aside** keeps loops from answering that prompt. The conversation stays open and later requests can still appear. Choose **Threads → Set aside → Restore** to bring it back. Check or cancel any queued messages in **Delivery history**.
 
-The compact header shows the loop status. Choose **Loop off** to set up a [loop](loop-runs.md) for a conversation, branches or project. Select a running status to check its activity. **Show thread details** reveals the branch and links to related conversations.
+Check the branch below the thread title. If **Thread reported** differs from **Checkout**, verify the conversation before acting. **Show thread details** links to related conversations. Choose **Loop** in the thread header to set up a [loop](loop-runs.md) for a conversation, branches or project. Select a running status to check its activity.
 
 ## Reply without leaving Threads
 
-Choosing an answer fills the draft. The main button and **⌘Enter** use the same delivery method. Opening the original app is a separate action in the header.
+Choosing an answer fills the draft. The main button and **⌘Enter** use the same delivery method. When the original app requires your response, the reader shows the available destination beside the request. Opening it leaves the decision to you.
 
 | Button | What happens |
 | --- | --- |
 | **Send** · Direct reply | Nethos rechecks the conversation, branch and approvals, then requests a background turn by session ID. |
-| **Send** · Live in Claude | Posts your reply once to the verified local inbox of the open Claude Code chat. Check for **Reply recorded in Claude**. |
+| **Send** · Live in Claude | **Sent to inbox** confirms a write to the open chat’s local inbox. **Received** confirms that Claude recorded this message. |
 | **Send when available** | Keep the reader visible for up to five minutes. The reply goes once if the unchanged conversation becomes reachable or available to resume. Choose **Cancel wait** to keep the draft. |
 | **Send** · Next turn in Codex | A supported Codex CLI queues the message and may also try to wake that thread. Codex uses the thread’s model on its next turn. The CLI receives the text as a command argument, so avoid sensitive values. |
 | **Queue for check-in** | Nethos holds the message locally. If the thread never checks in, it will never receive the message. |
@@ -24,7 +24,9 @@ For example, select “Keep both test suites” in a Claude thread. The answer s
 
 Live replies use [Claude Code’s local inbox](https://code.claude.com/docs/en/cross-session-messaging#the-sessions-inbox-socket) on supported systems. Claude can hold or refuse the message. Nethos verifies the session, folder and local listener, and never starts a second copy of an open chat. Discovery and [the message format](https://github.com/anthropics/claude-code/issues/103048) depend on the Claude Code version. Missing or ambiguous evidence leaves the draft here. A matching transcript entry confirms receipt. Look for Claude’s next response to see what it did. Background rules still cannot send into open Claude sessions.
 
-**Turn requested** means Nethos launched a turn. **Waiting for pickup** means the CLI accepted a Codex follow-up. **Received** confirms a matching message in the transcript. **Working** requires evidence that Codex started work. If an earlier turn is still running, the new message keeps its own status. The visible reader checks for local changes automatically. After two minutes without fresh evidence of work, the reader shows **Status unconfirmed**. If delivery is uncertain, check the original thread before trying again. Nethos never retries automatically.
+**Turn requested** means Nethos launched a turn. **Waiting for pickup** means the CLI accepted a Codex follow-up. **Received** confirms a matching message in the transcript. **Working** requires evidence that Claude or Codex started work. The open reader can show steps such as **Running a command** without showing the command, its output or private reasoning.
+
+**Thread active** means Claude is working in the conversation but receipt of your reply remains unconfirmed. After 90 seconds without a receipt, check the original conversation before trying again. The visible reader keeps watching for a late receipt. After two minutes without fresh evidence of work, it shows **Status unconfirmed**. Nethos never retries a send automatically.
 
 Open **Subthreads** to inspect a child conversation and **Parent thread** to return. Drafts stay with their original thread in this window. **Context** shows the branch and model, with branch history, usage and tool details available on demand.
 

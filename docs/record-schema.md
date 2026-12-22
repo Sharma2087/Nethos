@@ -84,7 +84,7 @@ The status values are `working`, `needs-you`, `self-waiting` (reserved), `handed
 | `merges` | It merges into base cleanly, in memory |
 | `collisions` | No conflict or two-sided edit with work somebody is on |
 
-Each check is `pass`, `fail` or `unknown`, with a reason. The verdict is `ready` (all pass), `not-ready` (any fails) or `unverified` (none fails, at least one is unknown). CI is only asked where it is connected (a saved token for the forge); otherwise the check is `unknown`.
+Each check is `pass`, `fail` or `unknown`, with a reason. The verdict is `ready` (all pass), `not-ready` (any fails) or `unverified` (none fails, at least one is unknown). Automatic CI reads require a matching remote-tracking commit and a Direct connection with a usable token or confirmed read access. A passing repository cannot cover a missing, outdated or inaccessible result on another matching Direct repository.
 
 `RecordReport` (a line in `reports.jsonl`): what an agent says it did. `summary` (at most 600), `checks` (at most 10 of `{ command, result: pass | fail | not-run, detail }`), `open` (at most 5), plus `thread`, `tool`, `verified`, `branch`, and `head` when it was filed.
 
@@ -92,8 +92,9 @@ Each check is `pass`, `fail` or `unknown`, with a reason. The verdict is `ready`
 
 - `says`: the agent's `report`, its `thread`, and (in the window only) `lastMessage`.
 - `evidence`: `readiness`, `size`, `commits`, `ci`, `overlaps`, `behind`.
+- `ci.sources` identifies each result and the reason for any missing verification. The window may include `ci.docker` for the latest matching loop command. Agent-reported checks stay under `says.report`. Neither changes the hosted verdict.
 - `decisions`, `open`.
-- `mismatches`: where the claim and the evidence disagree, one sentence each, by rule: the report says a check passed and CI shows new failures; the thread finished with files uncommitted; the report lists checks it ran and the tip has no CI run; the branch moved after the report was filed.
+- `mismatches` identifies new CI failures alongside a passing report on that commit, uncommitted files after work finished, or a branch that moved after the report.
 
 ## Decisions and notes
 

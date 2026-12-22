@@ -22,6 +22,10 @@ For example, a story in **To do** can depend on a bug in **In progress**. Open t
 
 Select a title in the sprint or epic to read the description and up to five recent comments. **Open in Jira** takes you to the full discussion. A missing field or an incomplete read can leave details unavailable.
 
+![In the Harbor sample sprint, HARBOR-8 blocks the rollout in HARBOR-7.](field-guide/images/jira-sprint.png)
+
+Try it in the [Harbor walkthrough](harbor-walkthrough.md). Open HARBOR-7, follow the link to HARBOR-8 and check what needs a decision.
+
 ## Use the Jira API for advanced tracking
 
 Choose this route for multiple projects on one site, a pinned sprint, release filters or ticket creation. Existing connections keep their saved scope. Use **Edit scope** to change it.
@@ -70,17 +74,15 @@ Jira’s default hierarchy includes epics, standard work items and subtasks. Add
 
 **When the counts look stale.** Compare the most recent ticket change in Jira with **Last complete read** in Nethos. Choose **Refresh Jira** for the epic or **Refresh trackers** in Plan. A failed read can leave the previous complete values on screen with a warning. Check the connection and retry before reporting those values as current. If the refresh succeeds but a story is missing, check its parent, project key, fix version and counting level. If only points are missing, check the selected estimate field.
 
-![A sample review showing In QA in blue, Done in green, and To Do in gray](field-guide/images/jira-workflow-colors.jpg)
-
 ## Share this view as a chart
 
-Import the **Tickets by status** configuration from **Overview → Ask for a widget → Import widget**, preview it against this project, then save it. Each teammate can scope their own Plan to a different release. [Example widget file](examples/tickets-by-status.nethos-widget.json) · [Share a widget](../ui/public/Nethos-Manual.md#share-a-widget-with-a-teammate)
+1. Open the [Tickets by status example](examples/tickets-by-status.nethos-widget.json). Copy its contents.
+2. In the project, choose **Overview → Ask for a widget → Import widget**. Paste the configuration, select **Review configuration**, then **Preview widget**.
+3. Check the bars against the tickets in Plan before saving. When you [share the widget](../ui/public/Nethos-Manual.md#share-a-widget-with-a-teammate), each teammate sees counts for their own project and release.
 
-![The imported status chart running against the recipient’s project after restart](field-guide/images/shared-status-widget.jpg)
+## Why the remaining points went up
 
-## Worked example from the QA project
-
-The **Release progress dashboard** epic had four stories in the **Dashboard QA** release. A second epic had one story in a different release, **Future QA**. That story stayed outside the selected release throughout the test.
+Suppose the release contains four stories. A fifth belongs to a later release and stays outside the count.
 
 | Observed change | Stories done | Known points done | Known points remaining | Open stories missing an estimate |
 | --- | ---: | ---: | ---: | ---: |
@@ -88,10 +90,4 @@ The **Release progress dashboard** epic had four stories in the **Dashboard QA**
 | The 3-point story moved through In Progress to Done | 1 of 4 | 3 | 7 | 1 |
 | An open story was re-estimated from 5 to 8 points | 1 of 4 | 3 | 10 | 1 |
 
-![Nethos Plan showing one of four tickets done, three remaining and the reason a forecast is unavailable](field-guide/images/jira-epic-plan.jpg)
-
-The epic drawer shows which story accounts for each number. In this example, XOVERQA-4 is Done, XOVERQA-5 has the revised eight points and XOVERQA-6 still needs an estimate.
-
-![Nethos epic drawer showing the four test stories, estimates and statuses with completed tickets included](field-guide/images/jira-epic-review.jpg)
-
-The issues, transitions, point change and release membership were verified in live Jira through the Atlassian connector. The screenshots preserve the original test project name and the app branding at the time of verification. They show an isolated build reading snapshots of those same records. Its refresh, scope selection, response to a failed read and subsequent recovery were checked there. Direct authenticated creation and refresh from Nethos against the live site, and forecast accuracy over a real delivery period, remain unverified.
+Open the epic and include completed tickets. The three-point story is still done. The new eight-point estimate added three points to the remaining work. One open story still needs an estimate, so the ten known points cover only two of the three open stories.

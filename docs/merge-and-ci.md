@@ -11,7 +11,7 @@ Open **Plan → Merge order → Watch or test two branches** to choose the pair.
 Open **Plan → Merge order**, or use **Review merge order** in **Coordinate → Workstreams**. Both lead to the same saved plan. Choose **ⓘ** to see why the second branch is waiting on the base pipeline. Expand **How it works** for the steps, or open **Guide → Tutorials → Plan** for the [Harbor example](../ui/public/handbook/harbor-merge-help.png). Open **Local candidates** below the plan to compare it with the local recommendation. The suggested positions in Workstreams use local dependencies. Editing a plan does not reorder anything in GitLab.
 
 1. The first visit opens the editor. Choose **Set up plan** to reopen it or **Edit plan** to change a saved order. Confirm the integration base in the project header. Production and the release goal are optional.
-2. For a local rehearsal, use **Add a branch**. To track GitLab, check the project and source in **Compare using**, then select **Find open MRs**. Choose **Change source** to manage that same connection without losing the draft. A remote named `gitlab` identifies a custom GitLab host. Use **Only MRs without a local branch** to find remote work when available. Open the MR link to review it in GitLab. A matching local branch is required to rehearse it.
+2. For a local rehearsal, use **Add a branch**. For GitLab, open the MR count on **Overview** or check **Compare using** in the plan. **Find open MRs** loads a missing list. **Refresh open MRs** updates it. Use **Only MRs without a local branch** to find remote work. Open the MR link to review it in GitLab. A matching local branch is required to rehearse it.
 3. Choose **+ Add** beside a matching MR or add matching non-drafts together. Nethos checks up to 16 selected local branches in one order. Use the arrows to put prerequisites first. The × removes a branch from the plan and leaves the branch and MR intact. Close the results list to review your order.
 4. Choose **Wait for base CI after each merge** if your target runs push pipelines. This is selected when you connect a new GitLab project. Leave it off when the target does not run those pipelines. **Save and check** rehearses the selected revisions. **Cancel** discards edits.
 5. Read **Next step**. The MR number opens GitLab. A branch name opens local details, a thread label opens its chat, and **Details** shows the recorded tips, pipeline and migration information. **Check now** refreshes the plan. After a merge, update your local base through your usual Git workflow.
@@ -123,14 +123,24 @@ A successful local comparison supplies no evidence about a remote pipeline.
 - It needs git 2.38 or newer. With older git the order falls back to shared
   files, and the page says so.
 
+## Read the checks on a branch
+
+Open **Branches → select a branch → Review → Automated checks**. Nethos compares the local commit with its remote-tracking reference before looking up GitLab pipelines or GitHub Actions. Use **Check with Claude** or **Check with Codex** for one branch. **Direct** supports automatic scans across branches. Refreshing the row rereads that commit without starting a pipeline. An older run, a missing connection and a pending run all leave the result unverified for different reasons.
+
+A provider can run its jobs inside Docker. Nethos reads the provider’s result in that case. For a standalone Docker command, the latest matching loop receipt can show an exit status. An agent can use the `report` tool to record other checks for its current branch and commit. For example, after a successful run in a clean checkout, it can record `nethos report "Local tests passed" --check "docker compose run --rm api npm test=pass"` before the branch moves. Both are separate from hosted CI. [Read the check states](../ui/public/Nethos-Manual.md#did-the-checks-run-on-this-commit).
+
 ## How Nethos talks to GitLab and GitHub
 
-In **Connected tools**, choose the project under **Show for**. Find the full repository path under **Repositories** and choose **Connect** or **Manage**. The same selector appears in **Health** and in the GitLab merge editor. Choosing Claude or Codex checks the base branch before saving. With multiple repositories from one provider, choose **Use as default** for new plans and issue trackers. Existing plans and explicit tracker scopes keep their targets.
+Open the project. Nethos uses its saved repository, a single matching Git remote or the base branch’s upstream to find a connection. It keeps any explicit choice, including **Direct** and **Use local Git only**. If several accounts match equally well, open **Connected tools → Repositories → Manage** to choose one. Check the host and full path. A remote named `gitlab` can identify a self-managed GitLab host.
+
+On **Overview**, select the open MR count to see **Merge order** or the pipeline result to open **Health**. A **+** after the count means the list is partial. Nethos verifies MR and pipeline access separately. If only MRs are available, add the matching branches and switch to **Local branches** to rehearse. To check issue access, use **Preview scope** in **Plan → Trackers**.
+
+Merge order, issue trackers, Health and branch reviews share the connection for that repository. **Use as default** sets the repository for new plans and trackers. Existing plans and explicit tracker scopes keep their targets.
 
 | Source | What the check does |
 |---|---|
-| Claude | Uses a matching HTTPS MCP connection in Claude Code. Sign in through Claude if asked. Each check starts one model turn and supplies the selected repository and branch. Nethos accepts only the matching tool result. |
-| Codex | Reads structured results from a compatible read-only MCP tool using an ephemeral Codex connection. |
+| Codex | When a compatible read-only tool is the clear match, Nethos checks access on project open and remembers the connection after a successful read. This uses no model turns. |
+| Claude Code | Choose **Check GitLab** or **Check GitHub** for one read-only check. Select **Refresh on open** to recheck expired results when you open the project. Each check can use up to three Claude turns for GitLab or one for GitHub Actions. Change this setting under **Manage**. |
 | Direct | Uses the provider API. Public projects can work without a token. For private access choose **Add token**. Nethos verifies the repository and checks run access before saving a host token to Keychain. |
 | Local Git only | Turns off remote CI, issue and MR reads for this repository. Local sync, history and branch comparisons still work. |
 
@@ -138,13 +148,12 @@ The [GitLab pipeline tools](https://docs.gitlab.com/user/model_context_protocol/
 
 **Check again** looks for new Claude and Codex connections and checks your selected sources. **Refresh connections** in a repository checks that row. Returning to Health after adding a plugin also refreshes discovery when a repository is open or needs setup.
 
-* If Health finds a working Claude account connector and a separate signed-out plugin, choose **Use Claude** to check the connector. Nethos uses your Claude account for that check. A background scan never starts a model turn.
-* If a repository has no configured source and Codex is the only available reader, a manual refresh tests it without saving it. Choose **Use Codex** to remember it. **Push runs** covers push-triggered GitHub Actions for the local base commit. Pull request runs and other events are outside that check.
-* **Add GitHub** or **Add GitLab** opens setup for the matching remote. A repository lookup tool alone cannot read pipelines. For a 404, check the remote path and which repositories the connected account or GitHub app can access.
+* **Push runs** covers push-triggered GitHub Actions for the local base commit. Pull request runs and other events are outside that check.
+* For a 404, check the remote path and which repositories the connected account or GitHub app can access. **Review sign-in** opens connection settings when authentication is needed.
 
-Host results stay in memory for up to 15 minutes and expire when the branch or commit changes. A failed check leaves the selected source in place. Choose another source explicitly to switch.
+Nethos reuses agent results in memory for up to 15 minutes. MR lists belong to the selected target branch. Pipeline verdicts also require the same commit. A failed check leaves the selected source in place. Choose **Retry** to check again.
 
-Direct tokens are scoped to the host. Environment tokens apply only to gitlab.com or github.com. For direct checks, use [GitLab read_api](https://docs.gitlab.com/security/tokens/access_token_scopes/) or [GitHub Actions read access](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-repository) for the selected repository. Automatic branch scans use Direct only. With Claude or Codex, expand **Check another branch** in Health to request one check. Combined CI and GitLab Merge order use the selected source. Merge train and deployment details require Direct. A read source grants no permission to publish, approve or merge.
+Direct tokens are scoped to the host. Environment tokens apply only to gitlab.com or github.com. For direct checks, use [GitLab read_api](https://docs.gitlab.com/security/tokens/access_token_scopes/) or [GitHub Actions read access](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-repository) for the selected repository. Automatic branch scans use Direct only. With Claude or Codex, request one check in the branch review or expand **Check another branch** in Health. A failed retry withdraws the previous result. Combined CI and GitLab Merge order use the selected source. Merge train and deployment details require Direct. A read source grants no permission to publish, approve or merge.
 
 Expand **Permissions** to check what Nethos verified. Your account, the enabled MCP tools or plugin and any token restrictions determine what each connection can read. Repository metadata, runs and job details can have different permissions. If Nethos can read a failing run but cannot compare its failed jobs, the run remains failed and readiness stays unverified. Check access in the selected source before retrying. Nethos does not try another source when the selected one refuses a check.
 

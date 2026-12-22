@@ -1,27 +1,42 @@
 # Home and the Inbox
 
-Home is where Nethos opens. It shows every project at once. Each project's **Inbox** tab
-follows the conversations around that project outside the coding threads: Slack channels,
-email, a bug tracker. What needs your reply shows in the Inbox and on Home.
+Use **Home** to decide what needs your attention across projects. Open a project’s [Inbox](#the-inbox) for mail, Slack and tracker conversations. A saved Inbox view can also appear on Home.
 
 ## Home
 
-In the default layout, **Activity** opens **Waiting on you** when a request is pending. Otherwise, it starts with **Recent sessions** when available. Choose a different filter and it stays selected through refreshes while it has results. If you added a separate **Needs you** section, the request shortcuts take you there.
+### Find the next decision
+
+On a new layout, **Activity** opens **Waiting on you** when a request is pending. Otherwise it starts with **Recent sessions** when available. A filter you select stays active through refreshes while it has results. If you added a separate **Needs you** section, the request shortcuts take you there.
+
+1. Check the agent, project and branch. **Thread reported** comes from the conversation. **Checkout** comes from the last worktree scan. If they differ, Home shows both. **Last seen on** is older evidence from the request.
+2. Press **Enter** or click the row. If you see **Opens project Threads**, choose the exact conversation there. When **Compare branches** is available, follow the branch that should receive your answer.
+3. Use the reply controls offered for that request. For a plan, permission request or multi-select form, follow the handoff to the original tool. To defer a decision, choose **Set aside**. Return to **Threads → Set aside → Restore** to bring it back.
+
+### Catch up after a break
+
+Open **Daily summary**. After 30 minutes away, **Since your visit** starts when you left Home, up to seven days back. Each project keeps its own visit time. The summary stays collapsed until opened and keeps your chosen period through refreshes.
+
+Review pending decisions first, then unresolved failures and blockers. Open **Activity** to check the sequence or a gap in history. An agent’s report that tests passed is evidence from the conversation. Open **Health** to check the recorded result for the branch. **Possible questions** in the notification bell are inferred from replies and stay separate from the unread count.
+
+### Arrange Home
 
 New layouts start with **Activity**, followed by **Projects** and **Timeline**. An empty timeline stays out of the way when there are other sections. Existing saved layouts keep their order.
+
+Nethos looks for work in the local session records of enabled tools. Linked Git worktrees share one project. Outside Git, threads in an existing work folder stay together. A named Codex workspace can also gather threads from its subfolders. You can assign threads from your home directory, temporary workspaces and missing folders by hand.
+
+When no projects have recent activity or saved settings that put them on Home, **Projects** offers shortcuts to detected workspaces. Choose **⌘K** to browse the full list. These shortcuts leave the scope of **Ask across projects** and automatic recaps unchanged.
 
 Choose **Customize** in the top right to see **Add section**, layout controls and **Explore sample workspace**. With no projects, the sample is available directly on Home. **Ask for a widget** stays in the toolbar. You can still drag a section or resize it without opening Customize. Choose **Done** to leave customization. Changes save to `data/home-layout.json`.
 
 Select **Ask across projects** in the toolbar to ask a question. Your draft stays in this window as you move between tabs. Drafts are cleared when the window reloads or closes.
 
-- **Move:** drag a section by its ⠿ handle (left of its title), or use ↑ and ↓ in its bar.
-- **Width:** drag its right edge (it snaps to twelfths of the page), or pick ⅓, ½, ⅔ or Full.
-- **Height:** drag its bottom edge; the section then scrolls inside. *Auto height* (or a
-  double-click on the edge) lets it grow with its content again.
-- **Remove:** ✕ in its bar. *+ Add section* brings any section back.
+- Drag the handle beside a section title or use the up and down arrows to move it.
+- Drag the right edge for a precise width or choose ⅓, ½, ⅔ or Full.
+- Drag the bottom edge to limit the height. Double-click it or choose **Auto height** to fit the content again.
+- Remove a section with the close button in its bar. **Add section** brings it back.
 - Below about 980 px wide, every section takes the full width.
 
-**Sections you can add:**
+### Available sections
 
 | Section | What it shows |
 |---|---|

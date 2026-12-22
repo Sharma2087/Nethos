@@ -1,15 +1,15 @@
-# Answer routine questions overnight and review the exceptions
+# Keep agents moving while you’re away
 
-Two Harbor agents are testing billing retries. One needs a fixture for older clients. The other asks how long a renewal can wait. You can answer the first question in advance and leave the policy decision for the morning.
+A loop watches selected threads while you’re in a meeting or away overnight. With **Auto-answer**, Nethos can reply when an agent stops to ask a routine question. You decide which answers it can send and which decisions must wait.
 
-1. Choose **Coordinate → Project loops → New loop**. From an open main thread, choose **Loop off**. To watch across projects, open **Home → Loops**.
+For example, two Harbor agents are testing billing retries. Claude needs a fixture for older clients. Codex asks how long a renewal can wait. A rule can give Claude the fixture so testing can continue. The renewal policy stays with you.
+
+1. Choose **Coordinate → Project loops → New loop**. For a single conversation, choose **Loop** in the header of a tracked main thread. To watch across projects, open **Home → Loops**.
 2. Set a specific goal. For Harbor, try “Test retries for older clients with local fixtures. Keep local audit evidence for every retry. Ask me before changing renewal policy.”
 3. Select threads, branches, a project or **All projects** from Home. **This branch** includes the current main threads on the same branch. **Review loop** freezes the recipients. New sessions and background agents stay out.
 4. Select a mode below. Check the deadline and recipients, including open questions. Keep Nethos open with your Mac awake and the lid raised.
 
 ![Selecting two fictional release threads in the loop editor](field-guide/images/loop-setup.png)
-
-In **Coordinate → Project loops**, select a run to see **Activity**. Expand **Earlier loops** for past runs. Select the loop status in a chat to check which run includes it.
 
 **Workflow preview** maps dependencies and compares branches without replying. Open **Examples and tools** there to try a sample.
 
@@ -21,7 +21,9 @@ To defer a decision, open the question in **Threads → Needs you** and choose *
 | --- | --- |
 | Monitor | Records changes and questions locally. No model calls or replies. |
 | Collect answers | Codex or Claude Code reviews the goal and recent exchange. Open the question in Activity to see its context and any suggested reply. You decide what to send. |
-| Auto-answer | The reviewer checks a routine decision against your goal and rules. Nethos can send the approved reply if the checks pass. |
+| Auto-answer | A matching rule can send your written reply if it fits the goal and passes the checks. If no rule applies, you can opt in to let the goal guide a routine decision. |
+
+**Try it without sending.** Open **How loops work → Example run**. Select a question to see how a rule supplied an answer, how the goal guided a choice or why a decision waited. The sample leaves your settings unchanged.
 
 For **Monitor** or **Collect answers**, choose **Review loop → Start loop**. For drafts, select **Activity → Needs you**. Open a question and choose **Copy reply**.
 
@@ -47,6 +49,12 @@ Under **Rule matching**, choose how Nethos should recognize the question.
 - **By meaning** allows “Which retry fixture covers legacy clients?” to match the example. The reviewer checks whether your written answer still fits the goal and the current situation. You can require 85%, 90% (default) or 95% confidence. This estimate can be wrong.
 - **Exact words only** requires the same question, including case and punctuation. Leading and trailing whitespace is ignored. The reviewer can still withhold the answer.
 
+## Keep a decision for yourself
+
+In **Auto-answer → Always ask me**, enter up to six topics, one per line. Name specific decisions like “Changes to log retention periods” or “Changes to the public API”. These apply to every selected thread for this loop. Check them again when you use a loop as a template.
+
+A direct mention in a question, choice, recent agent reply or proposed answer stops the reply. The reviewer also checks meaning. For example, a question about expiring retry logs can concern data retention. A match, doubt or missing check leaves the question with you, even if a rule fits. This limits replies from Nethos. Use the agent’s own permissions for actions it must never take. A model can miss a paraphrase.
+
 ## Let the goal settle a new question
 
 Choose **By meaning** and turn on **Allow replies based on the goal**. This is optional and starts off. You can use it without adding a rule. **Exact words only** and rules that require a Docker test disable this option.
@@ -62,13 +70,13 @@ The reviewer can choose the local report even though the agent recommended the s
 
 Nethos leaves conflicting rules, unclear choices and permission requests with you. If the agent asks “How long can we delay renewals?”, the goal explicitly reserves that policy decision for you.
 
-Choose **Review loop**. Check **How replies work**, the recipients and any questions already waiting. The same rules cover all selected threads. Choose **Start automatic replies** only if they fit every recipient.
-
-**Try it without sending.** Open **How replies work → See an example decision**. Compare the suggested shortcut with the audit evidence the goal requires.
+Choose **Review loop**. Check **How loops work**, the recipients and any questions already waiting. The same rules cover all selected threads. Choose **Start automatic replies** only if they fit every recipient.
 
 ## What can stop the loop
 
-The selected CLI reviewer receives the goal, branch, available commit, latest exchange, options and relevant rule text. Reviews use your account and can incur charges. Each loop lasts 5 minutes to 12 hours and allows up to 12 reviews and six reply attempts. Two reviews can run concurrently across loops. Nethos can attempt a given answer only once per thread per run.
+The selected CLI reviewer receives the goal, branch, available commit, latest exchange, options, relevant rule text and any Always ask me topics. When the latest message is a confirmed loop reply, the next review also gets the previous question, reason and commit from this thread. It evaluates the new question from scratch. A past reply grants no new permission.
+
+Reviews use your account and can incur charges. Each loop lasts 5 minutes to 12 hours and allows up to 12 reviews and six reply attempts. Two reviews can run concurrently across loops. Nethos can attempt a given answer only once per thread per run.
 
 Automatic replies require a clear question recorded after an agent finishes its turn. If Claude or Codex is waiting inside a live input form, answer in the original app. A permission prompt, interruption or uncertain decision stays with you. Use the original tool for approvals. A loop cannot grant access, authorize a merge or approve deletion. A resumed agent keeps its existing permissions.
 
@@ -96,13 +104,17 @@ Turn on **Share temporary status updates** for participating agents connected to
 
 Each thread has one current entry. Entries expire after four hours or when the loop ends. **Clear finished updates** removes completed entries. These notes stay separate from project memory and cannot approve an action. The run history remains available.
 
-## Review the night
+## Follow a decision across threads
 
-Open **Activity**. Select a question in the timeline to see what the reviewer chose or why it stopped. For a goal decision, expand **Other options** to compare the choices with the part of the goal that supported the reply. Choose **Open thread** to check what happened next or **Back to activity** to return to the timeline.
+Select the loop status in a chat to open **Activity**. It starts on **This thread**. In a shared run, choose a branch to see only the threads recorded on that branch in that project. Choose **All threads** to follow the run in time order. The filter changes only what you see. Opening a decision never sends the reply again.
+
+From **Coordinate → Project loops**, select a run or expand **Earlier loops**. A closed or untracked main thread with saved decisions has a read-only **Loop history** shortcut.
+
+Select a question to see what the reviewer chose or why it stopped. For a goal decision, expand **Other options** to compare the choices with the part of the goal that supported the reply. **Review history** shows the recorded review scores, any prior reply used for context, and delivery evidence. Choose **Open thread** to check what happened next or **Back to activity** to return to the timeline.
 
 Use **Needs you** for outstanding decisions. **Draft ready** means the answer is still yours to send. Choose **Copy reply** to bring a draft into the conversation.
 
-**Queued in Codex** and **Awaiting confirmation** indicate a handoff. **Reply confirmed** means Nethos observed a matching new transcript entry. The agent may still be working.
+**Queued in Codex** and **Awaiting confirmation** indicate a handoff. **Reply confirmed** means the matching message appeared in the thread. The agent may still be working. If you see **Delivery unconfirmed**, check the thread before retrying, including after a restart.
 
 ![Harbor overnight example with two confirmed replies and one policy decision awaiting the owner](../ui/public/handbook/loop-timeline.png)
 

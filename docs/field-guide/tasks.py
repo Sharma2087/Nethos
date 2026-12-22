@@ -3,7 +3,7 @@
 
 """Walkthroughs for tracker writes, scoped questions and supervised project work."""
 from layout import HERE, LEFT, W, WIDTH, foot, group, note, see, shot, start, step
-from figures import overnight, release, sequence, status_table, RUST
+from figures import bookings, overnight, release, sequence, status_table, RUST
 
 
 def tickets():
@@ -42,7 +42,7 @@ def ask():
              "In <b>Ask</b>, open <b>Whole project</b> and choose a branch. Search by name in longer lists. Use <b>Ideas</b> to draft a question. "
              "<b>Quick</b> uses the digest and notes. <b>Deep</b> can read history and transcripts with a supported provider. On Home, select Deep to choose individual projects.")
     y = group(y, "Keep a recurring question on your dashboard",
-              "Choose <b>Ask for a widget</b> on Home or Overview. Type a request or edit an example. Select <b>Create preview</b> and check the branch and dates. For connected tools, see " + see("tool-widget"))
+              "Use <b>Home → Ask for a widget</b> to compare projects. For one project, start on <b>Overview</b>. Try a local chart on " + see("widget-app") + " or use a connected tool on " + see("project-widget") + ".")
     y = shot(y, HERE.parents[1] / "ui/public/handbook/widgets.jpg", "Harbor’s blocked tickets in a sample chart. Choose Preview with my data to check your own project.", width=415, x=(W-415)/2, max_height=211)
     note(y, "What leaves your Mac",
          "Scans are local. A question or written brief can send context to your model. To see what the digest contains, open <b>Ask → Context and notes → View the project digest</b>. Numeric widgets can refresh locally.")
@@ -56,7 +56,7 @@ def run():
     left = shot(y, "loop-setup.png", "Harbor is set to watch two threads for eight hours. Monitor records questions locally.", width=272, max_height=242)
     x, w = LEFT+294, WIDTH-294
     t = group(y, "Choose who participates",
-              "Set a goal and choose threads or branches. Check each recipient in <b>Review loop</b>. New conversations stay out.", x, w)
+              "Select threads or branches. For one conversation, choose <b>Loop → This thread</b> in its header. Check the goal and recipients in <b>Review loop</b>.", x, w)
     t = group(t, "Start with Monitor",
               "Set 5 minutes to 12 hours. Leave Nethos open and your Mac awake with its lid raised. Quitting pauses the run.", x, w)
     t = group(t, "Ask for advice",
@@ -143,15 +143,35 @@ def workflow_map():
     foot(page)
 
 
+def project_widget():
+    page = "project-widget"
+    y = start(page, "Track data from a connected tool",
+              "Open <b>Overview → Ask for a widget</b>. AtlasDesk is a fictional booking plugin. Replace it with your tool and name the records you want to count.")
+    y = group(y, "Try this request",
+              "“Use the AtlasDesk plugin to group the last 7 days of bookings at North by stage. Let me select a stage to see its share.”")
+    y = bookings(y+3)
+    y = step(y, 1, "Check the source",
+             "Choose <b>Review sources</b>. The designer uses your request and the project’s saved list of tools and fields from Codex and Claude Code. Check the location and date range. Choose an account if several match. To correct a field, open <b>Fields and filters</b>.")
+    y = step(y, 2, "Verify one number",
+             "Choose <b>Preview widget</b> to read the selected source. Each Claude Code read uses a model turn. Select <b>Confirmed</b>. Check the count against <b>Source data</b>. <b>Returned records only</b> means the source could have more results.")
+    y = step(y, 3, "Keep it on the page you use",
+             "Choose <b>Show on → Plan</b>, then <b>Add to Plan</b>. Use <b>Arrange</b> to move it later. <b>Refresh</b> reads the latest seven days. Changing the chart or selecting a stage uses the figures already on screen.")
+    y = group(y, "If the connection is missing",
+              "Connect the plugin in Codex or Claude Code for this project. Choose <b>Check again</b> to continue with the same request. If Nethos couldn’t verify a connection, check sign-in and read access first.")
+    note(y, "When a tool changes",
+         "Choose <b>Refresh tools</b> to check for new fields or permissions. If the selected tool changed, review its filters and preview again before saving.")
+    foot(page)
+
+
 def tool_widget():
     page = "tool-widget"
-    y = start(page, "Build a task tracker",
-              "Open the project’s Overview → Ask for a widget. Try “Track open and finished tasks from BugX” or choose Use a connected tool.")
+    y = start(page, "Map task statuses for a tracker",
+              "In <b>Overview → Ask for a widget</b>, choose <b>Use a connected tool</b>. Select <b>Task counts from a connected tool</b> to define which tasks count as finished.")
     left = group(y, "Live read through Codex",
-                 "Choose <b>Codex → Find tools</b>. Select a read-only listing tool, enter its project filter and choose <b>Read task fields</b>. "
-                 "A compatible tool returns structured task rows.", LEFT, 248)
+                 "Choose <b>Codex</b>, a service and a read tool. Enter the project filter and choose <b>Read task fields</b>. "
+                 "Use <b>Refresh tools</b> to find new tools or changed fields.", LEFT, 248)
     right = group(y, "Import a snapshot",
-                  "For Claude Code or Cursor, choose <b>Import tool result</b>. Enter the connection and tool names, then choose a JSON file "
+                  "In Claude Code or Cursor, select a listed connection. Enter the tool name, then choose a JSON file "
                   "or paste the result (up to 256 KiB). Select <b>Check imported fields</b>.", LEFT + 272, 248)
     y = max(left, right) + 2
     y = group(y, "Map the project and its statuses",

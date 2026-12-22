@@ -169,6 +169,22 @@ def release(top):
     return top+92
 
 
+def bookings(top):
+    """A worked example of an interactive group count, also legible in print."""
+    label(LEFT,top,"Bookings by stage",14,INK,DISPLAY)
+    label(RIGHT,top+3,"North   /   Last 7 days",10,MUTED,SANS,right=True)
+    line(LEFT,top+24,RIGHT)
+    for i,(stage,count) in enumerate([("Confirmed",2),("Pending",1),("Waitlist",1)]):
+        row = top+35+i*24
+        label(LEFT,row,stage,11,INK,BOLD if i==0 else SANS)
+        rect(LEFT+86,row+2,94*count,10,GREEN if i==0 else "#a1b5ad",2)
+        label(LEFT+303,row,str(count),10,INK,MONO,right=True)
+    label(LEFT+354,top+36,"2 of 4",24,GREEN,DISPLAY)
+    label(LEFT+354,top+68,"bookings confirmed",11,INK,SANS)
+    line(LEFT,top+111,RIGHT)
+    return top+127
+
+
 def status_table(top):
     label(LEFT,top,"Harbor   /   Status mapping",8.8,"#655635",MONO)
     y = top+18

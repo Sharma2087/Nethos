@@ -2,6 +2,21 @@
 
 Open **Home → Ask for a widget** across projects or **Overview → Ask for a widget** for one project. The info button shows a release chart on Home and a searchable branch list on Overview. Expand **How it works** for the steps. Both dashboard examples work with sample data before you connect a tool or choose a model.
 
+## Use a project connection
+
+In **Overview → Ask for a widget**, describe the result. Include a time window and what you want to do with the figures. For a fictional booking plugin called AtlasDesk, try this.
+
+> Group AtlasDesk bookings at North by stage for the last seven days. Let me select a stage to see its count.
+
+1. **Review sources** checks the project’s saved Codex and Claude Code tool lists. The designer gets the request, read names and fields. Choose a connection if several match. Check that the location is North and the window is seven days. Use **Fields and filters** for corrections.
+2. **Preview widget** reads the selected sources. Check the period, source and coverage before relying on the totals. **Returned records only** means the source did not establish completeness. A Claude Code read uses a model turn.
+3. Select a stage. If two of four bookings are confirmed, selecting **Confirmed** should show 2 and 50% of the total. **Clear** restores the full view. **Chart & HTML → Use original view** restores the standard presentation without another read.
+4. In **Show on**, choose **Overview** or **Plan**. Git projects also offer **Branches** and **Health**. Add the widget to the selected page. Use **Arrange** to move it later within the project.
+
+The general tool designer can count records, group by category, show daily counts, sum or average a numeric field, or match two lists by an exact key. It needs compatible read-only operations and structured results. The layout receives calculated values and labels. It cannot send a message or update a record.
+
+If the tool is missing, connect it for this project in Codex or Claude Code and choose **Check again** in the open request. [Check a connection or changed tool](tools-hub.md#use-a-plugin-in-a-project-widget).
+
 ## Try a dashboard
 
 | Question | Try it in the app |
@@ -17,11 +32,12 @@ Selections and sorting are temporary. Switching Bars or Matrix in the editor cha
 
 ## Choose how data updates
 
-Set **Edit → Widget settings → Refresh**. Schedules run only while Nethos is running.
+Check **Edit → Widget settings** for the update options available to that source. Schedules run while Nethos is open.
 
 | Source | Update |
 | --- | --- |
 | Project data | Refresh manually, on a schedule or when source data changes. |
+| Project activity or plugin widget | **Refresh** repeats the reviewed reads. A seven-day window includes today and the six previous local dates. The comparison uses the seven days immediately before them. |
 | Connected task counts | In Overview, choose **Use a connected tool**. Check the project, task ID and status mapping. Supported reads can repeat every 15 minutes or longer with scheduled access. Failed reads show a warning alongside the last successful result. |
 | Local file | **Open CSV or JSON** saves a copy on this device after review. Use **Edit → Import new data** to replace it. File snapshots have no automatic reads, model chat or sharing. |
 | Written brief | Each refresh sends a project digest and prompt to the configured model. Automatic intervals start at one hour. |
@@ -48,7 +64,7 @@ The total and rows follow the selection. Layouts support local CSS, controls and
 
 ## Check a chart with a model
 
-Expand a saved project or connected widget. In **Chat → Ask**, a new canvas conversation offers **Audit this chart**. It drafts a question about grouping, double counting and gaps. It waits for **Send** or Enter.
+Expand a saved widget that offers **Chat → Ask**. A new canvas conversation offers **Audit this chart**. It drafts a question about grouping, double counting and gaps. It waits for **Send** or Enter. Project activity and plugin summaries have manual refresh and no widget chat or recipe export.
 
 Open the provider row → **Inspect outgoing context**. Ask initially includes source rows and the note. Chart selections **do not narrow what you send**. Filter rows in chat or turn them off. Recent turns can quote earlier data. Check citations against **Source data**. [Chat and privacy controls](../ui/public/Nethos-Manual.md#chat-with-an-expanded-widget)
 

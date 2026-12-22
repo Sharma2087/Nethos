@@ -10,9 +10,44 @@ Open **Connected tools** and choose the project under **Show for**. The label un
 | Issues in Plan | Choose **Track issues in Plan → Preview scope**. Check a familiar ticket and choose **Apply to project**. A working CI connection may need issue permissions. Use **Read again** for manual reads. |
 | Jira and Linear | Open **Sprint tracking** or **Cycle tracking**. A matching Jira project in Codex can carry over between Plan and Inbox. Direct planning access stays in Plan. |
 | Mail or Slack | **Set up for Home** or **New view** starts from an unambiguous saved source. Check the account and choose filters for this view. Different saved accounts require a choice. |
-| Widgets | A new widget can suggest a single matching read already allowed for project widgets. A shared template still requires your own selection. Scheduled refresh needs its own grant. |
+| Widgets | Describe the result in **Overview → Ask for a widget**. For a daily Gmail or Slack chart, choose a **Widget default** here if several accounts match. Shared task templates still require a local connection. |
 
 Changing a repository source pauses checks on an existing GitLab merge plan until you review and save it. Nethos keeps saved Inbox views and widgets on their original connections. Use their settings to change the account or filters.
+
+## Use a plugin in a project widget
+
+Start with [what you want to see](sharing-widgets.md#use-a-project-connection). Nethos can use a compatible read from the project’s Codex or Claude Code tools without a separate Tools hub setup. A service name alone cannot confirm that it offers the data you requested.
+
+| What you see | What to do |
+| --- | --- |
+| One matching read | Check the source, filters and date range. Choose **Preview widget** to read the results. |
+| Several connections | Choose the host or account for this project. Check sign-in in that host if the account is unclear. |
+| Missing connection | Connect the service in Codex or Claude Code for this project. Return to the open request and choose **Check again**. |
+| Couldn’t verify the host | Check sign-in and any pending approval in the host, then retry. A failed check leaves the connection status unknown. |
+| No matching read | Check access to the requested data. Use **Refresh tools** after the host adds or changes a read, or **Edit request** to change the calculation. |
+
+**Refresh tools** checks the available operations. **Refresh** on a saved widget reads the current figures using the reviewed source. A changed definition needs review before reuse.
+
+## Daily email and Slack charts
+
+In **Connected tools**, select a project under **Show for**. **Your tools** groups saved sources. **Available through Codex or Claude** shows services detected in the project. A detected service can still require a sign-in, account check or a specific read operation.
+
+1. Open **Overview → Ask for a widget**. Try “Graph emails per day from ava@example.test to releases@example.test with subject ‘build failed’ for the last 14 days” or “Count daily Slack posts in #releases from @sam over the last seven days.”
+2. Choose **Review filters**. Check the proposed source, range and filters. For a distribution list use its address in **To**. Use the Slack channel ID if several workspaces have the same channel name. Choose **Preview chart** to read. You can also start with **Use a connected tool** to pick the chart or reuse a saved Inbox view.
+3. Check the dates and coverage, then choose **Add to Overview**. **Refresh** reads again. **Edit filters** lets you change the range or review the current project source. The chart keeps its source when a default changes. If a verified mailbox or channel changes, the previous counts remain visible and you must review the source again.
+
+**Automatic** first looks for one compatible saved read with widget access. When several saved accounts match, choose the project’s **Widget default**. Otherwise Nethos prefers Codex when both hosts are available for message charts. Open **Options** to pin a single source. Choosing a default neither changes grants nor starts a read. The default applies to new widgets in this project folder. Task setups can also preselect a matching saved read or host. Other MCP tools may still require you to identify the project field and task statuses.
+
+The chart counts unique messages by local day, including today, for 1–90 days. All filters apply together. The subject matches a literal phrase, ignoring case. **To** excludes Cc. The chart saves the reviewed filters and daily totals locally. Message bodies, individual message IDs and raw search results stay out of the widget file. Message charts have manual refresh, with no widget chat or recipe export.
+
+| Source | What the chart can count |
+| --- | --- |
+| Codex | Incoming Gmail including archived messages, or Slack channel posts. Up to ten pages of 50 when the host supports paging. |
+| Claude | One page of up to 50. Claude processes the read. Gmail requires a profile and individual message results. A thread summary cannot establish a message count. |
+| Direct Gmail | Metadata for up to 100 Inbox messages using the existing grant. Other folders fall outside this source. |
+| Saved message read | Only returned messages that match the saved filters and have IDs, dates and the requested fields. The chart cannot expand the saved read. |
+
+**Partial results** means the source returned a sample, reached a limit or omitted required fields. A zero on a partial chart means no match was observed in the returned messages. A failed refresh preserves the last successful chart with its timestamp.
 
 ## Plan and boundaries
 
@@ -47,6 +82,16 @@ Suppose Harbor uses personal mail for support and a shared account for releases.
 4. Choose **Read now** on either row. The direct adapter asks for Gmail metadata and previews sender, subject and read status. Counts use message IDs and labels. It does not fetch bodies or attachments. The fixed scope covers the entire inbox, independent of Inbox matching rules. A project determines where the read is available. It does not narrow which messages are in the mailbox.
 5. Change the signed-in identity or revoke access and the next verified read stops. To change accounts, pair again and review each dependent widget.
 
+## When a host works elsewhere but not here
+
+Choose the project under **Show for** before checking tools. Account connections and project-local MCP servers can have different scopes. Connected tools includes quiet detected projects, even when Home has no recent activity for them. After a failed Claude check, previously known connections remain visible as **Not verified** until **Check again** succeeds.
+
+Codex reads use its [app-server interface](https://learn.chatgpt.com/docs/app-server), in Nethos's own temporary read-only session for that project. They do not resume an existing coding conversation. Nethos checks managed requirements and uses a supported approval policy without changing workspace configuration. A host request for approval, sign-in or interactive input stops the check; Nethos does not approve it automatically. Resolve the required step in the host, then retry. Some interactive requests cannot be completed through an unattended Nethos read.
+
+If no CLI is on the desktop launcher's PATH, Nethos also looks for the native Codex runtime bundled with Codex.app or ChatGPT.app. An explicitly selected CLI path keeps priority. Discovery waits up to twenty seconds for MCP startup within the overall request deadline. A catalog still starting is marked incomplete and is checked again on the next request rather than cached as an empty result. Compatible reads from ready connections retain their normal schema and permission checks.
+
+Claude server listing and approved reads now use the same connector authentication environment. An incidental API key no longer makes listing use the Claude account while reads use API-key authentication. Explicit gateways and cloud-provider authentication remain supported. Nethos does not copy credentials from another app or change agent configuration. See [Claude's MCP scopes and authentication](https://code.claude.com/docs/en/mcp).
+
 Google documents the [list of messages](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list) and [metadata header selection](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/get). The widget reader caps each list at ten pages or 5,000 messages. A changing mailbox can require a retry. This is a point-in-time estimate across two reads.
 
 ## Linear and custom MCP
@@ -58,7 +103,7 @@ Google documents the [list of messages](https://developers.google.com/workspace/
 
 ## Turn the read into a widget
 
-1. In **Permissions**, enable **Project widgets**. Open the same project’s **Overview → Ask for a widget → Use a connected tool → Tools hub → Find tools**.
+1. In **Permissions**, enable **Project widgets**. Open the same project’s **Overview → Ask for a widget → Use a connected tool → Task counts from a connected tool**. Choose **Tools hub** to see the services available to this project.
 2. Choose the connection and **Read task fields**. The mapper suggests the inbox scope and read statuses for Gmail. For Linear, choose your team or project and match its actual statuses.
 3. Choose **Preview task counts**. Review coverage and unmapped values before **Add to Overview**. A widget keeps the connection ID and mapping. The local cache keeps counts and timing. A recipient of a shared recipe must supply their own connection.
 4. For automatic reads, enable **Scheduled refresh** in the connection and choose the widget interval. Nethos must be running. Scheduled access alone starts no work. A failed read leaves the last successful counts visible.

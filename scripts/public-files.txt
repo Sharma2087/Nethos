@@ -57,15 +57,10 @@ docs/field-guide/images/harbor-light-restart.png
 docs/field-guide/images/harbor-pin.png
 docs/field-guide/images/harbor-reordered.png
 docs/field-guide/images/harbor-setup.png
-docs/field-guide/images/jira-epic-plan.jpg
-docs/field-guide/images/jira-epic-review.jpg
-docs/field-guide/images/jira-workflow-colors.jpg
-docs/field-guide/images/linked-evidence.png
 docs/field-guide/images/loop-decision.png
 docs/field-guide/images/loop-setup.png
 docs/field-guide/images/new-project.jpg
 docs/field-guide/images/scope-preview.jpg
-docs/field-guide/images/shared-status-widget.jpg
 docs/field-guide/images/thread-reply.jpg
 docs/field-guide/images/ticket-activity.jpg
 docs/field-guide/images/tour-loops.png

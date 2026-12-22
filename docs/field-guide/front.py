@@ -18,7 +18,7 @@ def cover():
     label(LEFT-2,89,"See which agent",52,PAPER,DISPLAY)
     label(LEFT-2,143,"needs your answer",52,PAPER,DISPLAY)
     label(LEFT,222,"Follow Claude Code, Codex and Cursor in one place.",16,"#cdd0cd",SANS)
-    label(LEFT,245,"Answer now or let a loop handle routine replies overnight.",16,"#cdd0cd",SANS)
+    label(LEFT,245,"Check the branch on Home. Open the thread to reply.",16,"#cdd0cd",SANS)
     # The three lanes are the same sessions the reader meets in the offline example.
     line(LEFT,298,RIGHT,"#393d3a")
     label(LEFT,318,"Harbor   /   API v2",13,PAPER,BOLD)
@@ -56,8 +56,8 @@ def contents():
     label(RIGHT,28,"Field guide    /    December 2026",10,MUTED,SANS,right=True)
     line(LEFT,57,RIGHT)
     label(LEFT,70,"Find a task",37,INK,DISPLAY)
-    label(LEFT,120,"Start with Harbor on page 4. Try a reply, then see which decisions can wait until morning.",12.6,MUTED,SANS)
-    y = 150
+    label(LEFT,116,"New here? Try a reply in Harbor. The sample uses fictional threads and tickets.",12.6,MUTED,SANS)
+    y = 144
     for i,(section,ink,tint,entries) in enumerate(SECTIONS):
         line(LEFT,y,RIGHT)
         line(LEFT,y,LEFT+28,ink,2.5)
@@ -71,7 +71,7 @@ def contents():
             label(RIGHT,y+4,f"{page_of(key):02d}   ↗",9.8,ink,MONO,right=True)
             link(key,236,y,RIGHT-236,18)
             y += 18
-        y += 8
+        y += 6
     assert y <= 691, "The task index overlaps the help link"
     rect(LEFT,691,WIDTH,39,"#edf2ee",7)
     label(LEFT+13,703,"In the app",11,INK,BOLD)
